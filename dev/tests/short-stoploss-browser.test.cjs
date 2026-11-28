@@ -17,6 +17,8 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         if (api === 'ka10085') return r({ acnt_prft_rt: [{ stk_cd: '004980', loan_dt: '20261123', expr_dt: '20270222' }, { stk_cd: '003280', loan_dt: '20261123', expr_dt: '20270222' }] });
         if (api === 'ka10001') return body.stk_cd === '003280_NX' ? r({ cur_prc: '', base_pric: '' }) : r({ cur_prc: '+' + k.price, trde_qty: '100', upl_pric: '+' + (k.upl || 8900), lst_pric: k.lst ? '+' + k.lst : '', base_pric: '6850' });
         if (api === 'ka10004') return r({ sel_fpr_bid: '+' + (k.price + 10) });
+        // 키움 분봉(트레일링 미리보기, 2026-11-28): 지금 시각의 봉부터 거슬러 종가 7,020 · 7,000 × 9 → 10이평 7,002
+        if (api === 'ka10080') { k.charts = (k.charts || 0) + 1; const N = Number(body.tic_scope) * 60000, last = Math.floor(clock.t / N) * N; return r({ stk_min_pole_chart_qry: [7020, ...Array(9).fill(7000)].map((c, i) => ({ cntr_tm: new Date(last - i * N + 9 * 3600000).toISOString().replace(/\D/g, '').slice(0, 14), cur_prc: '-' + c })) }); }
         if (api === 'kt10006') { const o = String(++k.seq).padStart(7, '0'); k.orders.push(body); k.book.set(o, +body.ord_uv); return r({ ord_no: o }); }
         if (api === 'ka10075') return r({ oso: [] });
         if (api === 'kt00009') return r({ acnt_ord_cntr_prst_array: [...k.book].map(([o, p]) => ({ ord_no: o, cntr_qty: '1', cntr_uv: String(p - 10), io_tp_nm: '대주매수상환', crd_deal_tp: '유통대주매수상환' })) });
@@ -251,9 +253,9 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         await page.setViewportSize({ width: 1220, height: 840 });
         const fit = await page.evaluate(() => { const f = document.querySelector('.ss-form'); return { page: document.documentElement.scrollHeight - innerHeight, form: f.scrollHeight - f.clientHeight, wrapped: f.getBoundingClientRect().top > 100 }; });
         assert.deepEqual(fit, { page: 0, form: 0, wrapped: false }, JSON.stringify(fit));
-        // 설정란 폭은 460px 고정, 감시 목록(청산 조건 열)은 1220 창에서 가로 스크롤 없이 들어간다(2026-11-28)
+        // 설정란 폭은 438px 고정(가장 긴 줄에 맞춤), 감시 목록(청산 조건 열)은 1220 창에서 가로 스크롤 없이 들어간다(2026-11-28)
         await page.waitForTimeout(300); const fitW = await page.evaluate(() => [Math.round(document.getElementById('formCard').getBoundingClientRect().width), ...['#watchTable', '#lotsTable'].map(t => { const w = document.querySelector(t).parentElement; return w.scrollWidth - w.clientWidth; })]);
-        assert.deepEqual(fitW, [460, 0, 0], '설정란 폭 · 표 가로 넘침 ' + JSON.stringify(fitW));
+        assert.deepEqual(fitW, [438, 0, 0], '설정란 폭 · 표 가로 넘침 ' + JSON.stringify(fitW));
         // 가운데 화살표로 청산 조건 설정을 접고 편다(기본 펼침). 접어도 왼쪽 가로폭 · 높이는 그대로이고(2026-11-20 사용자 지시), 위쪽 띠의 상태 · 시각 · 시간대는 그대로 보인다
         const foldInfo = () => page.evaluate(() => { const f = document.querySelector('.ss-form'), l = document.querySelector('.ss-left').getBoundingClientRect(), top = id => { const r = document.getElementById(id).getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= 44; };
             return { formShown: f.offsetWidth > 0, leftW: Math.round(l.width), leftH: Math.round(l.height), expanded: document.getElementById('foldBtn').getAttribute('aria-expanded'), page: document.documentElement.scrollHeight - innerHeight, header: ['autoState', 'clock', 'segment'].every(top) }; });
@@ -406,6 +408,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         // 목표가 아래 라디오는 '목표가' 글자 첫 위치에서 시작(2026-11-28 사용자 요청, 1px 이내)
         assert.ok(await page.evaluate(() => { const lab = document.getElementById('targetOn').parentElement, r = document.createRange(); r.selectNodeContents(lab.lastChild);
             return [...document.querySelectorAll('input[name=targetMode]')].every(x => Math.abs(x.getBoundingClientRect().left - r.getBoundingClientRect().left) <= 1); }), '목표가 라디오 들여쓰기');
+        assert.equal(await page.inputValue('#targetPrice'), '6,670', '목표가(원) 칸 기본값은 매입단가 -5%(비워 두지 않음, 2026-11-28)');
         await page.check('#profitOn'); assert.deepEqual([await page.textContent('#targetCalc'), await page.isDisabled('#targetPct'), await page.isDisabled('#targetPrice')], ['(6,670원)', false, true]);
         // 손절 % → 7,030 × 1.03 = 7,240.9 → 호가 올림 7,250원, 원 칸은 잠김. 화살표는 0.5%p씩
         await page.check('input[name="stopMode"][value="pct"]'); assert.deepEqual([await page.textContent('#stopCalc'), await page.isDisabled('#trigger')], ['(7,250원)', true]);
@@ -421,18 +424,23 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.ok(dlg.right && dlg.dl <= 0 && dlg.dt === 0 && /매입단가 7,030원/.test(dlg.text), JSON.stringify(dlg));
         await page.click('#stopOffNo'); assert.deepEqual([await page.isHidden('#stopOffDlg'), await page.isChecked('#stopOn')], [true, true]);
         // 그대로 등록: 손절 없이 익절 목표가(-5%) · 트레일링(15분 10이평)
-        await page.check('#trailOn'); await page.uncheck('#stopOn'); await page.click('#addBtn'); await page.click('#stopOffOk');
+        // 트레일링을 켜면 바로 아래 줄에 "시:분 현재 봉 종가 ≧ 이평 (차이%)"(서버가 키움 분봉으로 계산), 부등호는 위 줄 '≧'와 같은 가로 위치
+        await page.check('#trailOn'); await page.waitForFunction(() => /현재/.test(document.getElementById('trNow').textContent));
+        const pre = await page.evaluate(() => { const c = id => { const r = document.getElementById(id).getBoundingClientRect(); return r.left + r.width / 2; }; return { text: document.getElementById('trNow').textContent, d: Math.abs(c('trOp') - c('trLt')) }; });
+        assert.ok(/^\d\d:\d\d 현재 7,020≧7,002\(\+0\.26%\)$/.test(pre.text) && pre.d <= 1, '트레일링 현재 줄 ' + JSON.stringify(pre));
+        const charts = k.charts; await page.selectOption('#trailMa', '5'); await page.waitForFunction(() => /7,004/.test(document.getElementById('trNow').textContent));
+        assert.equal(k.charts, charts, '이평만 바꾸면 서버가 20초 동안 같은 분봉을 다시 쓴다(키움 조회 안 늘어남)'); await page.selectOption('#trailMa', '10');
+        await page.uncheck('#stopOn'); await page.click('#addBtn'); await page.click('#stopOffOk');
         await page.waitForFunction(() => /≤ 6,670/.test(document.querySelector('#watchTable tbody')?.textContent || ''));
         assert.equal(await page.locator('#watchTable tbody tr', { hasText: '6,670' }).locator('td').nth(4).textContent(), '≤ 6,67015분 10이평');
         assert.deepEqual(await page.locator('#watchTable tbody tr', { hasText: '6,670' }).locator('.cond-tags .tag').evaluateAll(t => t.map(x => x.title)), ['익절 목표가 ≤ 6,670 (매입단가 -5%)', '익절 트레일링 15분봉 종가 ≥ 10이평']);
-        const saved = svc._state().watches.find(w => w.target === 6670);
+        const saved = svc._state().watches.find(w => w.target === 6670 && w.profitOn); // 익절을 끈 건도 목표가 칸 값(기본 6,670)은 저장된다
         assert.deepEqual([saved.stopOn, saved.profitOn, saved.targetMode, saved.trailOn, saved.trailMin, saved.trailMa, saved.avgPrice], [false, true, 'pct', true, 15, 10, 7030]);
-        // 트레일링 현재 줄: 감시 건을 고르면 마지막 판정 봉. '<'가 위 줄 '≧'와 같은 가로 위치(1px 이내)
+        // 감시 건을 골라도 트레일링 현재 줄이 보인다. 감시 목록 판정 칸에는 마지막 판정 봉 문구
         saved.trail = { bar: Date.parse('2026-11-20T10:30:00+09:00'), close: 7020, ma: 7045, at: clock.t, text: '시험' };
         await page.click('#refreshBtn'); await page.waitForTimeout(1500);
         await page.locator('#watchTable tbody tr', { hasText: '6,670' }).locator('td').nth(2).click();
-        const trl = await page.evaluate(() => { const c = id => { const r = document.getElementById(id).getBoundingClientRect(); return r.left + r.width / 2; }; return { text: document.getElementById('trNow').textContent, d: Math.round(Math.abs(c('trOp') - c('trLt')) * 10) / 10 }; });
-        assert.ok(trl.text === '10:30 현재 7,020<7,045(-0.35%)' && trl.d <= 1, JSON.stringify(trl));
+        await page.waitForFunction(() => /현재 7,020≧7,002/.test(document.getElementById('trNow').textContent));
         assert.deepEqual([await page.isChecked('#stopOn'), await page.isChecked('#trailOn'), await page.inputValue('#targetPct')], [false, true, '-5.0'], '고른 감시 건의 설정이 칸에 채워짐');
         assert.deepEqual(errors, []);
         console.log('short-stoploss-browser: 모든 확인 통과');

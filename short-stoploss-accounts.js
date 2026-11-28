@@ -56,6 +56,8 @@ function createShortStopLossAccounts(accounts) {
         app.get(base + '/watches/:id/log', guard, (req, res) => send(res, () => { const [a, id] = split(req.params.id); const h = a.svc.history(id); return { watch: watchOut(a, h.watch, accountOf(a)), log: h.log }; }));
         // 전체 감시: 대주창에서 계좌를 골라 보고 있으면 그 계좌만(acct), 아니면 모든 계좌
         app.post(base + '/watch-all', guard, (req, res) => send(res, () => { for (const a of accounts) if (!req.body?.acct || req.body.acct === a.id) a.svc.setAll(!!req.body?.enabled); return state(); }));
+        // 트레일링 미리보기: 고른 잔고 행(lotKey)의 계좌 앱키로 분봉을 묻는다
+        app.get(base + '/trail-preview', guard, (req, res) => send(res, () => { const [a] = split(req.query.lotKey); return a.svc.trailPreview(String(req.query.code || ''), req.query.min, req.query.ma); }));
         app.post(base + '/resume', guard, (req, res) => send(res, () => { for (const a of accounts) if (a.svc.snapshot().halted) a.svc.resume(); return state(); }));
     }
     function start() { for (const a of accounts) a.svc.start(); }

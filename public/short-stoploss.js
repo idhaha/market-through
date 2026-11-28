@@ -259,7 +259,7 @@
         // 칸을 직접 고치거나 화살표를 쓰기 전까지(triggerAuto)는 현재가가 바뀌면 따라간다. 칸을 비우면 회색 "현재 ○○"만 보인다
         $('trigger').value = ''; $('trigger').placeholder = lot?.price ? '현재 ' + fmt(lot.price) : ''; triggerAuto = true; autoTrigger();
         // 청산 조건 기본값(2026-11-28): 손절 · 원(현재가)만 켜짐 = 예전과 같음. 익절은 꺼 두고, 켜면 목표가 매입단가 -5% · 트레일링 15분 10이평
-        setExit({ stopOn: true, stopMode: 'price', stopPct: 3, stopBasis: 'avg', profitOn: false, targetOn: true, targetMode: 'pct', targetPct: 5, targetBasis: 'avg', target: 0, trailOn: false, trailMin: 15, trailMa: 10 });
+        setExit({ stopOn: true, stopMode: 'price', stopPct: 3, stopBasis: 'avg', profitOn: false, targetOn: true, targetMode: 'pct', targetPct: 5, targetBasis: 'avg', target: 0, trailOn: false, trailMin: 15, trailMa: 10 }); fillTarget(lot);
         $('until').value = defaultUntil(lot); untilAuto = true; $('calNote').hidden = true;
         $('formMode').textContent = '새 조건';
         renderAll(); updateForm();
@@ -304,7 +304,7 @@
         const w = state.watches.find(x => x.id === id); if (!w) return;
         selectedWatch = id; selectedLot = w.lotKey; triggerAuto = false;
         fillLotInfo(currentLot());
-        $('trigger').value = w.trigger ? fmt(w.trigger) : ''; setExit(w); $('ticks').value = w.ticks; $('upperLimit').checked = w.upperLimit; $('fix').checked = w.fix; $('chasePct').value = w.chasePct;
+        $('trigger').value = w.trigger ? fmt(w.trigger) : ''; setExit(w); fillTarget(currentLot()); $('ticks').value = w.ticks; $('upperLimit').checked = w.upperLimit; $('fix').checked = w.fix; $('chasePct').value = w.chasePct;
         document.querySelector(`input[name="qtyMode"][value="${w.qtyMode}"]`).checked = true;
         if (w.qtyMode === 'pct') $('qtyPct').value = w.qtyValue; else $('qtyShares').value = w.qtyValue;
         $('allLots').checked = w.allLots; $('cancelPending').checked = w.cancelPending; $('until').value = w.until; $('calNote').hidden = true;
@@ -320,6 +320,12 @@
         $('targetPct').value = '-' + (Number(w.targetPct) || 5).toFixed(1); $('targetBasis').value = w.targetBasis === 'reg' ? 'reg' : 'avg';
         $('targetPrice').value = w.target ? fmt(w.target) : '';
         $('trailOn').checked = !!w.trailOn; $('trailMin').value = String(w.trailMin || 15); $('trailMa').value = String(w.trailMa || 10);
+    }
+    // 목표가(원) 칸 기본값(2026-11-28 사용자 요청: 비워 두지 않음): 매입단가 −5%를 호가 내림한 값(% 기본값과 같은 가격), 매입단가를 모르면 현재가
+    function fillTarget(lot) {
+        if (num($('targetPrice').value)) return;
+        const avg = avgOf(lot), p = avg ? floorTick(avg * 0.95) : lot?.price || 0;
+        $('targetPrice').value = p ? fmt(p) : '';
     }
     function formValue() {
         const mode = document.querySelector('input[name="qtyMode"]:checked').value;
@@ -397,14 +403,29 @@
         $('stopCalc').textContent = v.stopMode === 'pct' && ex.stopPrice ? `(${fmt(ex.stopPrice)}원)` : '';
         $('targetPriceNote').textContent = v.targetMode === 'price' ? vsAvg(v.target) : '';
         $('targetCalc').textContent = v.targetMode === 'pct' && ex.targetPrice ? `(${fmt(ex.targetPrice)}원)` : '';
-        // 트레일링 현재 줄: 고른 감시 건의 마지막 판정 봉(봉 종가 · 이평). '<' · '≧'는 위 줄 '≧'와 같은 가로 위치
-        const w = selWatch(), tr = w && trailActive(w) && w.trail && w.trail.ma ? w.trail : null;
-        if (tr) {
-            $('trLead').textContent = ''; $('trLead').append(`${new Date(tr.bar + 9 * 3600000).toISOString().slice(11, 16)} 현재 `, el('b', {}, fmt(tr.close)));
-            $('trLt').textContent = tr.close >= tr.ma ? '≧' : '<'; $('trMa').textContent = fmt(tr.ma);
-            const d = (tr.close / tr.ma - 1) * 100; $('trDiff').textContent = `(${d >= 0 ? '+' : ''}${d.toFixed(2)}%)`; $('trDiff').className = d >= 0 ? 'loss' : 'gain';
-        } else { $('trLead').textContent = trOn ? '등록 뒤 처음 끝나는 봉부터 판정' : ''; $('trLt').textContent = ''; $('trMa').textContent = ''; $('trDiff').textContent = ''; }
+        // 트레일링 현재 줄(2026-11-28): 서버가 키움 분봉(KRX+NXT 통합)으로 계산한 지금 봉 종가 · 이평. "시:분 현재 종가 < 이평 (차이%)"
+        // 시:분은 봉이 아직 만들어지는 중이면 지금 시각, 장이 끝나 봉이 멈췄으면 그 봉이 끝난 시각. '<' · '≧'는 위 줄 '≧'와 같은 가로 위치
+        const tv = trOn && trailView && trailView.key === trailKey() ? trailView : null;
+        if (tv && tv.bar && tv.close) {
+            const hm = t => new Date(t + 9 * 3600000).toISOString().slice(11, 16), label = tv.end > serverNow() ? hm(serverNow()) : hm(tv.end);
+            $('trLead').textContent = ''; $('trLead').append(`${label} 현재 `, el('b', {}, fmt(tv.close)));
+            $('trLt').textContent = tv.close >= tv.maPrice ? '≧' : '<'; $('trMa').textContent = fmt(Math.round(tv.maPrice));
+            const d = (tv.close / tv.maPrice - 1) * 100; $('trDiff').textContent = `(${d >= 0 ? '+' : ''}${d.toFixed(2)}%)`; $('trDiff').className = d >= 0 ? 'loss' : 'gain';
+        } else { $('trLead').textContent = !trOn ? '' : tv?.error ? tv.error : tv && !tv.bar ? `이평을 낼 봉이 모자랍니다` : '분봉 불러오는 중'; $('trLt').textContent = ''; $('trMa').textContent = ''; $('trDiff').textContent = ''; }
         alignTrail();
+    }
+    // 트레일링 미리보기 조회: 고른 잔고 · 분봉 · 이평이 바뀌면 바로, 그 밖에는 10초마다(서버는 20초 동안 같은 값을 돌려줌)
+    let trailView = null, trailAt = 0, trailBusy = '';
+    const trailKey = () => { const lot = currentLot(); return lot ? `${lot.key}|${$('trailMin').value}|${$('trailMa').value}` : ''; };
+    async function refreshTrail() {
+        const lot = currentLot(), key = trailKey();
+        if (!lot || !$('profitOn').checked || !$('trailOn').checked || trailBusy === key) return;
+        if (trailView?.key === key && Date.now() - trailAt < 10000) return;
+        trailBusy = key; trailAt = Date.now();
+        try { const d = await api('GET', `/trail-preview?lotKey=${encodeURIComponent(lot.key)}&code=${encodeURIComponent(lot.code)}&min=${$('trailMin').value}&ma=${$('trailMa').value}`); trailView = { key, ...d }; }
+        catch (error) { trailView = { key, error: error.message }; }
+        finally { if (trailBusy === key) trailBusy = ''; }
+        if (trailKey() === key) updateForm();
     }
     function alignTrail() {
         const lead = $('trLead'), lt = $('trLt'); lead.style.width = '';
@@ -463,6 +484,7 @@
     $('qtyShares').addEventListener('keydown', e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); stepShares(e.key === 'ArrowUp' ? 1 : -1); } });
     for (const id of ['trigger', 'ticks', 'upperLimit', 'fix', 'chasePct', 'qtyPct', 'qtyShares', 'allLots', 'cancelPending', 'stopOn', 'stopPct', 'stopBasis', 'profitOn', 'targetOn', 'targetPrice', 'targetPct', 'targetBasis', 'trailOn', 'trailMin', 'trailMa']) { $(id).addEventListener('input', updateForm); $(id).addEventListener('change', updateForm); }
     for (const r of document.querySelectorAll('input[name="stopMode"], input[name="targetMode"]')) r.addEventListener('change', updateForm);
+    for (const id of ['profitOn', 'trailOn', 'trailMin', 'trailMa']) $(id).addEventListener('change', () => { refreshTrail(); });
     for (const r of document.querySelectorAll('input[name="qtyMode"]')) r.addEventListener('change', updateForm);
     $('trigger').addEventListener('blur', () => { const n = num($('trigger').value); if (n) $('trigger').value = fmt(n); });
     $('qtyShares').addEventListener('blur', () => { const n = num($('qtyShares').value); if (n) $('qtyShares').value = String(n); });
@@ -654,7 +676,7 @@
         if (selectedWatch && !s.watches.some(w => w.id === selectedWatch)) selectedWatch = '';
         renderAll(); updateForm();
         if (selectedLot) fillLotInfo(currentLot());
-        autoUntil(); autoTrigger();
+        autoUntil(); autoTrigger(); refreshTrail();
         followScale();
     }
     // 독립창 앱: '메인창과 보기배율 동기화'를 켰을 때만 메인 화면의 확대 · 축소 배율을 따라간다(2026-11-26, 기본 끔, 이 창에 저장). 메인 화면이 바꾼 배율을 5초마다 확인한다

@@ -614,6 +614,23 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             if (!state.halted && !running.has(w.id) && w.status === '감시중') void fire(w, price, seg, seg.ex, '분봉', expected, '트레일링', `${maText} · 매입단가 ${won(w.avgPrice)} 미만 → ${seg.ex} ${expected ? '예상체결가' : '현재가'} ${won(price)} 기준`);
         }
     }
+    // 트레일링 미리보기(2026-11-28 사용자 요청: 설정란 트레일링 줄 아래에 지금 봉 종가 · 부등호 · 이평): 마지막 봉(만들어지는 중이면 그 봉)의 종가와
+    // 그 봉까지의 M이평. 창이 열려 있을 때만 불리고, 같은 종목 · 분봉은 20초 동안 다시 묻지 않는다. 판정(trailStep)은 끝난 봉으로만 한다
+    const previewCache = new Map();
+    async function trailPreview(code, min, ma) {
+        if (!/^[0-9A-Z]{6}$/.test(code)) throw Object.assign(Error('종목 코드가 잘못됐습니다'), { status: 400 });
+        min = TRAIL_MINUTES.includes(Number(min)) ? Number(min) : 15; ma = Math.min(120, Math.max(2, Math.round(Number(ma)) || 10));
+        const key = code + ':' + min; let hit = previewCache.get(key);
+        if (!hit || now() - hit.at > 20000) {
+            const r = await call('chart', 'ka10080', { stk_cd: code + '_AL', tic_scope: String(min), upd_stkpc_tp: '0' });
+            if (!Array.isArray(r.stk_min_pole_chart_qry)) throw Object.assign(Error('분봉 조회 실패: ' + (r.return_msg || r.error || r.networkError || '응답 없음')), { status: 502 });
+            hit = { at: now(), bars: minuteBars(r.stk_min_pole_chart_qry) }; previewCache.set(key, hit);
+            if (previewCache.size > 50) previewCache.delete(previewCache.keys().next().value);
+        }
+        const bars = hit.bars, last = bars[bars.length - 1];
+        if (bars.length < ma) return { min, ma, bar: 0 };
+        return { min, ma, bar: last.t, end: last.t + min * 60000, close: last.close, maPrice: Math.round(bars.slice(-ma).reduce((a, b) => a + b.close, 0) / ma * 100) / 100, at: hit.at };
+    }
     function resumeTracking() { for (const w of state.watches) if (ACTIVE.has(w.status) && w.status !== '발동' && !running.has(w.id)) { running.add(w.id); event(w, '재시작', '서버 재시작 뒤 체결 추적을 이어 갑니다'); track(w).catch(e => log('대주 StopLoss 추적 오류: ' + e)).finally(() => running.delete(w.id)); } }
     function start() { if (timer) return; resumeTracking(); loadAccount().catch(() => {}); timer = setInterval(() => void step(), tickMs); timer.unref?.(); }
     function stop() { clearInterval(timer); timer = null; }
@@ -632,10 +649,11 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         app.get(base + '/watches/:id/log', guard, (req, res) => send(res, () => history(req.params.id)));
         app.post(base + '/watch-all', guard, (req, res) => send(res, () => setAll(!!req.body?.enabled)));
         app.post(base + '/resume', guard, (req, res) => send(res, () => resume()));
+        app.get(base + '/trail-preview', guard, (req, res) => send(res, () => trailPreview(String(req.query.code || ''), req.query.min, req.query.ma)));
         app.post(base + '/adjust-until', guard, (req, res) => send(res, () => adjustUntil(String(req.body?.until || ''), { today: today(), maturity: String(req.body?.maturity || ''), openDate })));
     }
     async function ensure() { await loadAccount().catch(() => {}); if (!lotsAt) await loadLots(); }
-    return { start, stop, step, mount, ensure, snapshot, create, update, setEnabled, setAll, remove, history, resume, loadLots, _state: () => state };
+    return { start, stop, step, mount, ensure, snapshot, create, update, setEnabled, setAll, remove, history, resume, loadLots, trailPreview, _state: () => state };
 }
 
 module.exports = { createShortStopLoss, tick, addTicks, floorTick, ceilTick, minuteBars, chaseCap, repriceFor, segmentAt, adjustUntil, addMonth };

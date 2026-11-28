@@ -228,9 +228,11 @@ label.row>input[type=checkbox],label.row>input[type=radio]{position:relative;top
 .cf .buttons .btn{flex:1;padding:8px}
 .cond-tags{display:flex;flex-wrap:wrap;gap:2px}
 .cond-tags .tag{display:inline-block;font-size:11px;padding:0 4px;border-radius:3px;border:1px solid;line-height:15px;white-space:nowrap}
-/* 설정란 폭 고정(2026-11-28): 청산 조건 박스의 괄호 금액 · 가능수량 줄 길이에 따라 설정란(최소 내용 폭)이 바뀌어 왼쪽 표 폭이 흔들리지 않게 460px로 둔다 */
-.ss-form{flex:0 0 460px;max-height:100%}
+/* 설정란 폭 고정(2026-11-28): 괄호 금액 길이에 따라 설정란(최소 내용 폭)이 바뀌어 왼쪽 표 폭이 흔들리지 않게 가장 긴 줄(목표가 % 줄 · 등록 시 현재가 · 123,450원)에 맞춘 438px로 둔다 */
+.ss-form{flex:0 0 438px;max-height:100%}
 .exit-sec .box{padding:8px 6px 8px 8px;gap:6px}
 /* 2026-11-28: 창 안에서 설정란이 스크롤되지 않게 세로 간격을 조금 줄인다 */
 .form-body{gap:10px;padding:12px 14px}
 .exit-sec .box{gap:4px}.box .sub{gap:4px}.exit-sec{gap:6px}
+/* 2026-11-28 사용자 지적(설정란 오른쪽 여백이 큼): 박스 안 줄 간격 · % 칸을 줄여 가장 긴 줄(목표가 % 줄)을 짧게 하고 설정란 폭도 그만큼 줄인다 */
+.form-body .box .row:not(label){gap:4px}.inp.pct{width:46px}
