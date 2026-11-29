@@ -2674,11 +2674,13 @@ async function fetchFredRows(seriesId, period, startDate) {
         try { return await runPython(command); }
         finally { releaseFredSlot(); }
     };
+    // 오라클(리눅스)에는 python3만 있어 처음부터 python3를 쓰고, Windows(로컬)는 python부터 쓴다(2026-11-29).
+    const [first, second] = process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'];
     let result;
-    try { result = await executePython('python'); }
+    try { result = await executePython(first); }
     catch (firstError) {
-        console.warn('[FRED] python failed, retrying with python3: ' + firstError.message);
-        try { result = await executePython('python3'); }
+        console.warn(`[FRED] ${first} failed, retrying with ${second}: ` + firstError.message);
+        try { result = await executePython(second); }
         catch (error) {
             fileLog('[FRED] Fetch failed for ' + seriesId + ': ' + error.message + '; stderr: ' + (error.stderr || ''));
             throw error;
@@ -3060,8 +3062,21 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'API 경로가 없습니다. 서버 업데이트·재시작을 확인하세요.' }));
 
+// 없는 파일 주소(.env, .git/config, wp-config.php.bak, ~/.aws/credentials 같은 확장자 · 숨김 경로)는 메인 화면 대신 404로 답한다.
+// 메인 화면을 200으로 돌려주면 취약점 스캐너가 파일이 있다고 착각해 계속 찌른다(2026-11-29 오라클 로그). 확장자 없는 주소만 메인 화면.
 app.get('*', (req, res) => {
+    if (/(^|\/)\.|\.[A-Za-z0-9]+$/.test(req.path)) return res.status(404).type('text/plain').send('Not Found');
     res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// 본문 해석 실패(지원하지 않는 압축 br, 깨진 JSON, 너무 큰 본문 등 4xx)는 긴 오류 내용 대신 한 줄만 남긴다.
+// 2026-11-29 스캐너가 /webhook에 brotli 본문을 보내 Express 기본 처리기가 오류 로그에 전체 내용을 찍었다.
+app.use((err, req, res, next) => {
+    const status = Number(err?.status || err?.statusCode);
+    if (!err?.type || !(status >= 400 && status < 500)) return next(err);
+    console.warn(`[요청 거절] ${status} ${req.method} ${req.path}: ${err.type}`);
+    if (res.headersSent) return next(err);
+    res.status(status).json({ success: false, error: '요청 본문을 읽을 수 없습니다.' });
 });
 
 // 기본 앱키 키움 토큰(2026-11-22부터 kiwoom-key-token.js 하나로 관리).
