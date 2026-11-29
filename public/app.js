@@ -2380,7 +2380,14 @@ function mountEconomySubTabs(content) {
     if (content.dataset.economyTabsMounted !== 'true') {
         content.dataset.economyTabsMounted = 'true';
         buttons.forEach(button => button.addEventListener('click', () => show(button.dataset.economyView)));
-        content.querySelector('.economy-signals-refresh')?.addEventListener('click', () => window.EconomySignals?.load(content.querySelector('.economy-signals'), true));
+        // 새로고침: 받는 동안 버튼을 잠그고 '불러오는 중…'으로 바꿔 눌렸는지 보이게 한다
+        const refreshButton = content.querySelector('.economy-signals-refresh');
+        refreshButton?.addEventListener('click', async () => {
+            if (refreshButton.disabled) return;
+            refreshButton.disabled = true; refreshButton.textContent = '불러오는 중…';
+            try { await window.EconomySignals?.load(content.querySelector('.economy-signals'), true); }
+            finally { refreshButton.disabled = false; refreshButton.textContent = '새로고침'; }
+        });
         let saved = null;
         try { saved = localStorage.getItem(ECONOMY_VIEW_KEY); } catch {}
         show(saved || 'signals');
@@ -2566,7 +2573,7 @@ function createChartGrid(tabId) {
     if (tabId === ECONOMY_TAB_ID) {
         // 표 높이에 iframe 높이를 맞춘다. 높이 변경을 다음 프레임으로 미루고 값이 다를 때만 바꿔
         // ResizeObserver 콜백 안에서 레이아웃이 다시 바뀌는 반복("ResizeObserver loop") 오류를 막는다(2026-11-29).
-        const fitRegimeFrame = "const d=this.contentDocument,s=d&&d.querySelector('.sheet');if(s){let r=0;const fit=()=>{cancelAnimationFrame(r);r=requestAnimationFrame(()=>{const h=(s.offsetHeight+48)+'px';if(this.style.height!==h)this.style.height=h})};fit();new ResizeObserver(fit).observe(s)}";
+        const fitRegimeFrame = "const d=this.contentDocument,s=d&&d.querySelector('.sheet');if(s){let r=0;const fit=()=>{cancelAnimationFrame(r);r=requestAnimationFrame(()=>{const h=(s.offsetHeight+8)+'px';if(this.style.height!==h)this.style.height=h})};fit();new ResizeObserver(fit).observe(s)}";
         return `<div class="container overseas-container economy-container">
             <header><div class="header-single-line"><h1><strong>경기</strong></h1></div></header>
             <div class="calendar-source-tabs economy-subtabs" role="tablist" aria-label="경기 보기">
@@ -2580,7 +2587,7 @@ function createChartGrid(tabId) {
             </section>
             <section class="economy-section">
                 <h2 class="economy-title">경제 국면별 자산 배분</h2>
-                <iframe class="economy-regime-frame" src="/economic-regime.html?v=20261129_clock" title="경제 국면별 자산 배분" scrolling="no" onload="${fitRegimeFrame}"></iframe>
+                <iframe class="economy-regime-frame" src="/economic-regime.html?v=20261129_howto" title="경제 국면별 자산 배분" scrolling="no" onload="${fitRegimeFrame}"></iframe>
             </section>
             </div>
             <div class="economy-panel" data-economy-panel="clock" role="tabpanel" hidden>

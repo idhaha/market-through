@@ -69,4 +69,10 @@ assert.equal(exportBoard.rows.find(row => row.indicator.id === 'kr_export').cell
 // 연결한 지표는 자료 출처(fred · ecos · 기존 저장분)가 있고, 모든 지표에 원본 링크와 발표 주기가 있다
 assert.deepEqual(S.INDICATORS.filter(item => item.pending).map(item => item.id), ['cyc_def', 'cu_au', 'ism_no']);
 assert.equal(S.INDICATORS.every(item => item.url.startsWith('https://') && ['D', 'W', 'M'].includes(item.freq)), true);
-console.log('PASS economy signals: yoy, links, trend rule, indicator order, key star per group, monthly average, 10y-2y, delta/ratio/level rules, missing history, 24-month board summary');
+// 최근 값 판정: 그 달 평균 대신 최근 값 하나로 직전 3개월과 비교
+const hyLast = S.monthlyAverages([...days('2026-08', [3]), ...days('2026-09', [3]), ...days('2026-10', [3]), ...days('2026-11', [3, 3.4])]);
+assert.equal(S.classify(byId('hy'), hyLast, '2026-11').state, 'flat'); // 11월 평균 3.2 → 보합
+assert.equal(S.classifyLatest(byId('hy'), hyLast, { date: '2026-11-02', value: 3.4 }), 'bad'); // 최근 3.4 → 악화
+assert.equal(S.classifyLatest(byId('hy'), hyLast, null), null);
+assert.equal(board.rows.find(row => row.indicator.id === 'hy').lastState, 'bad');
+console.log('PASS economy signals: latest-value state, yoy, links, trend rule, indicator order, key star per group, monthly average, 10y-2y, delta/ratio/level rules, missing history, 24-month board summary');

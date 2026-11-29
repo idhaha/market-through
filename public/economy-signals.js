@@ -77,6 +77,13 @@
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([key, value]) => ({ date: key + '-01', value: (value / byMonth.get(shiftMonth(key, -12)) - 1) * 100 }));
     }
+    // 최근 값(마지막 하루 · 한 주 · 한 달 값)을 같은 규칙으로 판정한다: 그 달의 평균 자리에 최근 값을 넣어 직전 3개월(추세는 전달)과 비교(2026-11-29).
+    function classifyLatest(indicator, averages, last) {
+        const value = Number(last?.value);
+        if (!last || !Number.isFinite(value)) return null;
+        const map = new Map(averages); map.set(monthOf(last.date), value);
+        return classify(indicator, map, monthOf(last.date)).state;
+    }
     function classify(indicator, averages, key) {
         const value = averages.get(key);
         if (!Number.isFinite(value)) return { value: null, state: null };
@@ -104,7 +111,8 @@
             const raw = indicator.yoy ? yearOverYear(source) : source;
             const points = indicator.scale ? raw.map(point => ({ ...point, value: Number(point.value) * indicator.scale })) : raw; // 연결 전 지표는 칸 · 개수에 넣지 않는다
             const averages = monthlyAverages(points);
-            return { indicator, last: points.at(-1) || null, cells: months.map(key => ({ month: key, ...classify(indicator, averages, key) })) };
+            const last = points.at(-1) || null;
+            return { indicator, last, lastState: classifyLatest(indicator, averages, last), cells: months.map(key => ({ month: key, ...classify(indicator, averages, key) })) };
         });
         const summary = months.map((key, index) => {
             const states = rows.map(row => row.cells[index].state).filter(Boolean);
@@ -143,7 +151,7 @@
                 return `<tr class="es-pending">${groupCell}<th scope="row" class="es-name es-s2" title="${escapeHtml(`${indicator.desc} (자료 연결 전 · 후보: ${indicator.source})`)}">${star(indicator)}${nameLink(indicator)}<small>${indicator.sub}</small></th>${blank}<td class="es-last es-s3"><small>연결 전</small></td></tr>`;
             }
             const last = row.last ? `${cellValue(indicator, Number(row.last.value))}<small>${lastDate(indicator, row.last.date)}</small>` : '<small>자료 없음</small>';
-            return `<tr>${groupCell}<th scope="row" class="es-name es-s2" title="${escapeHtml(indicator.desc)}">${star(indicator)}${nameLink(indicator)}<small>${indicator.sub}</small></th>${cells}<td class="es-last es-s3">${last}</td></tr>`;
+            return `<tr>${groupCell}<th scope="row" class="es-name es-s2" title="${escapeHtml(indicator.desc)}">${star(indicator)}${nameLink(indicator)}<small>${indicator.sub}</small></th>${cells}<td class="es-last es-s3${row.lastState ? ' es-' + row.lastState : ''}" title="${row.lastState ? `최근 값 기준 ${STATE_LABEL[row.lastState]}` : ''}">${last}</td></tr>`;
         }).join('');
         // 개선 − 악화를 부호와 함께 보이고(+ 초록 · − 빨강), 아래 줄 괄호에 개선 / 악화 개수를 쓴다.
         const signed = net => net > 0 ? '+' + net : net < 0 ? '−' + Math.abs(net) : '0';
@@ -159,7 +167,7 @@
             </table></div>
             ${notes.length ? `<ul class="es-warnings">${notes.map(note => `<li>${escapeHtml(note)}</li>`).join('')}</ul>` : ''}
             <details class="es-rules"><summary>판정 기준과 자료 출처</summary><ul>${rules}</ul>
-                <p>달마다 일별 · 주별 값을 평균 낸다(월별 지표는 그 달 값). 하이일드 스프레드 · Fear & Greed · VIX · VKOSPI는 트레이딩 탭과 같은 저장 자료(jusikbot, 2023년 10월부터, F&amp;G는 2025년 10월부터), 장단기 금리차 10년 − 2년은 금리/환율 탭과 같은 FRED 저장 자료(DGS10 − DGS2)를 쓴다. 나머지 미국 지표는 FRED, 한국 선행지수 순환변동치(통계청)와 수출금액(전년 같은 달 대비로 계산)은 한국은행 ECOS에서 받아 서버에 저장한다.</p>
+                <p>달마다 일별 · 주별 값을 평균 낸다(월별 지표는 그 달 값). 최근 값 칸의 색은 그 달 평균 대신 최근 값 하나를 같은 규칙으로 판정한 것이다. 하이일드 스프레드 · Fear & Greed · VIX · VKOSPI는 트레이딩 탭과 같은 저장 자료(jusikbot, 2023년 10월부터, F&amp;G는 2025년 10월부터), 장단기 금리차 10년 − 2년은 금리/환율 탭과 같은 FRED 저장 자료(DGS10 − DGS2)를 쓴다. 나머지 미국 지표는 FRED, 한국 선행지수 순환변동치(통계청)와 수출금액(전년 같은 달 대비로 계산)은 한국은행 ECOS에서 받아 서버에 저장한다.</p>
                 <p>갱신: 화면을 열 때 받은 지 1시간이 지난 계열만 최근분을 다시 받고, 매일 아침 7시 20분에 최근 한 달 안에 본 계열의 전체 기간을 다시 받아 발표 뒤 수정된 값을 반영한다. 월별 지표는 발표가 1~2달 늦어 최근 칸이 비어 있을 수 있다(최근 값 열의 날짜 참고).</p></details>`;
         const scroller = host.querySelector('.es-scroll');
         if (scroller) scroller.scrollLeft = scroller.scrollWidth; // 표가 넓으면 최근 달부터 보이게
@@ -172,11 +180,14 @@
         if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
         return data;
     }
-    async function loadSeries() {
-        const notes = [];
+    // force(새로고침 버튼): FRED · ECOS에 force_refresh=1을 붙여, 저장본이 5분보다 오래됐으면 원천에서 최근분을 받아 와 저장한다.
+    // 평소(탭을 열 때)는 저장본이 1시간 안이면 파일 그대로 쓴다. 과거분은 언제나 저장 파일에서 읽는다(macro-series-cache.js).
+    async function loadSeries(force = false) {
+        const notes = [], fetchStatus = { fresh: 0, stored: 0 };
+        const forced = force ? '&force_refresh=1' : '';
         const [risk, sentiment, ten, two] = await Promise.allSettled([
             getJson('/api/risk/volatility?range=all'), getJson('/api/risk/sentiment?range=all'),
-            getJson('/api/fred?series_id=DGS10&period=10y'), getJson('/api/fred?series_id=DGS2&period=10y')
+            getJson(`/api/fred?series_id=DGS10&period=10y${forced}`), getJson(`/api/fred?series_id=DGS2&period=10y${forced}`)
         ]);
         const pick = (result, id, label) => {
             if (result.status !== 'fulfilled') { notes.push(`${label}: 불러오지 못함 (${result.reason?.message || '오류'})`); return []; }
@@ -188,6 +199,8 @@
         const fred = (result, label) => {
             if (result.status !== 'fulfilled' || !result.value?.success) { notes.push(`${label}: 불러오지 못함 (${result.reason?.message || result.value?.error || '오류'})`); return []; }
             if (result.value.refreshError) notes.push(`${label}: 갱신 실패 · 저장 자료 표시 중`);
+            // cacheStatus: fetched · refreshed = 원천에서 방금 받음, 그 밖(cache · refreshing · stale) = 저장 파일 그대로
+            if (['fetched', 'refreshed'].includes(result.value.cacheStatus)) fetchStatus.fresh++; else fetchStatus.stored++;
             return result.value.data || [];
         };
         const series = {
@@ -199,15 +212,15 @@
         const today = kstToday().replaceAll('-', '');
         const linked = INDICATORS.filter(indicator => !indicator.pending && (indicator.fred || indicator.ecos));
         const results = await Promise.allSettled(linked.map(indicator => indicator.fred
-            ? getJson(`/api/fred?series_id=${indicator.fred}&period=10y`)
-            : getJson(`/api/ecos?table=${indicator.ecos[0]}&item=${indicator.ecos[1]}&cycle=M&start=20140101&end=${today}`)));
+            ? getJson(`/api/fred?series_id=${indicator.fred}&period=10y${forced}`)
+            : getJson(`/api/ecos?table=${indicator.ecos[0]}&item=${indicator.ecos[1]}&cycle=M&start=20140101&end=${today}${forced}`)));
         linked.forEach((indicator, index) => {
             const rows = fred(results[index], indicator.name);
             series[indicator.id] = indicator.ecos
                 ? rows.filter(row => /^\d{8}$/.test(String(row.TIME))).map(row => ({ date: `${row.TIME.slice(0, 4)}-${row.TIME.slice(4, 6)}-${row.TIME.slice(6, 8)}`, value: Number(row.DATA_VALUE) }))
                 : rows;
         });
-        return { series, notes };
+        return { series, notes, fetchStatus };
     }
     const kstToday = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
     async function load(host, force = false) {
@@ -215,15 +228,21 @@
         host.dataset.loading = 'true';
         if (host.dataset.loaded !== 'true') host.innerHTML = '<p class="es-status">선행 신호 자료를 불러오는 중…</p>';
         try {
-            const { series, notes } = await loadSeries();
+            const { series, notes, fetchStatus } = await loadSeries(force);
             renderBoard(host, buildBoard(series, kstToday()), notes);
+            // 언제 확인했고 FRED · ECOS 계열 중 몇 개를 원천에서 새로 받았는지 보인다(새로고침이 눌렸는지 알 수 있게)
+            const time = new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+            const checked = document.createElement('p');
+            checked.className = 'es-checked';
+            checked.textContent = `${time} 확인${force ? '(새로고침)' : ''} · FRED · ECOS ${fetchStatus.fresh + fetchStatus.stored}개 계열 중 원천에서 새로 받음 ${fetchStatus.fresh}, 저장 파일 그대로 ${fetchStatus.stored}`;
+            host.querySelector('.es-legend')?.after(checked);
             host.dataset.loaded = 'true';
         } catch (error) {
             host.innerHTML = `<p class="es-status es-error">선행 신호를 불러오지 못했습니다: ${escapeHtml(error.message)}</p>`;
         } finally { delete host.dataset.loading; }
     }
 
-    const api = { INDICATORS, monthlyAverages, differencePoints, yearOverYear, classify, buildBoard, shiftMonth, load };
+    const api = { INDICATORS, monthlyAverages, differencePoints, yearOverYear, classify, classifyLatest, buildBoard, shiftMonth, load };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.EconomySignals = api;
 })(typeof window !== 'undefined' ? window : globalThis);
