@@ -3303,3 +3303,4 @@ td, th { font-variant-numeric: tabular-nums; }
 .economy-signals .es-link:hover { text-decoration: underline; }
 .economy-signals .es-ext { margin-left: 2px; font-size: 11px; color: #2563eb; }
 .economy-signals .es-freq { color: #64748b; font-weight: 400; }
+.economy-signals .es-sum { font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; cursor: help; }

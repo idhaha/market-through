@@ -38,7 +38,7 @@ assert.equal(S.classify(byId('term'), term(0.6), '2026-04').state, 'good');
 const board = S.buildBoard({ hy: [...days('2026-08', [3]), ...days('2026-09', [3]), ...days('2026-10', [3]), ...days('2026-11', [3.5])], term: days('2026-11', [0.2]) }, '2026-11-29');
 assert.equal(board.months.length, 24); assert.equal(board.months[0], '2024-12'); assert.equal(board.months.at(-1), '2026-11'); assert.equal(board.current, '2026-11');
 assert.equal(board.rows.length, S.INDICATORS.length);
-assert.deepEqual(board.summary.at(-1), { month: '2026-11', good: 0, bad: 1, total: 2 });
+assert.deepEqual(board.summary.at(-1), { month: '2026-11', good: 0, bad: 1, net: -1, total: 2 });
 assert.equal(board.rows.find(row => row.indicator.id === 'vix').cells.every(cell => cell.value === null), true);
 // 추세 판정(경기선행지수): 100 이상 + 상승 개선, 100 미만 + 하락 악화, 그 밖 보합, 전달 없으면 판정 안 함
 const cli = (a, b) => S.monthlyAverages([...days('2026-03', [a]), ...days('2026-04', [b])]);
