@@ -2580,7 +2580,7 @@ function createChartGrid(tabId) {
             </section>
             <section class="economy-section">
                 <h2 class="economy-title">경제 국면별 자산 배분</h2>
-                <iframe class="economy-regime-frame" src="/economic-regime.html" title="경제 국면별 자산 배분" scrolling="no" onload="${fitRegimeFrame}"></iframe>
+                <iframe class="economy-regime-frame" src="/economic-regime.html?v=20261129_clock" title="경제 국면별 자산 배분" scrolling="no" onload="${fitRegimeFrame}"></iframe>
             </section>
             </div>
             <div class="economy-panel" data-economy-panel="clock" role="tabpanel" hidden>
