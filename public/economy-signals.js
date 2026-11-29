@@ -145,9 +145,9 @@
             const last = row.last ? `${cellValue(indicator, Number(row.last.value))}<small>${lastDate(indicator, row.last.date)}</small>` : '<small>자료 없음</small>';
             return `<tr>${groupCell}<th scope="row" class="es-name es-s2" title="${escapeHtml(indicator.desc)}">${star(indicator)}${nameLink(indicator)}<small>${indicator.sub}</small></th>${cells}<td class="es-last es-s3">${last}</td></tr>`;
         }).join('');
-        // 개선 − 악화를 부호와 함께 한 숫자로 보인다(+ 초록 · − 빨강). 개수는 마우스를 올리면 보인다.
+        // 개선 − 악화를 부호와 함께 보이고(+ 초록 · − 빨강), 아래 줄 괄호에 개선 / 악화 개수를 쓴다.
         const signed = net => net > 0 ? '+' + net : net < 0 ? '−' + Math.abs(net) : '0';
-        const summary = board.summary.map(item => `<td class="es-sum ${item.net > 0 ? 'es-good-text' : item.net < 0 ? 'es-bad-text' : ''}" title="${item.total ? `개선 ${item.good} · 악화 ${item.bad} · 판정한 지표 ${item.total}` : '판정한 지표 없음'}">${item.total ? signed(item.net) : ''}</td>`).join('');
+        const summary = board.summary.map(item => `<td class="es-sum ${item.net > 0 ? 'es-good-text' : item.net < 0 ? 'es-bad-text' : ''}" title="${item.total ? `개선 ${item.good} · 악화 ${item.bad} · 판정한 지표 ${item.total}` : '판정한 지표 없음'}">${item.total ? `${signed(item.net)}<span class="es-sum-count">(<b class="es-good-text">${item.good}</b> / <b class="es-bad-text">${item.bad}</b>)</span>` : ''}</td>`).join('');
         const rules = INDICATORS.map(indicator => `<li><b>${star(indicator)}${nameLink(indicator)}</b> <span class="es-freq">(${FREQ_LABEL[indicator.freq]})</span>: ${indicator.desc}${indicator.pending ? ` <span class="es-pending-note">(자료 연결 전 · 후보: ${escapeHtml(indicator.source)})</span>` : ''}</li>`).join('');
         host.innerHTML = `
             <p class="es-intro">경기선행지수 · 신용 · 시장 가격 · 금리처럼 경기보다 먼저 움직이는 신호를 달마다 모았다. 중요한 분류와 지표를 위에 두었다. 칸 색은 직전 3개월과 비교한 위험 선호의 방향이다(금리차는 수준). 국면을 자동으로 정하지 않는 참고용 신호판이다.</p>
@@ -155,7 +155,7 @@
             <div class="es-scroll"><table class="es-table">
                 <thead><tr><th scope="col" class="es-s1">분류</th><th scope="col" class="es-s2">지표</th>${head}<th scope="col" class="es-s3">최근 값</th></tr></thead>
                 <tbody>${body}</tbody>
-                <tfoot><tr><th scope="row" colspan="2" class="es-s1 es-sfoot">개선 − 악화</th>${summary}<td class="es-s3"></td></tr></tfoot>
+                <tfoot><tr><th scope="row" colspan="2" class="es-s1 es-sfoot">개선 − 악화<small class="es-sum-count">(개선 / 악화)</small></th>${summary}<td class="es-s3"></td></tr></tfoot>
             </table></div>
             ${notes.length ? `<ul class="es-warnings">${notes.map(note => `<li>${escapeHtml(note)}</li>`).join('')}</ul>` : ''}
             <details class="es-rules"><summary>판정 기준과 자료 출처</summary><ul>${rules}</ul>
