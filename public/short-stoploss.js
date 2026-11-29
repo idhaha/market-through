@@ -121,9 +121,53 @@
         const lot = currentLot(); if (acctFilter && lot && lot.acct && lot.acct !== acctFilter) { selectedLot = ''; selectedWatch = ''; fillLotInfo(null); $('formMode').textContent = '잔고에서 행을 고르세요'; }
         renderAll(); updateForm();
     });
+    // ---- 열 정렬(2026-11-29 사용자 요청): 거래대금 상위 표(rank-table-sort.js)와 같은 화살표 · 점 · 순서 ----
+    // 머리글을 누르면 내림차순 → 오름차순 → 원래(서버) 순서. 아무 열도 고르지 않았으면 모든 열에 화살표, 고르면 다른 열은 점.
+    // 표를 2초마다 새로 그리므로 DOM이 아니라 그리기 전 자료를 정렬한다. 값이 없는 행('-')은 늘 맨 아래.
+    const SORT_ARROWS = '<svg viewBox="0 0 10 14"><path class="v" d="M5 2V12"/><path class="u" d="M3.2 3.6L5 1.6L6.8 3.6"/><path class="d" d="M3.2 10.4L5 12.4L6.8 10.4"/></svg>';
+    const SORT_DOT = '<svg viewBox="0 0 10 14"><circle cx="5" cy="7" r="1.2"/></svg>';
+    const qtyNum = w => { const m = qtyText(w).match(/^([\d,]+)주/); return m ? Number(m[1].replace(/,/g, '')) : null; };
+    const SORT_KEYS = {
+        lots: [l => l.name, l => l.qty, l => l.able, l => l.sellPrice || null, l => l.price || null, l => l.pl, l => l.loanDt || null, l => l.maturity || null],
+        watch: [w => w.status === '감시중' ? 1 : 0, w => w.status, w => w.name, qtyNum, w => condParts(w).length ? condLabel(w) : null, w => methodText(w), w => lastText(w) || null,
+            w => w.loanDt || null, w => w.until || null, null]
+    };
+    const sorts = { lots: null, watch: null };
+    function sortRows(name, list) {
+        const sort = sorts[name]; if (!sort) return list;
+        const key = SORT_KEYS[name][sort.index];
+        const rows = list.map((x, i) => ({ x, i, v: key(x) }));
+        rows.sort((a, b) => {
+            const x = a.v, y = b.v;
+            if (x == null || y == null) return x == null && y == null ? a.i - b.i : x == null ? 1 : -1;
+            const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'ko');
+            return c * sort.direction || a.i - b.i;
+        });
+        return rows.map(r => r.x);
+    }
+    window.__ssSort = name => sorts[name]; // 화면 시험용
+    function sortable(table, name) {
+        const ths = [...table.tHead.rows[0].cells], items = [];
+        ths.forEach((th, index) => {
+            if (!SORT_KEYS[name][index]) return;
+            const button = el('button', { type: 'button', class: 'sort-btn' }); button.append(...th.childNodes);
+            const icon = el('em', { class: 'sort-icon', 'aria-hidden': 'true' }); button.append(icon); th.append(button); th.setAttribute('aria-sort', 'none');
+            button.addEventListener('click', () => {
+                const s = sorts[name];
+                sorts[name] = !s || s.index !== index ? { index, direction: -1 } : s.direction === -1 ? { index, direction: 1 } : null;
+                paint(); renderAll();
+            });
+            items.push({ th, icon, index });
+        });
+        function paint() {
+            const s = sorts[name];
+            for (const { th, icon, index } of items) { const on = s?.index === index; icon.innerHTML = on || !s ? SORT_ARROWS : SORT_DOT; th.setAttribute('aria-sort', on ? (s.direction < 0 ? 'descending' : 'ascending') : 'none'); }
+        }
+        paint();
+    }
     function renderLots() {
         const body = $('lotsTable').tBodies[0]; body.textContent = '';
-        const lots = shown(state.lots);
+        const lots = sortRows('lots', shown(state.lots));
         if (!lots.length) { body.append(el('tr', {}, el('td', { colspan: 8, class: 'empty' }, SPOT() ? '현물 잔고가 없습니다' : '대주 잔고가 없습니다'))); return; }
         for (const l of lots) {
             const tr = el('tr', { class: 'pick' + (l.key === selectedLot ? ' sel' : ''), tabindex: 0, onclick: () => pickLot(l.key), onkeydown: e => { if (e.key === 'Enter') pickLot(l.key); } },
@@ -208,7 +252,7 @@
         const on = toggles.filter(w => w.status === '감시중').length;
         all.checked = toggles.length > 0 && on === toggles.length; all.indeterminate = on > 0 && on < toggles.length;
         if (!ws.length) { body.append(el('tr', {}, el('td', { colspan: 10, class: 'empty' }, '감시 조건이 없습니다. 잔고에서 행을 고르고 조건을 추가하세요.'))); return; }
-        for (const w of ws) {
+        for (const w of sortRows('watch', ws)) {
             const canToggle = ['감시중', '중지'].includes(w.status) && !state.halted;
             const box = el('input', { type: 'checkbox', 'aria-label': `${w.name} 감시`, disabled: !canToggle });
             box.checked = w.status === '감시중';
@@ -804,6 +848,7 @@
     for (const b of document.querySelectorAll('.ss-tab')) b.addEventListener('click', () => switchSide(b.dataset.side));
     applySide(); setExit({ stopOn: true, stopMode: 'price', stopPct: 3, stopBasis: 'avg', profitOn: false, targetOn: true, targetMode: 'pct', targetPct: 3, targetBasis: 'avg', target: 0, trailOn: false, trailMin: 15, trailMa: 10 });
     window.__ssSide = () => side; // 화면 시험용
+    sortable($('lotsTable'), 'lots'); sortable($('watchTable'), 'watch'); // 정렬 단추를 먼저 넣고 열 폭 손잡이는 그 뒤에
     resizable($('lotsTable'), 'short-stoploss-cols-lots-v2'); resizable($('watchTable'), 'short-stoploss-cols-watch-v3'); // 열 순서가 바뀌어(2026-11-24) · 감시가 열이 청산 조건 열로 넓어져(2026-11-28) 예전에 저장한 폭은 쓰지 않는다
     autoUntil(); loadCalendar(); loop();
 })();

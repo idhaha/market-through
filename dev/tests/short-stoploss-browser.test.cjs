@@ -494,6 +494,23 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         const sw = spotSvc._state().watches[0];
         assert.deepEqual([sw.kind, sw.trigger, sw.target, sw.lotKey, svc._state().watches.some(w => w.trigger === 6920)], ['cash', 6920, 7320, '005930:cash', false], '현물 건은 현물 서비스에만');
         assert.deepEqual(await sp.locator('#watchTable tbody tr').first().locator('.cond-tags .tag').evaluateAll(t => t.map(x => x.title)), ['익절 목표가 ≥ 7,320 (매입단가 +3%)', '익절 트레일링 15분봉 종가 ≤ 10이평', '손절 ≤ 6,920 (매입단가 -2.5%)']);
+        // 열 정렬(2026-11-29): 거래대금 상위 표와 같은 화살표 · 점, 내림차순 → 오름차순 → 원래 순서, 2초 새로 그리기 뒤에도 유지
+        const lotNames = () => sp.$$eval('#lotsTable tbody tr.pick .name', t => t.map(x => x.firstChild.textContent));
+        const sortIcons = sel => sp.$$eval(sel + ' thead th', t => t.map(th => th.querySelector('.sort-icon circle') ? 'dot' : th.querySelector('.sort-icon path.u') ? 'arrow' : '-'));
+        assert.deepEqual(await sortIcons('#lotsTable'), Array(8).fill('arrow'), '처음에는 모든 열에 화살표');
+        assert.equal((await sortIcons('#watchTable')).at(-1), '-', '조작 열은 정렬하지 않음');
+        assert.deepEqual(await sp.$$eval('#lotsTable thead th', t => t.map(x => x.innerText.trim())), ['종목', '보유수량', '가능수량', '매입단가', '현재가', '평가손익', '대출일', '만기일'], '머리글 글자는 그대로');
+        await sp.click('#lotsTable thead th:nth-child(2) .sort-btn');
+        assert.deepEqual([await lotNames(), await sp.getAttribute('#lotsTable thead th:nth-child(2)', 'aria-sort'), await sortIcons('#lotsTable')],
+            [['성신양회', '삼성전자'], 'descending', ['dot', 'arrow', 'dot', 'dot', 'dot', 'dot', 'dot', 'dot']], '보유수량 내림차순(20 · 10), 다른 열은 점');
+        await sp.waitForTimeout(2600); assert.deepEqual(await lotNames(), ['성신양회', '삼성전자'], '2초마다 새로 그려도 정렬 유지');
+        await sp.click('#lotsTable thead th:nth-child(2) .sort-btn');
+        assert.deepEqual([await lotNames(), await sp.getAttribute('#lotsTable thead th:nth-child(2)', 'aria-sort')], [['삼성전자', '성신양회'], 'ascending']);
+        await sp.click('#lotsTable thead th:nth-child(2) .sort-btn');
+        assert.deepEqual([await lotNames(), await sortIcons('#lotsTable')], [['삼성전자', '성신양회'], Array(8).fill('arrow')], '세 번째는 원래 순서 · 모두 화살표');
+        await sp.click('#lotsTable thead th:nth-child(4) .sort-btn'); assert.deepEqual(await lotNames(), ['삼성전자', '성신양회'], '매입단가 내림차순(7,100 · 6,900)');
+        await sp.click('#lotsTable thead th:nth-child(4) .sort-btn'); await sp.click('#lotsTable thead th:nth-child(4) .sort-btn');
+        if (process.env.SS_SHOT_SORT) { await sp.click('#lotsTable thead th:nth-child(6) .sort-btn'); await sp.screenshot({ path: process.env.SS_SHOT_SORT }); await sp.click('#lotsTable thead th:nth-child(6) .sort-btn'); await sp.click('#lotsTable thead th:nth-child(6) .sort-btn'); }
         // 대주 탭으로 바꾸면 대주 잔고 · 문구, 다시 열면 마지막 탭(대주)
         await sp.click('#tabShort'); await sp.waitForFunction(() => { const b = document.querySelector('#lotsTable tbody'); return b && /성신양회/.test(b.textContent) && !/삼성전자/.test(b.textContent); });
         assert.deepEqual(await sp.$$eval('.ss-left h2', h => h.map(x => x.innerText.trim())), ['대주 잔고', '대주 감시 목록']);

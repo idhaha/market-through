@@ -246,3 +246,12 @@ body.side-spot .sd-short, body:not(.side-spot) .sd-spot { display: none !importa
 .kind { display: inline-block; font-size: 11px; line-height: 15px; padding: 0 5px; border-radius: 3px; border: 1px solid #C9D2E0; background: #F3F6FA; color: #3C4657; margin-left: 4px; font-weight: 500; }
 .kind.loan { border-color: #E6C48F; background: #FFF6E6; color: #7A4A00; }
 .kind.mi { border-color: #E6B2AD; background: #FCEFEE; color: #9C2A22; }
+
+/* 열 정렬(2026-11-29): 거래대금 상위 표와 같은 화살표 · 점(style.css rank-sort-button · sort-icon) */
+.tbl th .sort-btn{display:inline-flex;align-items:center;justify-content:center;gap:3px;max-width:100%;border:0;background:transparent;color:inherit;font:inherit;line-height:inherit;cursor:pointer;padding:0}
+.tbl th .sort-btn:hover{color:var(--text);text-decoration:underline}
+.tbl th .sort-btn:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.tbl th .sort-icon{display:inline-flex;flex:none;font-style:normal}
+.tbl th .sort-icon svg{width:8px;height:12px;fill:none;stroke:var(--muted);stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round}
+.tbl th .sort-icon circle{fill:var(--muted);stroke:none}
+.tbl th[aria-sort="ascending"] .sort-icon .u,.tbl th[aria-sort="descending"] .sort-icon .d{stroke:var(--text);stroke-width:1.6}
