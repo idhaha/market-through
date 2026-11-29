@@ -246,7 +246,26 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         // kt00018 평가손익은 수수료 · 세금만 뺀 값이고, 이자는 ka10085 crd_int에 따로 있다. 수익률은 0345처럼 매입(신용)금액 대비로 다시 계산한다.
         for (const lot of next) { lot.interest = interest.get(lot.key) || 0; lot.pl -= lot.interest; if (lot.purAmt) lot.rate = Math.round(lot.pl / lot.purAmt * 10000) / 100; }
         lots = next; lotsAt = now(); lotsError = '';
+        dropGone();
         return lots;
+    }
+
+    // 잔고에서 사라진 감시 건 정리(2026-11-29 사용자 지적: 장중 영웅문에서 삼성E&A 대주를 모두 갚았는데 꺼 둔 감시 건이 목록에 남음).
+    // 주문 전 건(감시중 · 중지 · 만료)의 대출일 묶음이 잔고 조회에 성공한 두 번 이상, 1분 넘게 계속 없으면 목록에서 지운다.
+    // 한 번의 빈 응답으로 감시를 잃지 않게 1분을 둔다. 다른 묶음도 함께 상환(allLots) 건은 같은 종목 묶음이 하나라도 있으면 둔다.
+    // 주문이 나간 건 · 끝난 건(체결완료 등)은 결과를 보도록 그대로 둔다. 지운 건의 처리 기록은 서버 로그에 남긴다.
+    function dropGone() {
+        const keys = new Set(lots.filter(l => l.qty > 0).map(l => l.key)), codes = new Set(lots.filter(l => l.qty > 0).map(l => l.code));
+        let dirty = false;
+        for (const w of [...state.watches]) {
+            if (!['감시중', '중지', '만료'].includes(w.status) || running.has(w.id)) continue;
+            if (keys.has(w.lotKey) || w.allLots && codes.has(w.code)) { if (w.missingAt) { delete w.missingAt; dirty = true; } continue; }
+            if (!w.missingAt) { w.missingAt = now(); dirty = true; continue; }
+            if (now() - w.missingAt < 60000) continue;
+            state.watches = state.watches.filter(x => x !== w); dirty = true;
+            log(`대주 StopLoss 감시 건 정리: ${w.name}(${w.code}, 대출일 ${w.loanDt}) 대주 잔고에서 사라져 목록에서 지움 · 마지막 기록 ${JSON.stringify((w.log || []).slice(-10))}`);
+        }
+        if (dirty) save();
     }
 
     const today = () => kstParts(now()).day;

@@ -297,9 +297,13 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         await np.reload(); await np.waitForSelector('#lotsTable tbody tr.pick'); const n2 = await nInfo();
         assert.equal(n2.closed, true); assert.equal(n2.leftW, n0.leftW); assert.deepEqual(n2.msgs.filter(m => m.startsWith('resize-window')), [], JSON.stringify(n2));
         assert.ok(seenTokens.size === 1 && usedLaunch.size === 1, '새로고침 뒤에도 같은 창 토큰(다시 바꾸지 않음)');
+        // 펴기(2026-11-28 사용자 지적: 설정란이 왼쪽에 잠깐 보였다가 오른쪽으로 옮겨 감): 창을 먼저 늘려 달라고 하고, 창이 늘어나기 전에는 설정란을 보이지 않는다
         await np.click('#foldBtn'); const n3 = await nInfo();
         assert.deepEqual(n3.msgs.filter(m => m.startsWith('resize-window')), [`resize-window:${cut},0,${n1.need},840`], JSON.stringify(n3));
-        assert.equal(n3.closed, false); assert.deepEqual(n3.fold, { closed: false });
+        assert.equal(n3.closed, true, '창이 늘어나기 전에는 접힌 그대로'); assert.deepEqual(n3.fold, { closed: false });
+        const flash = await np.evaluate(() => { const f = document.getElementById('formCard').getBoundingClientRect(); return f.width > 0 && f.left < innerWidth / 2; }); assert.equal(flash, false, '설정란이 왼쪽에 보이지 않음');
+        await np.setViewportSize({ width: 1220, height: 840 }); await np.waitForFunction(() => !document.body.classList.contains('form-closed'), null, { timeout: 2000 });
+        assert.ok(await np.evaluate(() => { const f = document.getElementById('formCard').getBoundingClientRect(), l = document.querySelector('.ss-left').getBoundingClientRect(); return f.left > l.right && Math.abs(f.top - l.top) < 2; }), '창이 늘어난 뒤 설정란은 오른쪽에');
         // 메인 화면 버튼을 다시 누르면 앱이 새 토큰을 넘긴다(서버 재시작 뒤 이어 쓰기)
         await np.check('#topmost'); const topBefore = (await np.evaluate(() => window.__msgs)).filter(m => m === 'topmost:true').length;
         const tok2 = 'b'.repeat(64); await np.evaluate(t => window.refreshNativeShortStopLossCredentials(t), tok2); await np.waitForTimeout(500);

@@ -13,7 +13,7 @@ function fakeKiwoom({ price = 7350, volume = 1000, ask = 7360, nxt = true, io = 
         if (api === 'ka00001') return r({ acctNo: '3699577211' });
         if (api === 'kt00018') { k.balanceEx = [...(k.balanceEx || []), body.dmst_stex_tp]; const nx = body.dmst_stex_tp === 'NXT' && k.nxtBalance; return r({ acnt_evlt_remn_indv_tot: [
             { stk_cd: 'A004980', stk_nm: '/성신양회', crd_tp: '05', crd_tp_nm: '대주', crd_loan_dt: '20261123', rmnd_qty: String(k.held || 1), trde_able_qty: String(k.able), pur_pric: '7030', pur_amt: String(7030 * (k.held || 1)), cur_prc: String(nx ? nx.price : k.price), evltv_prft: nx ? nx.pl : '-10', prft_rt: nx ? nx.rate : '-0.1' },
-            { stk_cd: 'A180640', stk_nm: '한진칼', crd_tp: '00', crd_tp_nm: '', crd_loan_dt: '', rmnd_qty: '1', trde_able_qty: '1' }] }); }
+            { stk_cd: 'A180640', stk_nm: '한진칼', crd_tp: '00', crd_tp_nm: '', crd_loan_dt: '', rmnd_qty: '1', trde_able_qty: '1' }].filter(x => !(k.gone && x.stk_cd === 'A004980')) }); }
         if (api === 'ka10085') return r({ acnt_prft_rt: [{ stk_cd: '004980', crd_tp: '07', loan_dt: '20261123', expr_dt: '20270222', crd_int: String(k.interest || 0) }] });
         if (api === 'ka10001') {
             if (body.stk_cd.endsWith('_NX') && !k.nxt) return r({ cur_prc: '', base_pric: '' });
@@ -545,6 +545,30 @@ async function runUntilDone(e, w, rounds = 40) { for (let i = 0; i < rounds; i++
             r = await trail('2026-11-20T08:01:00', '2026-11-20T08:15:04', '2026-11-20T08:00:00', 15, { set: { nxtPrice: 7020 } });
             assert.deepEqual([r.k.orders[0]?.dmst_stex_tp, r.k.orders[0]?.ord_uv], ['NXT', '7120']);
         }
+    }
+    {
+        // 잔고에서 사라진 감시 건(2026-11-29 사용자 지적: 영웅문에서 대주를 모두 갚았는데 꺼 둔 삼성E&A 감시 건이 목록에 남음)
+        const k = fakeKiwoom({ price: 7000 }), logs = [], clock = { t: at('2026-11-20T10:00:00') }, directory = fs.mkdtempSync(path.join(os.tmpdir(), 'short-stoploss-'));
+        const e = S.createShortStopLoss({ directory, http: k.http, getToken: async () => 'tok', enabled: () => true, openDate: () => true, now: () => clock.t, wait: async ms => { clock.t += ms; }, log: m => logs.push(m) });
+        k.able = 2; k.held = 2; await e.loadLots(); const off = await e.create(input('004980:20261123', { qtyMode: 'shares', qtyValue: 1 })); e.setEnabled(off.id, false);
+        await e.create(input('004980:20261123', { trigger: 7400, qtyMode: 'shares', qtyValue: 1 }));
+        // 조회 실패(빈 응답 아님)는 사라진 것으로 보지 않는다
+        k.gone = true; const post = k.http.post; k.http.post = async (u, b, o) => o.headers['api-id'] === 'kt00018' ? { status: 200, data: { return_code: 5, return_msg: '허용된 요청 개수를 초과' } } : post(u, b, o);
+        await e.loadLots(); clock.t += 120000; await e.loadLots(); assert.equal(e._state().watches.length, 2, '조회 실패로는 지우지 않음');
+        k.http.post = post;
+        // 처음 없을 때는 남기고, 1분 안에 다시 보이면 처음부터 다시 센다
+        await e.loadLots(); assert.equal(e._state().watches.length, 2, '한 번 없음으로는 지우지 않음');
+        k.gone = false; clock.t += 30000; await e.loadLots(); assert.ok(e._state().watches.every(w => !w.missingAt), '다시 보이면 처음부터');
+        k.gone = true; await e.loadLots(); clock.t += 30000; await e.loadLots(); assert.equal(e._state().watches.length, 2, '1분이 안 지났으면 둠');
+        clock.t += 31000; await e.loadLots();
+        assert.equal(e._state().watches.length, 0, '1분 넘게 없으면 감시중 · 중지 건 모두 지움');
+        assert.equal(JSON.parse(fs.readFileSync(path.join(directory, 'state.json'), 'utf8')).watches.length, 0, '저장 파일에서도 지움');
+        assert.equal(logs.filter(m => /잔고에서 사라져 목록에서 지움/.test(m)).length, 2, '서버 로그에 남김');
+        // 끝난 건(체결완료)은 잔고가 없어져도 결과를 보도록 남긴다
+        const k2 = fakeKiwoom({ price: 7350 }), r = engine(k2); await r.e.loadLots(); const w2 = await r.e.create(input('004980:20261123'));
+        await r.e.step(); const done = await runUntilDone(r.e, w2); assert.equal(done.status, '체결완료');
+        k2.gone = true; await r.e.loadLots(); r.clock.t += 61000; await r.e.loadLots(); r.clock.t += 61000; await r.e.loadLots();
+        assert.equal(r.e._state().watches.length, 1, '체결완료 건은 남김'); r.e.stop(); e.stop();
     }
     console.log('short-stoploss: 모든 확인 통과');
 })().catch(error => { console.error(error); process.exit(1); });

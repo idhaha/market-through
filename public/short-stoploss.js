@@ -272,11 +272,11 @@
     const native = window.chrome?.webview;
     const resizeWindow = dw => { if (native && dw) native.postMessage(`resize-window:${Math.round(dw)},0,${window.innerWidth},${window.innerHeight}`); };
     // 펼 때 돌아갈 창 안쪽 폭(CSS px). 늘릴 양을 그때 다시 계산해(목표 폭 - 지금 폭) 반올림 오차가 접고 펼 때마다 쌓이지 않게 한다
-    let foldOpenWidth = 0;
+    let foldOpenWidth = 0, foldPending = false;
     const saveFold = left => { try { localStorage.setItem('short-stoploss-fold', JSON.stringify(left ? { closed: true, left, openWidth: foldOpenWidth } : { closed: false })); } catch {} };
     function setFold(open, { restore } = {}) {
         const left = document.querySelector('.ss-left');
-        if (open === !document.body.classList.contains('form-closed')) return;
+        if (open === !document.body.classList.contains('form-closed') || foldPending) return;
         if (!open) {
             const width = restore ? restore.left : left.getBoundingClientRect().width;
             left.style.flex = `0 1 ${width}px`;
@@ -289,9 +289,17 @@
             }
             saveFold(width);
         } else {
-            left.style.flex = '';
-            document.body.classList.remove('form-closed');
-            if (foldOpenWidth > window.innerWidth) resizeWindow(foldOpenWidth - window.innerWidth);
+            // 펴기(2026-11-28 사용자 지적): 창이 아직 좁을 때 설정란을 먼저 보이면 자리가 없어 왼쪽 아래로 줄바꿈돼 보였다가
+            // 창이 늘어난 뒤 오른쪽으로 옮겨 간다. 독립창 앱에서는 창을 먼저 늘리고, 폭이 다 늘어난 뒤(또는 0.8초 뒤) 설정란을 보인다
+            const target = foldOpenWidth, grow = native && target > window.innerWidth ? target - window.innerWidth : 0;
+            const show = () => { foldPending = false; left.style.flex = ''; document.body.classList.remove('form-closed'); };
+            if (grow) {
+                foldPending = true;
+                const done = () => { if (!foldPending) return; removeEventListener('resize', check); clearTimeout(timer); show(); };
+                const check = () => { if (window.innerWidth >= target - 2) done(); };
+                addEventListener('resize', check); const timer = setTimeout(done, 800);
+                resizeWindow(grow);
+            } else show();
             foldOpenWidth = 0;
             saveFold(0);
         }
@@ -609,7 +617,7 @@
              ['내 주문체결(00) · 3초 조회', '주문 뒤 접수 · 체결 확인. 00은 내 주문이 접수 · 체결 · 정정 · 취소될 때만 오고 바로 반영, 3초 조회는 보조. 덜 체결됐으면 3초마다 미체결 정정(최대 3회)을 결정', '주문을 낸 뒤'],
              ['30초 기록', '확인용 기록 파일 남기기(감시 건의 마지막 판정 · 실시간 수신 건수). 판정 · 주문과는 무관. 파일은 당일 것만 두고 지난 날짜는 지웁니다', '감시 건이 있을 때만']]],
         ['계좌 (2026-11-21)', ['키움 계좌마다 앱키를 따로 둡니다(기본 앱키 계좌 · 끝자리 28 계좌). 두 계좌의 대주 잔고 · 감시 건을 한 화면에 함께 보여 주고, 계좌가 둘 이상이면 종목 코드 옆에 계좌번호 뒤 4자리(예: 0328)를 붙입니다', '잔고 조회 · 대주상환 주문 · 정정 · 취소 · 미체결 확인은 그 잔고 행(감시 건)의 계좌 앱키로 합니다. 다른 계좌로 주문이 나가지 않습니다', '실시간도 계좌마다 그 계좌 앱키의 웹소켓으로 받습니다(웹소켓은 앱키당 하나). 기본 계좌는 VI 모니터와 공용 연결, 끝자리 28 계좌는 자기 연결로 감시 종목 체결(0B)과 그 계좌의 주문체결(00)을 받아 바로 판정 · 확인합니다. 위쪽 "실시간 연결"은 두 계좌가 모두 붙어 있을 때 켜집니다', '잔고 칸의 계좌 고르기는 보기만 바꿉니다. 전체 감시 체크는 지금 보고 있는 계좌(전체 계좌면 모두)에 적용됩니다', '안전장치로 감시가 멈추면 그 계좌만 멈춥니다']],
-        ['감시 단위', ['잔고에서 고른 한 행(종목 + 대출일)만 감시합니다', '"다른 대출일 묶음도 함께 상환"(기본 꺼짐)을 켜면 같은 종목의 모든 대출일을 대출일별로, 만기가 가까운 것부터 상환합니다']],
+        ['감시 단위', ['잔고에서 고른 한 행(종목 + 대출일)만 감시합니다', '그 행이 대주 잔고에서 사라지면(영웅문 등에서 모두 갚음) 주문 전 건(감시중 · 중지 · 만료)은 1분 넘게 계속 없을 때 목록에서 저절로 지워집니다. 주문이 나간 건과 체결완료 등 끝난 건은 결과를 보도록 남습니다(2026-11-29)', '"다른 대출일 묶음도 함께 상환"(기본 꺼짐)을 켜면 같은 종목의 모든 대출일을 대출일별로, 만기가 가까운 것부터 상환합니다']],
         ['발동 조건 (2026-11-28)', ['익절 · 손절 중 켠 것이 먼저 맞는 쪽으로 상환합니다. 각자 자기 조건만 봅니다', '손절: 현재가 ≧ 감시가. 원으로 넣거나, 매입단가(공매도단가) · 등록 시 현재가 대비 +%로 넣습니다(호가단위로 올림해 저장)', '익절 목표가: 현재가 ≦ 목표가. 원 또는 매입단가 · 등록 시 현재가 대비 −%(호가단위로 내림해 저장)', '익절 트레일링 스탑: KRX+NXT 통합 N분봉이 끝난 순간 종가 ≧ M이평(단순)이면 그때 현재가 기준으로 상환. 등록(다시 켠) 뒤 처음 끝나는 봉부터 보고, 봉 종가가 매입단가 이상이면 상환하지 않습니다(그 구간은 손절 조건만, 손절을 껐으면 아무것도 안 함)', '어느 조건으로 발동해도 주문은 같습니다(체결가 +틱 지정가 · 미체결 추격 정정 · 수량)', '현재가를 어느 거래소 체결가로 판정하는지는 아래 시간표의 "판정" 칸. 오늘 체결이 없는 값으로는 판정하지 않습니다', '등록할 때 이미 조건을 만족하면 확인을 받고, 손절을 끈 채 등록하면 오르는 쪽 보호가 없다는 확인을 받습니다', '예전에 등록한 건은 손절 · 원만 켠 건으로 이어집니다']],
         ['엔진 시간표 (평일, 대주상환 기준)', ['○ 됨 · △ 접수만 받고 정해진 시각에 한꺼번에 체결 · × 안 됨 · ? 아직 시험 안 함. 괄호는 실계좌로 확인한 날짜', '2026-09-14 KRX 시간 개편(KRX 애프터마켓 16:00~20:00, 대주 09:00~20:00) 기준입니다'],
             TIMETABLE,
