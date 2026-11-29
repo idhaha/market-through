@@ -78,3 +78,12 @@ test('키움이 토큰을 거부(8005)하면 그 앱키 이름과 거부된 토�
     await call('OLD'); await call('NEW'); await call('TOKEN28');
     assert.deepEqual(rejected, [['main', 'OLD'], ['28', 'TOKEN28']]);
 });
+test('keyOptions: 기본 앱키만 한도를 낮춘다(로컬 시험 KIWOOM_GATE_MAIN, 2026-11-30)', async () => {
+    const gates = createKiwoomGates({ options: { perApi: 4, total: 12 }, keyOptions: { main: { perApi: 2, total: 4 } } });
+    const done = [];
+    for (let i = 0; i < 3; i++) { gates.gate('main').acquire('ka10001').then(() => done.push('main')); gates.gate('28').acquire('ka10001').then(() => done.push('28')); }
+    await new Promise(r => setTimeout(r, 50));
+    assert.deepEqual([done.filter(x => x === 'main').length, done.filter(x => x === '28').length], [2, 3], '기본 앱키는 1초에 API별 2건, 28 앱키는 그대로 4건');
+    await new Promise(r => setTimeout(r, 1100));
+    assert.equal(done.filter(x => x === 'main').length, 3);
+});

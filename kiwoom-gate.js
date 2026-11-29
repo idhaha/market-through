@@ -65,9 +65,10 @@ function createKiwoomGate({ key, perApi = 4, total = 12, cooldownMs = 1000, now 
 }
 
 // 앱키별 관문 모음 + axios 가로채기.
-function createKiwoomGates({ options = {}, log = () => {}, now = Date.now } = {}) {
+// keyOptions: 앱키별로 한도를 따로 줄 때(2026-11-30, 예: 로컬 시험에서 기본 앱키만 낮춤 { main: { perApi: 2, total: 4 } }).
+function createKiwoomGates({ options = {}, keyOptions = {}, log = () => {}, now = Date.now } = {}) {
     const gates = new Map(), tokens = new Map(), rejectedListeners = [];
-    const gate = key => { if (!gates.has(key)) gates.set(key, createKiwoomGate({ key, now, ...options })); return gates.get(key); };
+    const gate = key => { if (!gates.has(key)) gates.set(key, createKiwoomGate({ key, now, ...options, ...(keyOptions[key] || {}) })); return gates.get(key); };
     gate('main');
     const keyOf = authorization => tokens.get(String(authorization || '').replace(/^Bearer\s+/i, '').trim()) || 'main';
     const header = (headers, name) => {

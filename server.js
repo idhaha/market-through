@@ -5,7 +5,11 @@ const brokerCalls = require('./broker-calls').createBrokerCalls({ log: message =
 const express = require('express');
 const axios = require('axios');
 // 키움 호출 관문(2026-11-21): 앱키마다 하나. 키움 REST(axios 기본 인스턴스)는 모두 자기 앱키 관문을 지난다. kiwoom-gate.js 참고.
-const kiwoomGates = require('./kiwoom-gate').createKiwoomGates({ log: message => fileLog(message) }).install(axios);
+// KIWOOM_GATE_MAIN=2,4(2026-11-30): 기본 앱키 관문의 1초 한도(API별, 앱키 전체)를 낮춘다. 오라클과 같은 기본 앱키를 쓰는 로컬 시험에서
+// 오라클 호출(종목수급 · 시장수급 등)의 여유를 남기려는 것이다. 비우면 기본값(4, 12). 오라클에는 두지 않는다.
+const kiwoomGateMain = String(process.env.KIWOOM_GATE_MAIN || '').match(/^\s*(\d+)\s*,\s*(\d+)\s*$/);
+const kiwoomGates = require('./kiwoom-gate').createKiwoomGates({ log: message => fileLog(message),
+    keyOptions: kiwoomGateMain ? { main: { perApi: Math.max(1, Number(kiwoomGateMain[1])), total: Math.max(1, Number(kiwoomGateMain[2])) } } : {} }).install(axios);
 // 키움이 기본 앱키 토큰을 거부하면(8005) 그 토큰을 버리고 다음 호출에서 한 번 새로 받는다(2026-11-22).
 kiwoomGates.onTokenRejected((key, token) => { if (key === 'main') rejectMainKiwoomToken(token); });
 setInterval(() => {
