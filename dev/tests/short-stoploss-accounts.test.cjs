@@ -47,7 +47,7 @@ function fakeKiwoom(token, acctNo, pur) {
     all.mount(app, { allowed: () => true });
     app.use(express.static(path.join(__dirname, '..', '..', 'public')));
     const server = app.listen(0); const port = server.address().port;
-    const browser = await chromium.launch({ headless: true, channel: 'msedge' }); const page = await browser.newPage({ viewport: { width: 1300, height: 760 } });
+    const browser = await chromium.launch({ headless: true, channel: 'msedge' }); const page = await browser.newPage({ viewport: { width: 1300, height: 760 } }); await page.addInitScript(() => { try { localStorage.setItem('order-tab', 'short'); } catch {} }); // 주문창은 처음 열면 현물 탭(2026-11-29): 대주 탭으로 연다
     const errors = []; page.on('pageerror', e => errors.push(String(e)));
     try {
         // 1) 합친 상태: 같은 종목 · 대출일이 계좌별로 다른 행

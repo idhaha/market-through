@@ -1,6 +1,8 @@
 (() => {
     'use strict';
-    // 대주 StopLoss 창 (2026-11-19). 서버: short-stoploss-service.js, 정책: docs/KIWOOM_SHORT_STOPLOSS.md
+    // 주문 창 (2026-11-19 대주 StopLoss → 2026-11-29 '주문' 창, 현물 · 대주 탭). 서버: short-stoploss-service.js(side short · spot), 정책: docs/KIWOOM_SHORT_STOPLOSS.md
+    // 두 탭은 같은 화면(같은 입력 칸)을 쓰고 방향만 바뀐다. 현물: 손절 ≦ · 목표가 ≧ · 트레일링 종가 ≦ 이평 · −틱 · 하한가. 대주: 그 반대.
+    // 방향이 다른 고정 문구는 HTML의 sd-short · sd-spot 중 지금 탭 것만 보인다(body.side-spot). 처음 열면 현물 탭, 그 뒤로는 마지막에 보던 탭(이 PC에 저장).
     const $ = id => document.getElementById(id);
     const fmt = n => Number(n || 0).toLocaleString('ko-KR');
     const tick = p => p < 2000 ? 1 : p < 5000 ? 5 : p < 20000 ? 10 : p < 50000 ? 50 : p < 200000 ? 100 : p < 500000 ? 500 : 1000;
@@ -20,6 +22,11 @@
     const badges = nxt => el('span', { class: 'ex', 'aria-label': nxt ? 'KRX · NXT 거래' : 'KRX만 거래' }, el('span', { class: 'pill krx' }, 'KRX'), el('span', { class: 'pill ' + (nxt ? 'nxt' : 'none') }, 'NXT'));
     const ACTIVE = ['발동', '주문접수', '정정중', '미체결'];
     const short = d => d ? String(d).slice(2) : '-'; // 표에서는 연도 두 자리(26-11-24): 열 너비를 고정해 두기 위해
+    let side = 'spot'; try { if (localStorage.getItem('order-tab') === 'short') side = 'short'; } catch {}
+    const SPOT = () => side === 'spot';
+    const ACT = () => SPOT() ? '매도' : '대주상환';
+    // 현물 보유 종류 꼬리표: 현금 · 융자(대주 탭은 '대주')
+    const kindTag = x => SPOT() ? el('span', { class: 'kind' + (x?.kind === 'loan' ? ' loan' : ''), title: x?.kind === 'loan' ? '신용매수(융자) 보유분' : '현금 보유분(미수 포함)' }, x?.kind === 'loan' ? '융자' : '현금') : el('span', { class: 'dae' }, '대주');
 
     let state = null, offset = 0, selectedLot = '', selectedWatch = '', calendar = {}, calView = null, busy = false;
     // 독립창 앱으로 열면 주소의 #token=...은 '여는 토큰'(5분 안에 한 번만 쓸 수 있음)이다. 이것을 곧바로 '창 토큰'으로 바꿔 받아
@@ -32,8 +39,8 @@
             const r = await fetch('/api/short-stoploss/window-exchange', { method: 'POST', headers: { 'X-SS-Launch': launch } });
             const data = await r.json().catch(() => ({}));
             if (r.ok) { token = data.token; linkError = ''; sessionStorage.setItem('short-stoploss-token', token); return; }
-            error = data.error || '대주창 연결에 실패했습니다. 메인 화면에서 대주StopLoss 버튼을 다시 누르세요.';
-        } catch { error = '서버에 연결하지 못했습니다. 메인 화면에서 대주StopLoss 버튼을 다시 누르세요.'; }
+            error = data.error || '주문창 연결에 실패했습니다. 메인 화면에서 주문 버튼을 다시 누르세요.';
+        } catch { error = '서버에 연결하지 못했습니다. 메인 화면에서 주문 버튼을 다시 누르세요.'; }
         if (token) setTimeout(() => say(error)); else linkError = error;
     }
     const launch = new URLSearchParams(location.hash.slice(1)).get('token');
@@ -45,9 +52,9 @@
     async function api(method, url, body) {
         await ready;
         if (linkError) throw Error(linkError);
-        const r = await fetch('/api/short-stoploss' + url, { method, headers: { 'Content-Type': 'application/json', ...auth() }, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
+        const r = await fetch('/api/short-stoploss' + (SPOT() ? '/spot' : '') + url, { method, headers: { 'Content-Type': 'application/json', ...auth() }, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
         const data = await r.json().catch(() => ({}));
-        if (r.status === 401) throw Error(token ? (data.error || '대주창 연결이 끝났습니다. 메인 화면에서 대주StopLoss 버튼을 다시 누르세요.') : '로그인이 필요합니다. 메인 화면에서 로그인한 뒤 다시 여세요.');
+        if (r.status === 401) throw Error(token ? (data.error || '주문창 연결이 끝났습니다. 메인 화면에서 주문 버튼을 다시 누르세요.') : '로그인이 필요합니다. 메인 화면에서 로그인한 뒤 다시 여세요.');
         if (!r.ok) throw Error(data.error || '서버 오류');
         return data;
     }
@@ -58,6 +65,8 @@
     // ---- 드롭다운(큰 값이 위) ----
     for (let i = 10; i >= 1; i--) $('ticks').append(el('option', { value: i, selected: i === 10 }, `+${i}틱`));
     for (let i = 10; i >= 1; i--) $('chasePct').append(el('option', { value: i, selected: i === 10 }, `+${i}%`));
+    // 틱 · 추격 한도 글자: 대주 +, 현물 −(값은 같음)
+    const signLabels = () => { const g = SPOT() ? '-' : '+'; for (const o of $('ticks').options) o.textContent = `${g}${o.value}틱`; for (const o of $('chasePct').options) o.textContent = `${g}${o.value}%`; };
     // 100%-1주(값 −1, 2026-11-27 사용자 요청): 100% 바로 아래 한 칸이고 기본값. 나머지는 10% 단위
     for (const i of [60, 30, 15, 10, 5, 3, 1]) $('trailMin').append(el('option', { value: i, selected: i === 15 }, String(i)));
     for (const i of [60, 20, 10, 5, 3]) $('trailMa').append(el('option', { value: i, selected: i === 10 }, String(i)));
@@ -71,7 +80,7 @@
         const offAccts = (state.accounts || []).filter(a => a.enabled === false).map(a => a.account);
         $('autoState').textContent = state.enabled ? (offAccts.length ? '자동 주문 켜짐(일부 계좌)' : '자동 주문 켜짐') : '자동 주문 꺼짐';
         $('autoState').className = 'ss-pill ' + (state.enabled ? 'on' : 'off');
-        $('autoState').title = !state.enabled ? '자동 주문이 꺼져 있어 주문을 내지 않습니다(서버 설정 SHORT_STOPLOSS=on으로 켭니다). 장 시간과는 관계없습니다.' : offAccts.length ? '자동 주문 꺼진 계좌: ' + offAccts.join(', ') : '';
+        $('autoState').title = !state.enabled ? `자동 주문이 꺼져 있어 주문을 내지 않습니다(서버 설정 ${SPOT() ? 'SPOT_STOPLOSS' : 'SHORT_STOPLOSS'}=on으로 켭니다, 현물 · 대주 따로). 장 시간과는 관계없습니다.` : offAccts.length ? '자동 주문 꺼진 계좌: ' + offAccts.join(', ') : '';
         $('segment').textContent = state.segment ? state.segment.label : '장 시작 전';
         // 실시간 연결은 계좌마다 따로 보인다(2026-11-21): 기본 계좌는 VI 모니터와 공용 연결, 추가 계좌는 그 계좌 앱키의 연결
         const rts = (state.accounts?.length ? state.accounts : [{ account: state.account, realtime: state.realtime }]).filter(a => a.realtime), box = $('rtStates');
@@ -84,6 +93,9 @@
         $('haltBanner').hidden = !state.halted;
         $('haltText').textContent = state.halted ? '전체 감시 중지: ' + state.haltedReason : '';
         renderAccounts();
+        // 계좌 현금미수금(현물만, 2026-11-29 사용자 요청): 0보다 큰 계좌만 "계좌번호 현금미수금 있음". 종목별 미수는 키움이 주지 않는다
+        const unclSig = SPOT() ? accounts().filter(a => a.uncl > 0 && (!acctFilter || a.id === acctFilter)).map(a => a.account).join('|') : '';
+        if ($('unclTags').dataset.sig !== unclSig) { $('unclTags').textContent = ''; for (const a of unclSig ? unclSig.split('|') : []) $('unclTags').append(el('span', { class: 'kind mi', title: '키움 kt00005 계좌 현금미수금이 있습니다(종목별로는 알 수 없음)' }, `${acct8(a)} 현금미수금 있음`)); $('unclTags').dataset.sig = unclSig; }
         $('lotsAt').textContent = state.lotsError ? '잔고 조회 실패: ' + state.lotsError : state.lotsAt ? new Date(state.lotsAt + 9 * 3600000).toISOString().slice(11, 19) + ' 조회' : '';
     }
     // 계좌(2026-11-21): 잔고 · 감시 건은 저마다 자기 계좌로 조회 · 주문한다. 계좌가 둘 이상이면 종목 코드 옆에 계좌번호 뒤 4자리를 붙이고,
@@ -112,10 +124,10 @@
     function renderLots() {
         const body = $('lotsTable').tBodies[0]; body.textContent = '';
         const lots = shown(state.lots);
-        if (!lots.length) { body.append(el('tr', {}, el('td', { colspan: 8, class: 'empty' }, '대주 잔고가 없습니다'))); return; }
+        if (!lots.length) { body.append(el('tr', {}, el('td', { colspan: 8, class: 'empty' }, SPOT() ? '현물 잔고가 없습니다' : '대주 잔고가 없습니다'))); return; }
         for (const l of lots) {
             const tr = el('tr', { class: 'pick' + (l.key === selectedLot ? ' sel' : ''), tabindex: 0, onclick: () => pickLot(l.key), onkeydown: e => { if (e.key === 'Enter') pickLot(l.key); } },
-                el('td', { title: `${l.name} ${l.code}` }, el('span', { class: 'namecell strong' }, badges(l.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, l.name), el('span', { class: 'code' }, l.code, acctTag(l))))),
+                el('td', { title: `${l.name} ${l.code}` }, el('span', { class: 'namecell strong' }, badges(l.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, l.name, SPOT() ? kindTag(l) : ''), el('span', { class: 'code' }, l.code, acctTag(l))))),
                 el('td', { class: 'r' }, fmt(l.qty)), el('td', { class: 'r' + (l.able < l.qty ? ' warn' : '') }, fmt(l.able) + (l.able < l.qty ? ` (미체결 ${fmt(l.qty - l.able)})` : '')),
                 el('td', { class: 'r' }, fmt(l.sellPrice)), el('td', { class: 'r' }, fmt(l.price)),
                 el('td', { class: 'r ' + (l.pl > 0 ? 'pl-up' : l.pl < 0 ? 'pl-down' : '') }, `${l.pl > 0 ? '+' : ''}${fmt(l.pl)} (${l.rate > 0 ? '+' : ''}${l.rate.toFixed(2)}%)`),
@@ -127,13 +139,14 @@
     // 청산 조건 꼬리표(2026-11-28): 익절 목표가(빨강 ≤) · 트레일링(보라) · 손절(파랑 ≥) 중 켠 것만. 좁은 열이라 가격만 보이고 자세한 내용은 풍선
     function condParts(w) {
         const basis = b => b === 'reg' ? '등록 시 현재가' : '매입단가';
-        return [targetActive(w) && ['tp', `≤ ${fmt(w.target)}`, `익절 목표가 ≤ ${fmt(w.target)}${w.targetMode === 'pct' ? ` (${basis(w.targetBasis)} -${w.targetPct}%)` : ''}`],
-            trailActive(w) && ['tr', `${w.trailMin}분 ${w.trailMa}이평`, `익절 트레일링 ${w.trailMin}분봉 종가 ≥ ${w.trailMa}이평`],
-            stopActive(w) && ['sl', `≥ ${fmt(w.trigger)}`, `손절 ≥ ${fmt(w.trigger)}${w.stopMode === 'pct' ? ` (${basis(w.stopBasis)} +${w.stopPct}%)` : ''}`]].filter(Boolean);
+        const [to, ts, ro, so, ss] = SPOT() ? ['≥', '+', '≤', '≤', '-'] : ['≤', '-', '≥', '≥', '+'];
+        return [targetActive(w) && ['tp', `${to} ${fmt(w.target)}`, `익절 목표가 ${to} ${fmt(w.target)}${w.targetMode === 'pct' ? ` (${basis(w.targetBasis)} ${ts}${w.targetPct}%)` : ''}`],
+            trailActive(w) && ['tr', `${w.trailMin}분 ${w.trailMa}이평`, `익절 트레일링 ${w.trailMin}분봉 종가 ${ro} ${w.trailMa}이평`],
+            stopActive(w) && ['sl', `${so} ${fmt(w.trigger)}`, `손절 ${so} ${fmt(w.trigger)}${w.stopMode === 'pct' ? ` (${basis(w.stopBasis)} ${ss}${w.stopPct}%)` : ''}`]].filter(Boolean);
     }
     const condLabel = w => condParts(w).map(p => p[2]).join(' · ') || '-';
     const condTags = w => el('span', { class: 'cond-tags' }, condParts(w).map(([c, t, title]) => el('span', { class: 'tag ' + c, title }, t)));
-    function methodText(w) { return w.upperLimit ? '상한가 지정가' : `+${w.ticks}틱` + (w.fix ? ` · 정정(한도 ${w.chasePct}%)` : ' · 정정 안 함') + (w.cancelPending ? ' · 미체결 취소' : '') + (w.allLots ? ' · 전체 대출일' : ''); }
+    function methodText(w) { return w.upperLimit ? (SPOT() ? '하한가 지정가' : '상한가 지정가') : `${SPOT() ? '-' : '+'}${w.ticks}틱` + (w.fix ? ` · 정정(한도 ${w.chasePct}%)` : ' · 정정 안 함') + (w.cancelPending ? ' · 미체결 취소' : '') + (w.allLots ? ' · 전체 대출일' : ''); }
     function lastText(w) {
         if (w.status === '감시중') {
             if (!(state.accounts?.find(a => a.id === w.acct)?.enabled ?? state.enabled)) return '자동 주문 꺼짐 · 판정 안 함'; // 그 감시 건 계좌 기준(2026-11-26)
@@ -202,12 +215,12 @@
             box.addEventListener('click', e => e.stopPropagation());
             box.addEventListener('change', () => act(() => api('POST', `/watches/${w.id}/enabled`, { enabled: box.checked })));
             const buttons = el('span', { class: 'row' });
-            if (!ACTIVE.includes(w.status)) buttons.append(el('button', { type: 'button', class: 'btn small', onclick: e => { e.stopPropagation(); if (confirm(`${w.name}(${w.loanDt}) 감시 조건을 지울까요?`)) act(() => api('DELETE', `/watches/${w.id}`)); } }, '삭제'));
+            if (!ACTIVE.includes(w.status)) buttons.append(el('button', { type: 'button', class: 'btn small', onclick: e => { e.stopPropagation(); if (confirm(`${w.name}(${w.loanDt || '현금'}) 감시 조건을 지울까요?`)) act(() => api('DELETE', `/watches/${w.id}`)); } }, '삭제'));
             if (w.status === '만료') buttons.append(el('button', { type: 'button', class: 'btn small', onclick: e => { e.stopPropagation(); pickWatch(w.id); setFold(true); $('until').focus(); openCal(); } }, '연장'));
             buttons.append(el('button', { type: 'button', class: 'btn small link', onclick: e => { e.stopPropagation(); showLog(w.id); } }, '기록'));
             body.append(el('tr', { class: 'pick' + (w.id === selectedWatch ? ' sel' : ''), onclick: () => pickWatch(w.id) },
                 el('td', {}, box), el('td', {}, el('span', { class: 'st ' + statusClass(w.status) }, w.status)),
-                el('td', { title: `${w.name} ${w.code}` }, el('span', { class: 'namecell' }, badges(w.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, w.name), el('span', { class: 'code' }, w.code, acctTag(w))))),
+                el('td', { title: `${w.name} ${w.code}` }, el('span', { class: 'namecell' }, badges(w.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, w.name, SPOT() ? kindTag(w) : ''), el('span', { class: 'code' }, w.code, acctTag(w))))),
                 el('td', { class: 'r' }, qtyText(w)), el('td', { class: 'wrap', title: condLabel(w) }, condTags(w)), el('td', { class: 'wrap', title: methodText(w) }, methodText(w)),
                 el('td', { class: 'wrap ' + (['실패', '확인 필요', '부분체결'].includes(w.status) ? 'loss' : 'muted') }, lastText(w)),
                 el('td', { title: w.loanDt }, short(w.loanDt)), el('td', { title: '~' + w.until }, '~' + short(w.until)), el('td', {}, buttons)));
@@ -215,11 +228,11 @@
     }
 
     // ---- 설정란 ----
-    function currentLot() { const w = state?.watches.find(x => x.id === selectedWatch); return state?.lots.find(l => l.key === (w ? w.lotKey : selectedLot)) || (w ? { key: w.lotKey, code: w.code, name: w.name, loanDt: w.loanDt, maturity: w.maturity, nxt: w.nxt, acct: w.acct, account: w.account, able: 0 } : null); }
+    function currentLot() { const w = state?.watches.find(x => x.id === selectedWatch); return state?.lots.find(l => l.key === (w ? w.lotKey : selectedLot)) || (w ? { key: w.lotKey, code: w.code, name: w.name, kind: w.kind, loanDt: w.loanDt, maturity: w.maturity, nxt: w.nxt, acct: w.acct, account: w.account, able: 0 } : null); }
     function fillLotInfo(lot) {
         const name = $('fName'); name.textContent = '';
         if (!lot) { name.textContent = '-'; $('fLot').textContent = '-'; $('fAcct').textContent = '-'; return; }
-        name.append(lot.name, ' ', el('span', { class: 'code' }, lot.code), badges(lot.nxt), el('span', { class: 'dae' }, '대주'));
+        name.append(lot.name, ' ', el('span', { class: 'code' }, lot.code), badges(lot.nxt), kindTag(lot));
         // 가능수량은 다른 감시 건(감시중 · 중지)에 할당한 수량을 뺀 남은 수량(2026-11-26 사용자 지적: 등록한 수량까지 다 가능으로 보였음)
         const rem = remainingFor(lot, selectedWatch), held = rem == null ? lot.able : rem;
         // 대출일 · 만기일은 잔고 표에 있어 설정란에서는 가능수량만 보인다(2026-11-26 사용자 요청: 제목 '대출일' → '가능수량').
@@ -258,8 +271,8 @@
         // 현재가 = 감시가라 등록하면 바로 발동할 수 있어, 조건 추가 때 확인을 받는다.
         // 칸을 직접 고치거나 화살표를 쓰기 전까지(triggerAuto)는 현재가가 바뀌면 따라간다. 칸을 비우면 회색 "현재 ○○"만 보인다
         $('trigger').value = ''; $('trigger').placeholder = lot?.price ? '현재 ' + fmt(lot.price) : ''; triggerAuto = true; autoTrigger();
-        // 청산 조건 기본값(2026-11-28): 손절 · 원(현재가)만 켜짐 = 예전과 같음. 익절은 꺼 두고, 켜면 목표가 매입단가 -5% · 트레일링 15분 10이평
-        setExit({ stopOn: true, stopMode: 'price', stopPct: 3, stopBasis: 'avg', profitOn: false, targetOn: true, targetMode: 'pct', targetPct: 5, targetBasis: 'avg', target: 0, trailOn: false, trailMin: 15, trailMa: 10 }); fillTarget(lot);
+        // 청산 조건 기본값(2026-11-28): 손절 · 원(현재가)만 켜짐 = 예전과 같음. 익절은 꺼 두고, 켜면 목표가 매입단가 ∓3%(2026-11-29: 대주 −3% · 현물 +3%, 예전 −5%) · 트레일링 15분 10이평
+        setExit({ stopOn: true, stopMode: 'price', stopPct: 3, stopBasis: 'avg', profitOn: false, targetOn: true, targetMode: 'pct', targetPct: 3, targetBasis: 'avg', target: 0, trailOn: false, trailMin: 15, trailMa: 10 }); fillTarget(lot);
         $('until').value = defaultUntil(lot); untilAuto = true; $('calNote').hidden = true;
         $('formMode').textContent = '새 조건';
         renderAll(); updateForm();
@@ -323,16 +336,17 @@
     function setExit(w) {
         const radio = (name, v) => { const r = document.querySelector(`input[name="${name}"][value="${v}"]`); if (r) r.checked = true; };
         $('stopOn').checked = w.stopOn !== false; radio('stopMode', w.stopMode === 'pct' ? 'pct' : 'price');
-        $('stopPct').value = '+' + (Number(w.stopPct) || 3).toFixed(1); $('stopBasis').value = w.stopBasis === 'reg' ? 'reg' : 'avg';
+        $('stopPct').value = (SPOT() ? '-' : '+') + (Number(w.stopPct) || 3).toFixed(1); $('stopBasis').value = w.stopBasis === 'reg' ? 'reg' : 'avg';
         $('profitOn').checked = !!w.profitOn; $('targetOn').checked = w.targetOn !== false; radio('targetMode', w.targetMode === 'price' ? 'price' : 'pct');
-        $('targetPct').value = '-' + (Number(w.targetPct) || 5).toFixed(1); $('targetBasis').value = w.targetBasis === 'reg' ? 'reg' : 'avg';
+        $('targetPct').value = (SPOT() ? '+' : '-') + (Number(w.targetPct) || 3).toFixed(1); $('targetBasis').value = w.targetBasis === 'reg' ? 'reg' : 'avg';
         $('targetPrice').value = w.target ? fmt(w.target) : '';
         $('trailOn').checked = !!w.trailOn; $('trailMin').value = String(w.trailMin || 15); $('trailMa').value = String(w.trailMa || 10);
     }
-    // 목표가(원) 칸 기본값(2026-11-28 사용자 요청: 비워 두지 않음): 매입단가 −5%를 호가 내림한 값(% 기본값과 같은 가격), 매입단가를 모르면 현재가
+    // 목표가(원) 칸 기본값(2026-11-28 사용자 요청: 비워 두지 않음): % 기본값과 같은 가격, 매입단가를 모르면 현재가.
+    // 2026-11-29 사용자 결정: 대주 매입단가 −3%(호가 내림), 현물 매입단가 +3%(호가 올림)
     function fillTarget(lot) {
         if (num($('targetPrice').value)) return;
-        const avg = avgOf(lot), p = avg ? floorTick(avg * 0.95) : lot?.price || 0;
+        const avg = avgOf(lot), p = avg ? (SPOT() ? ceilTick(avg * 1.03) : floorTick(avg * 0.97)) : lot?.price || 0;
         $('targetPrice').value = p ? fmt(p) : '';
     }
     function formValue() {
@@ -347,7 +361,7 @@
     }
     function updateForm() {
         const v = formValue(), lot = currentLot();
-        $('chasePct').disabled = !v.fix || v.upperLimit; $('fix').disabled = v.upperLimit; $('ticks').disabled = v.upperLimit; // 상한가로면 틱은 안 씀
+        $('chasePct').disabled = !v.fix || v.upperLimit; $('fix').disabled = v.upperLimit; $('ticks').disabled = v.upperLimit; // 상한가(현물은 하한가)로면 틱은 안 씀
         $('qtyPct').disabled = v.qtyMode !== 'pct'; $('qtyShares').disabled = v.qtyMode !== 'shares';
         { const rem = remainingFor(lot, selectedWatch), n = num($('qtyShares').value), off = v.qtyMode !== 'shares' || !lot || rem != null && rem < 1;
           $('sharesUp').disabled = off || rem != null && n >= rem; $('sharesDown').disabled = off || n === 1; }
@@ -359,8 +373,10 @@
         const range = (ex.stop && outOf(ex.stopPrice, '감시가')) || (ex.target && outOf(ex.targetPrice, '목표가')) || '';
         // 추격 한도 미리보기: 손절 감시가, 손절을 껐으면 목표가, 둘 다 없으면 현재가로 계산
         const capBase = ex.stop ? ex.stopPrice : ex.target ? ex.targetPrice : ex.trail ? lot?.price || 0 : 0;
-        const cap = capBase ? floorTick(capBase * (1 + v.chasePct / 100)) : 0; // 고른 %를 기준가에 더한 가격, 상한가를 넘으면 상한가(서버 주문도 같음)
-        $('chaseNote').textContent = range || (!v.fix || v.upperLimit ? (v.upperLimit ? '상한가 주문' : '정정 안 함') : !cap ? '-원' : up && cap >= up ? `${fmt(up)}원(상한가)` : `${fmt(cap)}원`);
+        // 대주: 기준가 + %를 내림, 상한가를 넘으면 상한가. 현물: 기준가 − %를 올림, 하한가보다 낮으면 하한가(서버 주문도 같음)
+        const cap = !capBase ? 0 : SPOT() ? ceilTick(capBase * (1 - v.chasePct / 100)) : floorTick(capBase * (1 + v.chasePct / 100));
+        const limitName = SPOT() ? '하한가' : '상한가', atLimit = SPOT() ? low && cap <= low : up && cap >= up;
+        $('chaseNote').textContent = range || (!v.fix || v.upperLimit ? (v.upperLimit ? `${limitName} 주문` : '정정 안 함') : !cap ? '-원' : atLimit ? `${fmt(SPOT() ? low : up)}원(${limitName})` : `${fmt(cap)}원`);
         $('chaseNote').classList.toggle('warn', !!range);
         const w = state?.watches.find(x => x.id === selectedWatch);
         // 수량은 남은 가능수량까지(2026-11-24): 다른 감시 건에 할당한 수량을 뺀 나머지. %는 남은 수량 기준으로 주 수를 보여 준다
@@ -389,8 +405,10 @@
     // 켠 조건 · 원 단위 값 · 등록 가능 여부
     function exitState(v, lot) {
         const basis = b => b === 'reg' ? regOf(lot) : avgOf(lot);
-        const stopPrice = v.stopMode === 'pct' ? (basis(v.stopBasis) && v.stopPct >= 0.1 && v.stopPct <= 50 ? ceilTick(basis(v.stopBasis) * (1 + v.stopPct / 100)) : 0) : v.trigger;
-        const targetPrice = v.targetMode === 'pct' ? (basis(v.targetBasis) && v.targetPct >= 0.1 && v.targetPct <= 50 ? floorTick(basis(v.targetBasis) * (1 - v.targetPct / 100)) : 0) : v.target;
+        // % → 원(서버와 같은 계산): 대주 손절 올림(+%) · 목표가 내림(−%), 현물 손절 내림(−%) · 목표가 올림(+%)
+        const okPct = (b, p) => basis(b) && p >= 0.1 && p <= 50;
+        const stopPrice = v.stopMode === 'pct' ? (okPct(v.stopBasis, v.stopPct) ? (SPOT() ? floorTick(basis(v.stopBasis) * (1 - v.stopPct / 100)) : ceilTick(basis(v.stopBasis) * (1 + v.stopPct / 100))) : 0) : v.trigger;
+        const targetPrice = v.targetMode === 'pct' ? (okPct(v.targetBasis, v.targetPct) ? (SPOT() ? ceilTick(basis(v.targetBasis) * (1 + v.targetPct / 100)) : floorTick(basis(v.targetBasis) * (1 - v.targetPct / 100))) : 0) : v.target;
         const stop = v.stopOn && stopPrice > 0, target = v.profitOn && v.targetOn && targetPrice > 0, trail = v.profitOn && v.trailOn;
         // 켠 조건은 값이 있어야 하고, 하나 이상 켜져 있어야 한다
         const valid = (!v.stopOn || stop) && (!(v.profitOn && v.targetOn) || target) && (stop || target || trail);
@@ -417,8 +435,10 @@
         if (tv && tv.bar && tv.close) {
             const hm = t => new Date(t + 9 * 3600000).toISOString().slice(11, 16), label = tv.end > serverNow() ? hm(serverNow()) : hm(tv.end);
             $('trLead').textContent = ''; $('trLead').append(`${label} 현재 `, el('b', {}, fmt(tv.close)));
-            $('trLt').textContent = tv.close >= tv.maPrice ? '≧' : '<'; $('trMa').textContent = fmt(Math.round(tv.maPrice));
-            const d = (tv.close / tv.maPrice - 1) * 100; $('trDiff').textContent = `(${d >= 0 ? '+' : ''}${d.toFixed(2)}%)`; $('trDiff').className = d >= 0 ? 'loss' : 'gain';
+            // 발동 쪽 부등호: 대주 ≧(종가 ≥ 이평), 현물 ≦(종가 ≤ 이평). 발동 쪽이면 빨강
+            const fireSide = SPOT() ? tv.close <= tv.maPrice : tv.close >= tv.maPrice;
+            $('trLt').textContent = SPOT() ? (fireSide ? '≦' : '>') : (fireSide ? '≧' : '<'); $('trMa').textContent = fmt(Math.round(tv.maPrice));
+            const d = (tv.close / tv.maPrice - 1) * 100; $('trDiff').textContent = `(${d >= 0 ? '+' : ''}${d.toFixed(2)}%)`; $('trDiff').className = fireSide ? 'loss' : 'gain';
         } else { $('trLead').textContent = !trOn ? '' : tv?.error ? tv.error : tv && !tv.bar ? `이평을 낼 봉이 모자랍니다` : '분봉 불러오는 중'; $('trLt').textContent = ''; $('trMa').textContent = ''; $('trDiff').textContent = ''; }
         alignTrail();
     }
@@ -464,15 +484,17 @@
     $('targetPrice').addEventListener('keydown', e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); stepTarget(e.key === 'ArrowUp' ? 1 : -1); } });
     $('targetPrice').addEventListener('blur', () => { const n = num($('targetPrice').value); if (n) $('targetPrice').value = fmt(n); });
     // %: 손절은 +, 목표가는 −로 보인다(0.1~50%). 화살표 ↑는 값을 0.5%p 크게(손절 +3.0 → +3.5, 목표가 -5.0 → -5.5가 아니라 화면 숫자 기준 -4.5)
+    // 부호: 대주는 손절 + · 목표가 −, 현물은 손절 − · 목표가 +
+    const pctSign = id => (id === 'stopPct') === !SPOT() ? 1 : -1;
     function stepPct(id, dir) {
-        const inp = $(id); if (inp.disabled) return; const sign = id === 'stopPct' ? 1 : -1;
+        const inp = $(id); if (inp.disabled) return; const sign = pctSign(id);
         const shown = sign * (pctNum(inp.value) || (sign > 0 ? 3 : 5)), next = Math.round((shown + dir * 0.5) * 10) / 10;
         const mag = Math.min(50, Math.max(0.5, sign * next)); inp.value = (sign > 0 ? '+' : '-') + mag.toFixed(1); updateForm();
     }
     for (const [id, upId, downId] of [['stopPct', 'slPctUp', 'slPctDown'], ['targetPct', 'tpPctUp', 'tpPctDown']]) {
         $(upId).addEventListener('click', () => stepPct(id, 1)); $(downId).addEventListener('click', () => stepPct(id, -1));
         $(id).addEventListener('keydown', e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); stepPct(id, e.key === 'ArrowUp' ? 1 : -1); } });
-        $(id).addEventListener('blur', () => { const n = pctNum($(id).value); if (n) $(id).value = (id === 'stopPct' ? '+' : '-') + n.toFixed(1); });
+        $(id).addEventListener('blur', () => { const n = pctNum($(id).value); if (n) $(id).value = (pctSign(id) > 0 ? '+' : '-') + n.toFixed(1); });
     }
     $('trigUp').addEventListener('click', () => stepTrigger(1));
     $('trigDown').addEventListener('click', () => stepTrigger(-1));
@@ -499,7 +521,8 @@
     // 손절을 끈 채 조건 추가(2026-11-28 사용자 결정): 오르는 쪽 보호가 없다는 확인 창을 익절 박스 자리에 띄운다(대주창 오른쪽 · 아래 경계 안)
     function askStopOff(lot) {
         const dlg = $('stopOffDlg'), box = dlg.querySelector('.cf'), avg = avgOf(lot);
-        $('stopOffText').textContent = `이 조건은 값이 오르는 쪽을 감시하지 않습니다.${avg ? ` 매입단가 ${fmt(avg)}원 위로 올라가도 상환하지 않고, 목표가 · 트레일링은 매입단가 아래에서만 상환합니다.` : ''}`;
+        $('stopOffText').textContent = SPOT() ? `이 조건은 값이 내리는 쪽을 감시하지 않습니다.${avg ? ` 매입단가 ${fmt(avg)}원 아래로 내려가도 매도하지 않고, 목표가 · 트레일링은 매입단가 위에서만 매도합니다.` : ''}`
+            : `이 조건은 값이 오르는 쪽을 감시하지 않습니다.${avg ? ` 매입단가 ${fmt(avg)}원 위로 올라가도 상환하지 않고, 목표가 · 트레일링은 매입단가 아래에서만 상환합니다.` : ''}`;
         dlg.hidden = false;
         const t = $('tpBox').getBoundingClientRect(), f = $('formCard').getBoundingClientRect(), hd = $('formCard').querySelector('.card-hd').offsetHeight, w = box.offsetWidth, h = box.offsetHeight;
         box.style.left = Math.max(8, Math.min(t.left, innerWidth - w - 8)) + 'px';
@@ -516,8 +539,10 @@
     $('addBtn').addEventListener('click', async () => {
         const lot = currentLot(), v = formValue(), ex = exitState(v, lot);
         if (!v.stopOn && !await askStopOff(lot)) return;
-        if (ex.stop && lot.price && lot.price >= ex.stopPrice && !confirm(`현재가 ${fmt(lot.price)}이 감시가 ${fmt(ex.stopPrice)} 이상입니다. 등록하면 바로 발동해 대주상환 주문이 나갈 수 있습니다. 계속할까요?`)) return;
-        if (ex.target && lot.price && lot.price <= ex.targetPrice && !confirm(`현재가 ${fmt(lot.price)}이 목표가 ${fmt(ex.targetPrice)} 이하입니다. 등록하면 바로 발동해 대주상환 주문이 나갈 수 있습니다. 계속할까요?`)) return;
+        // 바로 발동할 값이면 확인(대주: 현재가 ≥ 감시가 · ≤ 목표가, 현물: 현재가 ≤ 손절가 · ≥ 목표가)
+        const p = lot.price, s = SPOT();
+        if (ex.stop && p && (s ? p <= ex.stopPrice : p >= ex.stopPrice) && !confirm(`현재가 ${fmt(p)}이 ${s ? '손절가' : '감시가'} ${fmt(ex.stopPrice)} ${s ? '이하' : '이상'}입니다. 등록하면 바로 발동해 ${ACT()} 주문이 나갈 수 있습니다. 계속할까요?`)) return;
+        if (ex.target && p && (s ? p >= ex.targetPrice : p <= ex.targetPrice) && !confirm(`현재가 ${fmt(p)}이 목표가 ${fmt(ex.targetPrice)} ${s ? '이상' : '이하'}입니다. 등록하면 바로 발동해 ${ACT()} 주문이 나갈 수 있습니다. 계속할까요?`)) return;
         act(async () => { const w = await api('POST', '/watches', { lotKey: lot.key, ...v }); selectedWatch = w.id; if (w.untilNote) say(w.untilNote); });
     });
     $('editBtn').addEventListener('click', () => act(async () => { const w = await api('PUT', `/watches/${selectedWatch}`, formValue()); if (w.untilNote) say(w.untilNote); }));
@@ -530,7 +555,7 @@
     function adjust(s, lot) {
         const today = kstDay(serverNow()), maturity = lot?.maturity || '', notes = [];
         if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) s = today;
-        if (maturity && s > maturity) { s = maturity; notes.push(`대주 만기일(${maturity}) 이후라 만기일로 맞췄습니다`); }
+        if (maturity && s > maturity) { s = maturity; notes.push(`${SPOT() ? '융자' : '대주'} 만기일(${maturity}) 이후라 만기일로 맞췄습니다`); }
         if (s < today) { s = today; notes.push('오늘 이전이라 오늘로 맞췄습니다'); }
         if (!isOpen(s)) { const o = s, d = new Date(s + 'T00:00:00Z'); let g = 0; do d.setUTCDate(d.getUTCDate() - 1); while (!isOpen(d.toISOString().slice(0, 10)) && ++g < 30); s = d.toISOString().slice(0, 10); notes.push(`휴장일(${o})이라 직전 거래일 ${s}로 맞췄습니다`); }
         return { value: s, note: notes.join(' · ') };
@@ -553,7 +578,7 @@
             if (!isOpen(s)) c.push('off'); if (s > maturity || s < today) c.push('over'); if (s === $('until').value) c.push('sel'); if (s === maturity) c.push('mat');
             grid.append(el('button', { type: 'button', class: c.join(' '), onclick: () => { setUntil(s); closeCal(); } }, d));
         }
-        cal.append(grid, el('div', { class: 'ft' }, '회색: 휴장일 · 취소선: 만기일 이후 · 오늘 이전 · 빨간 테두리: 대주 만기일. 골라도 자동 조정됩니다.'));
+        cal.append(grid, el('div', { class: 'ft' }, `회색: 휴장일 · 취소선: 만기일 이후 · 오늘 이전 · 빨간 테두리: ${SPOT() ? '융자' : '대주'} 만기일. 골라도 자동 조정됩니다.`));
     }
     function openCal() { const v = $('until').value || kstDay(serverNow()); calView = new Date(v.slice(0, 7) + '-01T00:00:00Z'); renderCal(); $('cal').hidden = false; $('calBtn').setAttribute('aria-expanded', 'true'); }
     function closeCal() { $('cal').hidden = true; $('calBtn').setAttribute('aria-expanded', 'false'); }
@@ -575,7 +600,7 @@
         try {
             const { watch: w, log } = await api('GET', `/watches/${id}/log`);
             $('logTitle').textContent = `처리 기록 · ${w.name} ${w.code}`;
-            $('logSub').textContent = `대출일 ${w.loanDt} · ${condLabel(w)} · ${methodText(w)} · ~${w.until} · 상태 ${w.status}`;
+            $('logSub').textContent = `${w.loanDt ? '대출일 ' + w.loanDt : '현금'} · ${condLabel(w)} · ${methodText(w)} · ~${w.until} · 상태 ${w.status}`;
             const list = $('logList'); list.textContent = '';
             for (const e of log) list.append(el('div', { class: 'lr' }, el('span', { class: 't' }, new Date(e.at + 9 * 3600000).toISOString().slice(5, 19).replace('T', ' ')), el('span', { class: 'k' }, e.kind), el('span', {}, e.text)));
             if (!log.length) list.append(el('div', { class: 'lr' }, el('span'), el('span'), el('span', { class: 'muted' }, '기록이 없습니다')));
@@ -583,7 +608,7 @@
             const prices = orders.flatMap(o => o.fillPrices || []), avg = prices.length ? Math.round(prices.reduce((a, b) => a + b, 0) / prices.length) : 0;
             const sum = $('logSum'); sum.textContent = '';
             const item = (k, v) => el('div', {}, el('span', {}, k), el('b', {}, v));
-            sum.append(item('체결', total ? `${fmt(filled)}/${fmt(total)}주` : '-'), item('평균 상환가(참고)', avg ? fmt(avg) : '-'),
+            sum.append(item('체결', total ? `${fmt(filled)}/${fmt(total)}주` : '-'), item(SPOT() ? '평균 매도가(참고)' : '평균 상환가(참고)', avg ? fmt(avg) : '-'),
                 item('발동가 대비', avg && w.firePrice ? `${avg - w.firePrice >= 0 ? '+' : ''}${fmt(avg - w.firePrice)}원` : '-'), item('정정', `${orders.reduce((s, o) => s + (o.attempts || 0), 0)}회`));
             $('logModal').hidden = false; $('logModal').querySelector('[data-close]').focus();
         } catch (error) { say(error.message); }
@@ -635,13 +660,24 @@
              ['꺼진 사이 유효기간이 지남', '첫 판정에서 "만료"로 바뀝니다.']],
             ['꺼져 있던 동안의 시세는 볼 수 없습니다. 그사이 감시가를 넘었다가 다시 내려왔다면 발동하지 않습니다.']],
         ['안전장치 · 기록', ['발동은 한 번만: 주문 전에 "발동"을 파일에 기록합니다', '주문 직전에 잔고를 다시 조회합니다', '접수 3초 안에 "+상환대주"가 확인되지 않으면 즉시 취소하고 전체 감시를 멈춥니다(빨간 띠, "확인했습니다"를 눌러야 닫힘)', '발동 · 주문 · 정정 · 체결 · 감시 켬/끔은 바로 저장하고, 30초마다 감시 건의 마지막 판정 · 실시간 수신 건수를 확인용으로 따로 남깁니다(발동 시점과는 무관)', '자동 주문은 SHORT_STOPLOSS=on인 서버에서만 냅니다(지금은 로컬 PC만). 관리자 계정만 이 창을 쓸 수 있습니다']],
-        ['화면', ['처음 창 크기는 1220×840(2026-11-28, 열 때 설정란이 넘치면 그만큼 창을 늘림). 잔고 · 감시 건이 늘면 각 칸 안에서만 스크롤되고, 열 너비도 고정입니다', '안내 문구(주황)와 전체 중지 띠(빨강)는 맨 위 띠 아래에 겹쳐 뜨고 "확인"을 눌러야 닫힙니다. 아래 칸을 밀지 않습니다', '감시 체크박스: 켜면 감시, 끄면 중지(실시간 등록도 해지) · 전체 감시 체크박스', '판정 · 결과: 감시 중이면 마지막 판정 시세, 주의가 필요하면 그 이유, 끝났으면 한 줄 결과 · 기록: 처리 과정 전체']],
+        ['화면', ['처음 창 크기는 1220×880(2026-11-28 1220×840, 2026-11-29 탭 줄만큼 880, 열 때 설정란이 넘치면 그만큼 창을 늘림). 잔고 · 감시 건이 늘면 각 칸 안에서만 스크롤되고, 열 너비도 고정입니다', '안내 문구(주황)와 전체 중지 띠(빨강)는 맨 위 띠 아래에 겹쳐 뜨고 "확인"을 눌러야 닫힙니다. 아래 칸을 밀지 않습니다', '감시 체크박스: 켜면 감시, 끄면 중지(실시간 등록도 해지) · 전체 감시 체크박스', '판정 · 결과: 감시 중이면 마지막 판정 시세, 주의가 필요하면 그 이유, 끝났으면 한 줄 결과 · 기록: 처리 과정 전체']],
         ['아직 시험하지 않은 것', ['시간표의 ? 칸(장 전 08:00~08:50 SOR 체결 거래소), SOR 정정, 여러 대출일 동시 상환, VI 중 접수, ETF · ETN 호가단위, 대주 우선으로 VI 등록을 해지하는 경우']]
+    ];
+    // 현물 탭 정책(2026-11-29 사용자 결정). 시간표 · 확인 주기 · 계좌 · 서버 재시작 동작은 대주와 같다
+    const SPOT_POLICY = [
+        ['현물 탭 (2026-11-29)', ['대주 탭과 같은 화면 · 같은 엔진이고, 진입 · 청산 방향만 반대입니다. 진입(매수)은 영웅문에서 하고, 이 창은 보유분 매도 청산만 합니다', '창을 처음 열면 현물 탭, 그 뒤로는 마지막에 보던 탭이 열립니다']],
+        ['잔고', ['키움 kt00018 개별 조회. 현금 보유분(미수 포함)은 종목마다 한 줄, 신용매수(융자) 보유분은 대출일마다 한 줄. 대주 행은 대주 탭에만 보입니다', '미수는 키움이 종목별로 주지 않아(종목 행에 미수 항목 없음, 2026-11-29 확인) 계좌 현금미수금(kt00005)이 있으면 잔고 제목 옆에 "계좌번호 현금미수금 있음"만 보입니다', '융자 만기일 · 신용이자는 ka10085. 평가손익에서 신용이자를 뺍니다']],
+        ['발동 조건', ['손절: 현재가 ≦ 손절가(KRX · NXT 중 낮은 체결). %는 기준가 × (1 − %)를 호가 내림', '익절 목표가: 현재가 ≧ 목표가(높은 체결). %는 기준가 × (1 + %)를 호가 올림. 기본값 매입단가 +3%', '익절 트레일링: KRX+NXT 통합 N분봉 종가 ≦ M이평이고 종가 > 매입단가일 때(매입단가 이하는 손절 조건에 맡김)', '각자 자기 조건만 봅니다. 손절을 끄면 내리는 쪽은 아무도 보지 않습니다(조건 추가 때 확인)']],
+        ['주문', ['현금 보유분: 일반 매도 kt10001(정정 kt10002 · 취소 kt10003). 융자 보유분: 신용 매도 kt10007 신용구분 33 · 대출일(정정 kt10008 · 취소 kt10009)', '가격: 발동 체결가 − 틱(기본 −10틱) 지정가, 하한가보다 낮으면 하한가. 하한가로를 켜면 처음부터 하한가', '미체결 추격: 3초 간격 최대 3회 아래로(매수1호가 − 틱, − 틱×2, 한도). 한도 = 발동가 × (1 − %)를 호가 올림, 하한가 이상', '접수 3초 안에 매도(대주매도가 아닌 것)로 확인되지 않으면 즉시 취소하고 현물 감시를 모두 멈춥니다', '동일종목 미체결 매도 취소 후 주문(기본 켜짐): 영웅문에서 낸 매도 주문도 취소합니다', '주문 거래소 · 시간표는 대주 탭과 같습니다(KRX · NXT가 함께 열리면 SOR, 한쪽만 열리면 그 시장)']],
+        ['자동 주문 스위치', ['서버 설정 SPOT_STOPLOSS=on인 서버에서만 현물 매도 주문을 냅니다(대주 SHORT_STOPLOSS와 따로). 오라클은 켜고 로컬은 끕니다', '관리자 계정(초기 관리자 하나)만 쓸 수 있습니다']],
+        ['잔고에서 사라진 건', ['현금은 그 종목, 융자는 그 대출일 묶음이 잔고에서 1분 넘게 계속 없으면 주문 전 건(감시중 · 중지 · 만료)을 목록에서 지웁니다. 주문이 나간 건과 끝난 건은 직접 지울 때까지 남습니다']],
+        ['아직 시험하지 않은 것', ['실계좌 현금 매도 · 융자 매도 접수와 체결, 내 주문체결 실시간(00)에서 매도 주문의 구분 문구. 시험 종목은 사용자가 정합니다']]
     ];
     // 항목: [제목, 목록] 또는 [제목, 목록, 표(첫 줄이 머리글), 표 아래 목록]
     function renderPolicy() {
         const b = $('policyBody'); b.textContent = '';
-        for (const [title, lines, table, after] of POLICY) {
+        $('policyTitle').textContent = SPOT() ? '현물 정책' : '대주 정책';
+        for (const [title, lines, table, after] of SPOT() ? SPOT_POLICY : POLICY) {
             b.append(el('h3', {}, title), el('ul', {}, lines.map(t => el('li', {}, t))));
             if (table) b.append(el('table', {}, el('thead', {}, el('tr', {}, table[0].map(t => el('th', { scope: 'col' }, t)))), el('tbody', {}, table.slice(1).map(r => el('tr', {}, r.map((t, i) => el(i ? 'td' : 'th', i ? {} : { scope: 'row' }, marked(t))))))));
             if (after) b.append(el('ul', {}, after.map(t => el('li', {}, t))));
@@ -680,7 +716,9 @@
     function renderAll() { if (!state) return; renderTop(); renderLots(); renderWatches(); fillTitles($('lotsTable')); fillTitles($('watchTable')); }
     async function act(fn) { busy = true; updateForm(); try { await fn(); await poll(); } catch (error) { say(error.message); await poll().catch(() => {}); } finally { busy = false; updateForm(); } }
     async function poll() {
-        const s = await api('GET', '/state'); offset = s.now - Date.now(); state = s;
+        const was = side, s = await api('GET', '/state');
+        if (was !== side) return; // 탭을 바꾸는 사이 온 다른 탭 응답은 버린다
+        offset = s.now - Date.now(); state = s;
         if (selectedWatch && !s.watches.some(w => w.id === selectedWatch)) selectedWatch = '';
         renderAll(); updateForm();
         if (selectedLot) fillLotInfo(currentLot());
@@ -744,6 +782,28 @@
         });
         new ResizeObserver(autoFit).observe(wrap); autoFit();
     }
+    // 탭 바꾸기(2026-11-29): 고른 행 · 설정란을 비우고 그 탭의 서버 상태를 다시 읽는다. 마지막 탭은 이 PC에 저장
+    function applySide() {
+        document.body.classList.toggle('side-spot', SPOT());
+        // 짧은 방향 문구(제목 · 부등호 · 상한가로/하한가로 등)는 한 요소의 글자를 바꾼다. 긴 설명(풍선)은 sd-short · sd-spot 중 하나만 보인다
+        for (const n of document.querySelectorAll('[data-spot]')) n.textContent = SPOT() ? n.dataset.spot : n.dataset.short;
+        for (const b of document.querySelectorAll('.ss-tab')) b.setAttribute('aria-selected', String(b.dataset.side === side));
+        $('thCond').title = SPOT() ? '빨강 ≥ 익절 목표가 · 보라 트레일링 · 파랑 ≤ 손절' : '빨강 ≤ 익절 목표가 · 보라 트레일링 · 파랑 ≥ 손절';
+        signLabels();
+    }
+    function switchSide(next) {
+        if (next === side || busy) return;
+        side = next; try { localStorage.setItem('order-tab', side); } catch {}
+        state = null; selectedLot = ''; selectedWatch = ''; trailView = null; triggerAuto = false;
+        $('lotsTable').tBodies[0].textContent = ''; $('watchTable').tBodies[0].textContent = ''; $('watchSummary').textContent = ''; $('lotsAt').textContent = '';
+        fillLotInfo(null); $('trigger').value = ''; $('trigger').placeholder = ''; $('targetPrice').value = '';
+        setExit({ stopOn: true, stopMode: 'price', stopPct: 3, stopBasis: 'avg', profitOn: false, targetOn: true, targetMode: 'pct', targetPct: 3, targetBasis: 'avg', target: 0, trailOn: false, trailMin: 15, trailMa: 10 });
+        $('formMode').textContent = '잔고에서 행을 고르세요';
+        applySide(); updateForm(); loop();
+    }
+    for (const b of document.querySelectorAll('.ss-tab')) b.addEventListener('click', () => switchSide(b.dataset.side));
+    applySide(); setExit({ stopOn: true, stopMode: 'price', stopPct: 3, stopBasis: 'avg', profitOn: false, targetOn: true, targetMode: 'pct', targetPct: 3, targetBasis: 'avg', target: 0, trailOn: false, trailMin: 15, trailMa: 10 });
+    window.__ssSide = () => side; // 화면 시험용
     resizable($('lotsTable'), 'short-stoploss-cols-lots-v2'); resizable($('watchTable'), 'short-stoploss-cols-watch-v3'); // 열 순서가 바뀌어(2026-11-24) · 감시가 열이 청산 조건 열로 넓어져(2026-11-28) 예전에 저장한 폭은 쓰지 않는다
     autoUntil(); loadCalendar(); loop();
 })();

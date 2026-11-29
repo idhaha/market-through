@@ -570,5 +570,12 @@ async function runUntilDone(e, w, rounds = 40) { for (let i = 0; i < rounds; i++
         k2.gone = true; await r.e.loadLots(); r.clock.t += 61000; await r.e.loadLots(); r.clock.t += 61000; await r.e.loadLots();
         assert.equal(r.e._state().watches.length, 1, '체결완료 건은 남김'); r.e.stop(); e.stop();
     }
+    {
+        // 상한가로(2026-11-29 수정): 화면에서 잠긴 '미체결 추격 한도' 체크(fix)가 켜진 채 와도 추격 한도가 아니라 상한가로 낸다
+        const k = fakeKiwoom({ price: 7350 }), { e } = engine(k); await e.loadLots();
+        const w = await e.create(input('004980:20261123', { upperLimit: true, fix: true, chasePct: 3 }));
+        await e.step(); await runUntilDone(e, w);
+        assert.equal(k.orders[0].ord_uv, '8900', '상한가 8,900(추격 한도 7,570이 아님)'); e.stop();
+    }
     console.log('short-stoploss: 모든 확인 통과');
 })().catch(error => { console.error(error); process.exit(1); });

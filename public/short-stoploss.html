@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>대주 StopLoss</title>
-<link rel="stylesheet" href="short-stoploss.css?v=20261129_gone">
-<script src="short-stoploss.js?v=20261129_gone" defer></script>
+<title>주문</title>
+<link rel="stylesheet" href="short-stoploss.css?v=20261129_tabs">
+<script src="short-stoploss.js?v=20261129_tabs" defer></script>
 </head>
 <body>
 <header class="ss-top">
   <div class="ss-top-left">
-    <h1>대주 StopLoss</h1>
-    <span class="tip"><button type="button" class="i" id="policyBtn" aria-label="대주 StopLoss 정책 전체 보기" aria-haspopup="dialog">i</button></span>
-    <span class="ss-sub">키움 전용 · 대주상환 자동 주문</span>
+    <h1>주문</h1>
+    <span class="tip"><button type="button" class="i" id="policyBtn" aria-label="정책 전체 보기" aria-haspopup="dialog">i</button></span>
+    <span class="ss-sub" id="ssSub"><span data-short="키움 전용 · 대주상환 자동 주문" data-spot="키움 전용 · 현물 매도 자동 주문">키움 전용 · 대주상환 자동 주문</span></span>
     <span id="clock"></span>
     <span class="ss-wincontrols" id="topmostWrap">
       <label class="ss-topmost" title="켜면 메인 화면의 확대 · 축소 배율을 따라갑니다. 끄면 이 창에서 Ctrl+ · Ctrl- 로 바꾼 배율을 그대로 둡니다"><input id="scaleSync" type="checkbox"> 메인창과 보기배율 동기화</label>
@@ -25,6 +25,11 @@
     <span id="segment" class="ss-pill seg"></span>
   </div>
 </header>
+<!-- 탭(2026-11-29 사용자 결정): 현물 · 대주. 처음 열면 현물, 그 뒤로는 마지막에 보던 탭 -->
+<nav class="ss-tabs" role="tablist" aria-label="주문 종류">
+  <button type="button" class="ss-tab" role="tab" id="tabSpot" data-side="spot" aria-selected="false">현물</button>
+  <button type="button" class="ss-tab" role="tab" id="tabShort" data-side="short" aria-selected="false">대주</button>
+</nav>
 <div id="haltBanner" class="ss-halt" hidden>
   <span id="haltText"></span>
   <button type="button" id="resumeBtn">확인했습니다 · 다시 쓰기</button>
@@ -40,16 +45,17 @@
     <section class="card half">
       <div class="card-hd">
         <div class="row">
-          <h2>대주 잔고</h2>
+          <h2><span data-short="대주 잔고" data-spot="현물 잔고">대주 잔고</span></h2>
           <select id="acct" class="inp" aria-label="계좌"><option>확인 중</option></select>
-          <span class="tip"><button type="button" class="i" aria-label="대주 잔고 설명">i</button><span class="tipbox" role="tooltip">키움 kt00018(개별)의 대주 행을 대출일별로 보여 줍니다. 평가손익(대주)은 가격이 내리면 이익(빨강), 오르면 손실(파랑)입니다. 날짜는 연도를 두 자리로 줄여 보여 주고, 마우스를 올리면 전체 날짜가 보입니다. 대출일은 대주매도 결제일(매도일 + 2영업일), 만기일은 ka10085 값입니다. 창이 열려 있으면 30초마다 다시 조회하고, 행이 많으면 이 칸 안에서만 스크롤됩니다. 행을 누르면 오른쪽 설정란이 채워집니다.</span></span>
+          <span class="tip"><button type="button" class="i" aria-label="잔고 설명">i</button><span class="tipbox" role="tooltip"><span class="sd-spot">키움 kt00018(개별)의 현물 보유분입니다. 현금(미수 포함)은 종목마다 한 줄, 신용매수(융자)는 대출일마다 한 줄이고 종목 이름 옆에 현금 · 융자로 표시합니다. 대주 행은 대주 탭에 있습니다. 평가손익은 오르면 이익(빨강), 내리면 손실(파랑)이며 융자는 신용이자를 뺀 값입니다. 미수는 키움이 종목별로 주지 않아 계좌 현금미수금(kt00005)이 있으면 위에 "계좌 현금미수금 있음"으로만 보입니다. 창이 열려 있으면 30초마다 다시 조회합니다. 행을 누르면 오른쪽 설정란이 채워집니다.</span><span class="sd-short">키움 kt00018(개별)의 대주 행을 대출일별로 보여 줍니다. 평가손익(대주)은 가격이 내리면 이익(빨강), 오르면 손실(파랑)입니다. 날짜는 연도를 두 자리로 줄여 보여 주고, 마우스를 올리면 전체 날짜가 보입니다. 대출일은 대주매도 결제일(매도일 + 2영업일), 만기일은 ka10085 값입니다. 창이 열려 있으면 30초마다 다시 조회하고, 행이 많으면 이 칸 안에서만 스크롤됩니다. 행을 누르면 오른쪽 설정란이 채워집니다.</span></span></span>
+          <span id="unclTags" class="row"></span>
         </div>
         <div class="row"><span id="lotsAt" class="muted small"></span><button type="button" id="refreshBtn" class="btn">새로고침</button></div>
       </div>
       <div class="tbl-wrap">
         <table class="tbl" id="lotsTable">
           <colgroup><col data-base="150" data-flex style="width: 150px"><col data-base="60" style="width: 60px"><col data-base="70" style="width: 70px"><col data-base="76" data-flex style="width: 76px"><col data-base="64" data-flex style="width: 64px"><col data-base="120" data-flex style="width: 120px"><col data-base="72" style="width: 72px"><col data-base="72" style="width: 72px"></colgroup>
-          <thead><tr><th>종목</th><th class="r">보유수량</th><th class="r">가능수량</th><th class="r">공매도단가</th><th class="r">현재가</th><th class="r">평가손익(대주)</th><th>대출일</th><th>만기일</th></tr></thead>
+          <thead><tr><th>종목</th><th class="r">보유수량</th><th class="r">가능수량</th><th class="r"><span data-short="공매도단가" data-spot="매입단가">공매도단가</span></th><th class="r">현재가</th><th class="r"><span data-short="평가손익(대주)" data-spot="평가손익">평가손익(대주)</span></th><th>대출일</th><th>만기일</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
@@ -58,16 +64,16 @@
     <section class="card half">
       <div class="card-hd">
         <div class="row">
-          <h2>감시 목록</h2>
+          <h2><span data-short="대주 감시 목록" data-spot="현물 감시 목록">대주 감시 목록</span></h2>
           <span id="watchSummary" class="muted small"></span>
-          <span class="tip"><button type="button" class="i" aria-label="감시 목록 설명">i</button><span class="tipbox" role="tooltip">감시 체크를 켜면 감시, 끄면 중지합니다. 끄면 판정을 멈추고 그 종목의 실시간 등록도 해지하며, 켜면 바로 다시 등록합니다. 전체 감시 체크는 모든 건을 한꺼번에 켜고 끕니다. 판정 · 결과 칸: 감시 중이면 마지막 판정 시세(실시간 체결이면 "· 실시간"), 주의가 필요하면 그 이유, 끝났으면 한 줄 결과입니다. 기록에서 발동 · 주문 · 정정 · 체결 과정을 봅니다. 서버가 다시 켜지면 감시중이던 건은 자동으로 이어서 감시합니다. 접수 3초 안에 "+상환대주"가 확인되지 않으면 즉시 취소하고 전체 감시를 멈춥니다. 건이 많으면 이 칸 안에서만 스크롤되고, 열 너비는 고정입니다.</span></span>
+          <span class="tip"><button type="button" class="i" aria-label="감시 목록 설명">i</button><span class="tipbox" role="tooltip">감시 체크를 켜면 감시, 끄면 중지합니다. 끄면 판정을 멈추고 그 종목의 실시간 등록도 해지하며, 켜면 바로 다시 등록합니다. 전체 감시 체크는 모든 건을 한꺼번에 켜고 끕니다. 판정 · 결과 칸: 감시 중이면 마지막 판정 시세(실시간 체결이면 "· 실시간"), 주의가 필요하면 그 이유, 끝났으면 한 줄 결과입니다. 기록에서 발동 · 주문 · 정정 · 체결 과정을 봅니다. 서버가 다시 켜지면 감시중이던 건은 자동으로 이어서 감시합니다. 접수 3초 안에 <span data-short="&quot;+상환대주&quot;" data-spot="매도">"+상환대주"</span>가 확인되지 않으면 즉시 취소하고 전체 감시를 멈춥니다. 대출일 열은 융자만 보이고 현금은 '-'입니다. 건이 많으면 이 칸 안에서만 스크롤되고, 열 너비는 고정입니다.</span></span>
         </div>
         <label class="row strong"><input id="watchAll" type="checkbox">전체 감시</label>
       </div>
       <div class="tbl-wrap">
         <table class="tbl" id="watchTable">
           <colgroup><col data-base="34" style="width: 34px"><col data-base="62" style="width: 62px"><col data-base="125" data-flex style="width: 125px"><col data-base="76" style="width: 76px"><col data-base="80" data-flex style="width: 80px"><col data-base="72" data-flex style="width: 72px"><col data-base="78" data-flex style="width: 78px"><col data-base="68" style="width: 68px"><col data-base="76" style="width: 76px"><col data-base="48" style="width: 48px"></colgroup>
-          <thead><tr><th>감시</th><th>상태</th><th>종목</th><th class="r th2" title="청산 전에는 감시수량, 청산 뒤에는 청산수량 (보유수량 대비 %)">감시 · 청산수량</th><th title="빨강 ≤ 익절 목표가 · 보라 트레일링 · 파랑 ≥ 손절">청산 조건</th><th>주문 방식</th><th title="최근 판정 · 결과">판정 · 결과</th><th>대출일</th><th>유효기간</th><th>조작</th></tr></thead>
+          <thead><tr><th>감시</th><th>상태</th><th>종목</th><th class="r th2" title="청산 전에는 감시수량, 청산 뒤에는 청산수량 (보유수량 대비 %)">감시 · 청산수량</th><th id="thCond">청산 조건</th><th>주문 방식</th><th title="최근 판정 · 결과">판정 · 결과</th><th>대출일</th><th>유효기간</th><th>조작</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
@@ -90,22 +96,22 @@
       <div class="sec exit-sec">
         <div class="box tp" id="tpBox">
           <div class="row">
-            <label class="row box-t"><input id="profitOn" type="checkbox">익절</label><span class="tag tp">내리면</span>
-            <span class="tip"><button type="button" class="i" aria-label="익절 설명">i</button><span class="tipbox" role="tooltip">목표가와 트레일링 스탑을 각각 켜고 끕니다. 둘 다 켜면 먼저 오는 쪽으로 상환합니다. 손절과 함께 켜도 되고, 각자 자기 조건만 봅니다. 익절을 끄면 목표가 · 트레일링을 모두 보지 않습니다.</span></span>
+            <label class="row box-t"><input id="profitOn" type="checkbox">익절</label><span class="tag tp"><span data-short="내리면" data-spot="오르면">내리면</span></span>
+            <span class="tip"><button type="button" class="i" aria-label="익절 설명">i</button><span class="tipbox" role="tooltip">목표가와 트레일링 스탑을 각각 켜고 끕니다. 둘 다 켜면 먼저 오는 쪽으로 <span data-short="상환" data-spot="매도">상환</span>합니다. 손절과 함께 켜도 되고, 각자 자기 조건만 봅니다. 익절을 끄면 목표가 · 트레일링을 모두 보지 않습니다.</span></span>
           </div>
           <div class="sub" id="targetSub">
             <div class="row indent"><label class="row"><input id="targetOn" type="checkbox" checked>목표가</label>
-              <span class="tip"><button type="button" class="i" aria-label="목표가 설명">i</button><span class="tipbox" role="tooltip">현재가가 목표가 이하로 체결되면 발동합니다(현재가 판정은 손절과 같은 시간표). 두 방식 중 하나를 고릅니다. 원은 그 가격 그대로, %는 고른 기준가 × (1 − %)를 호가단위로 내림한 가격으로 등록할 때 바꿔 저장합니다(괄호에 미리 보여 줌). 매입단가는 잔고의 공매도단가이고, 등록 시 현재가는 등록하는 순간의 현재가입니다. 하한가보다 낮은 값은 넣을 수 없습니다.</span></span></div>
+              <span class="tip"><button type="button" class="i" aria-label="목표가 설명">i</button><span class="tipbox" role="tooltip"><span class="sd-short">현재가가 목표가 이하로 체결되면 발동합니다(현재가 판정은 손절과 같은 시간표). 두 방식 중 하나를 고릅니다. 원은 그 가격 그대로, %는 고른 기준가 × (1 − %)를 호가단위로 내림한 가격으로 등록할 때 바꿔 저장합니다(괄호에 미리 보여 줌). 매입단가는 잔고의 공매도단가이고, 등록 시 현재가는 등록하는 순간의 현재가입니다. 기본값은 매입단가 −3%입니다. 하한가보다 낮은 값은 넣을 수 없습니다.</span><span class="sd-spot">현재가가 목표가 이상으로 체결되면 발동합니다(KRX · NXT 중 높은 체결, 현재가 판정은 손절과 같은 시간표). 두 방식 중 하나를 고릅니다. 원은 그 가격 그대로, %는 고른 기준가 × (1 + %)를 호가단위로 올림한 가격으로 등록할 때 바꿔 저장합니다(괄호에 미리 보여 줌). 매입단가는 잔고의 매입 평균가이고, 등록 시 현재가는 등록하는 순간의 현재가입니다. 기본값은 매입단가 +3%입니다. 상한가보다 높은 값은 넣을 수 없습니다.</span></span></span></div>
             <div class="row indent2 mode-row">
-              <label class="row"><input type="radio" name="targetMode" value="price" aria-label="목표가 원으로">현재가</label><span class="le">≦</span>
+              <label class="row"><input type="radio" name="targetMode" value="price" aria-label="목표가 원으로">현재가</label><span class="le"><span data-short="≦" data-spot="≧">≦</span></span>
               <input id="targetPrice" class="inp num" inputmode="numeric" autocomplete="off" aria-label="목표가(원)" style="width: 84px">
               <span class="stepper"><button type="button" id="tgUp" class="step-btn" aria-label="목표가 한 호가 올리기" title="한 호가 올리기(키보드 ↑)"><svg aria-hidden="true" width="9" height="6" viewBox="0 0 9 6"><path d="M4.5 0.5L8.5 5.5H0.5Z" fill="currentColor"></path></svg></button><button type="button" id="tgDown" class="step-btn" aria-label="목표가 한 호가 내리기" title="한 호가 내리기(키보드 ↓)"><svg aria-hidden="true" width="9" height="6" viewBox="0 0 9 6"><path d="M4.5 5.5L8.5 0.5H0.5Z" fill="currentColor"></path></svg></button></span>
               <span>원</span><span id="targetPriceNote" class="small muted"></span>
             </div>
             <div class="row indent2 mode-row">
-              <label class="row"><input type="radio" name="targetMode" value="pct" checked aria-label="목표가 %로">현재가</label><span class="le">≦</span>
+              <label class="row"><input type="radio" name="targetMode" value="pct" checked aria-label="목표가 %로">현재가</label><span class="le"><span data-short="≦" data-spot="≧">≦</span></span>
               <select id="targetBasis" class="inp basis" aria-label="목표가 % 기준"><option value="avg">매입단가</option><option value="reg">등록 시 현재가</option></select>
-              <input id="targetPct" class="inp num pct" inputmode="decimal" autocomplete="off" aria-label="목표가 %" value="-5.0">
+              <input id="targetPct" class="inp num pct" inputmode="decimal" autocomplete="off" aria-label="목표가 %" value="-3.0">
               <span class="stepper"><button type="button" id="tpPctUp" class="step-btn" aria-label="목표가 % 0.5%p 올리기" title="0.5%p 올리기(키보드 ↑)"><svg aria-hidden="true" width="9" height="6" viewBox="0 0 9 6"><path d="M4.5 0.5L8.5 5.5H0.5Z" fill="currentColor"></path></svg></button><button type="button" id="tpPctDown" class="step-btn" aria-label="목표가 % 0.5%p 내리기" title="0.5%p 내리기(키보드 ↓)"><svg aria-hidden="true" width="9" height="6" viewBox="0 0 9 6"><path d="M4.5 5.5L8.5 0.5H0.5Z" fill="currentColor"></path></svg></button></span>
               <span>%</span><span id="targetCalc" class="small accent"></span>
             </div>
@@ -113,9 +119,9 @@
           <div class="sub" id="trailSub">
             <div class="row indent">
               <label class="row"><input id="trailOn" type="checkbox">트레일링 스탑</label>
-              <select id="trailMin" class="inp" aria-label="분봉"></select><span>분봉 종가</span><span id="trOp" class="le">≧</span>
+              <select id="trailMin" class="inp" aria-label="분봉"></select><span>분봉 종가</span><span id="trOp" class="le"><span data-short="≧" data-spot="≦">≧</span></span>
               <select id="trailMa" class="inp" aria-label="이평"></select><span>이평</span>
-              <span class="tip"><button type="button" class="i" aria-label="트레일링 스탑 설명">i</button><span class="tipbox" role="tooltip">내려가던 값이 다시 오르는 것을 이평으로 잡습니다. KRX+NXT 통합 분봉(키움 ka10080)이 끝난 순간의 종가로만 판정하고(봉 안에서 잠깐 오른 것은 무시), 등록 직후 처음 끝나는 봉부터 봅니다. 종가 ≧ 이평이면(같아도 포함) 그때 현재가 기준으로 아래 주문 박스의 방식대로 대주상환합니다. 이평은 단순이동평균입니다. 봉 종가가 매입단가 이상이면 손실 상환이 되므로 트레일링으로는 상환하지 않습니다(그 구간은 손절 조건만 보고, 손절을 꺼 두었으면 아무것도 상환하지 않음).</span></span>
+              <span class="tip"><button type="button" class="i" aria-label="트레일링 스탑 설명">i</button><span class="tipbox" role="tooltip"><span class="sd-spot">올라가던 값이 다시 내리는 것을 이평으로 잡습니다. KRX+NXT 통합 분봉(키움 ka10080)이 끝난 순간의 종가로만 판정하고(봉 안에서 잠깐 내린 것은 무시), 등록 직후 처음 끝나는 봉부터 봅니다. 종가 ≦ 이평이면(같아도 포함) 그때 현재가 기준으로 아래 주문 박스의 방식대로 매도합니다. 이평은 단순이동평균입니다. 봉 종가가 매입단가 이하이면 손실 매도가 되므로 트레일링으로는 매도하지 않습니다(그 구간은 손절 조건만 보고, 손절을 꺼 두었으면 아무것도 매도하지 않음).</span><span class="sd-short">내려가던 값이 다시 오르는 것을 이평으로 잡습니다. KRX+NXT 통합 분봉(키움 ka10080)이 끝난 순간의 종가로만 판정하고(봉 안에서 잠깐 오른 것은 무시), 등록 직후 처음 끝나는 봉부터 봅니다. 종가 ≧ 이평이면(같아도 포함) 그때 현재가 기준으로 아래 주문 박스의 방식대로 대주상환합니다. 이평은 단순이동평균입니다. 봉 종가가 매입단가 이상이면 손실 상환이 되므로 트레일링으로는 상환하지 않습니다(그 구간은 손절 조건만 보고, 손절을 꺼 두었으면 아무것도 상환하지 않음).</span></span></span>
             </div>
             <div class="row indent small" id="trNow"><span id="trLead"></span><span id="trLt"></span><b id="trMa"></b><span id="trDiff"></span></div>
           </div>
@@ -123,18 +129,18 @@
 
         <div class="box sl" id="slBox">
           <div class="row">
-            <label class="row box-t"><input id="stopOn" type="checkbox" checked>손절</label><span class="tag sl">오르면</span>
-            <span class="tip"><button type="button" class="i" aria-label="현재가 조건 설명">i</button><span class="tipbox" role="tooltip">현재가가 감시가 이상이면 발동합니다. 현재가는 체결가입니다. 09:00~15:20에는 KRX와 NXT 체결 중 어느 쪽이든 감시가 이상이면 발동하고(주문은 SOR, NXT 비대상은 KRX), 08:00~08:50 · 15:30~20:00에는 NXT 체결, 15:20~15:30에는 KRX 예상체결가로 판정합니다. 체결은 VI 모니터와 함께 쓰는 키움 실시간(0B)으로 바로 받고, 5초마다 조회로 한 번 더 봅니다(실시간이 끊기면 1초 조회). 오늘 체결이 없는 값으로는 판정하지 않습니다. 두 방식 중 하나를 고릅니다. 원: 옆 위아래 화살표(또는 칸에서 키보드 ↑ ↓)로 가격대별 호가 단위씩 바꾸고, 그날 상한가 · 하한가 밖으로는 못 갑니다. 잔고 행을 고르면 현재가가 미리 들어가 있고(바로 발동할 수 있어 등록 때 확인을 받음), 직접 고치기 전까지는 현재가를 따라갑니다. %: 고른 기준가 × (1 + %)를 호가단위로 올림한 감시가로 바꿔 저장합니다. 손절을 끄면 오르는 쪽은 아무도 보지 않습니다(조건 추가 때 확인을 받음).</span></span>
+            <label class="row box-t"><input id="stopOn" type="checkbox" checked>손절</label><span class="tag sl"><span data-short="오르면" data-spot="내리면">오르면</span></span>
+            <span class="tip"><button type="button" class="i" aria-label="현재가 조건 설명">i</button><span class="tipbox" role="tooltip"><span class="sd-spot">현재가가 손절가 이하이면 발동해 매도합니다. 09:00~15:20에는 KRX와 NXT 체결 중 어느 쪽이든(낮은 쪽) 손절가 이하이면 발동하고(주문은 SOR, NXT 비대상은 KRX), 08:00~08:50 · 15:30~20:00에는 NXT 체결, 15:20~15:30에는 KRX 예상체결가로 판정합니다. 실시간 체결(0B)로 바로 받고 5초마다 조회로 한 번 더 봅니다. 두 방식 중 하나를 고릅니다. 원: 화살표(키보드 ↑ ↓)로 호가 단위씩, 그날 상한가 · 하한가 밖으로는 못 갑니다. 잔고 행을 고르면 현재가가 미리 들어가 있습니다(바로 발동할 수 있어 등록 때 확인을 받음). %: 고른 기준가 × (1 − %)를 호가단위로 내림한 손절가로 바꿔 저장합니다. 손절을 끄면 내리는 쪽은 아무도 보지 않습니다(조건 추가 때 확인을 받음).</span><span class="sd-short">현재가가 감시가 이상이면 발동합니다. 현재가는 체결가입니다. 09:00~15:20에는 KRX와 NXT 체결 중 어느 쪽이든 감시가 이상이면 발동하고(주문은 SOR, NXT 비대상은 KRX), 08:00~08:50 · 15:30~20:00에는 NXT 체결, 15:20~15:30에는 KRX 예상체결가로 판정합니다. 체결은 VI 모니터와 함께 쓰는 키움 실시간(0B)으로 바로 받고, 5초마다 조회로 한 번 더 봅니다(실시간이 끊기면 1초 조회). 오늘 체결이 없는 값으로는 판정하지 않습니다. 두 방식 중 하나를 고릅니다. 원: 옆 위아래 화살표(또는 칸에서 키보드 ↑ ↓)로 가격대별 호가 단위씩 바꾸고, 그날 상한가 · 하한가 밖으로는 못 갑니다. 잔고 행을 고르면 현재가가 미리 들어가 있고(바로 발동할 수 있어 등록 때 확인을 받음), 직접 고치기 전까지는 현재가를 따라갑니다. %: 고른 기준가 × (1 + %)를 호가단위로 올림한 감시가로 바꿔 저장합니다. 손절을 끄면 오르는 쪽은 아무도 보지 않습니다(조건 추가 때 확인을 받음).</span></span></span>
           </div>
           <div class="row indent mode-row">
-            <label class="row"><input type="radio" name="stopMode" value="price" checked aria-label="손절 원으로">현재가</label><span class="ge">≧</span>
+            <label class="row"><input type="radio" name="stopMode" value="price" checked aria-label="손절 원으로">현재가</label><span class="ge"><span data-short="≧" data-spot="≦">≧</span></span>
             <label for="trigger" class="sr">감시가</label>
             <input id="trigger" class="inp num" inputmode="numeric" autocomplete="off" style="width: 84px">
             <span class="stepper"><button type="button" id="trigUp" class="step-btn" aria-label="감시가 한 호가 올리기" title="한 호가 올리기(키보드 ↑)"><svg aria-hidden="true" width="9" height="6" viewBox="0 0 9 6"><path d="M4.5 0.5L8.5 5.5H0.5Z" fill="currentColor"></path></svg></button><button type="button" id="trigDown" class="step-btn" aria-label="감시가 한 호가 내리기" title="한 호가 내리기(키보드 ↓)"><svg aria-hidden="true" width="9" height="6" viewBox="0 0 9 6"><path d="M4.5 5.5L8.5 0.5H0.5Z" fill="currentColor"></path></svg></button></span>
             <span>원</span><span id="stopPriceNote" class="small muted"></span>
           </div>
           <div class="row indent mode-row">
-            <label class="row"><input type="radio" name="stopMode" value="pct" aria-label="손절 %로">현재가</label><span class="ge">≧</span>
+            <label class="row"><input type="radio" name="stopMode" value="pct" aria-label="손절 %로">현재가</label><span class="ge"><span data-short="≧" data-spot="≦">≧</span></span>
             <select id="stopBasis" class="inp basis" aria-label="손절 % 기준"><option value="avg">매입단가</option><option value="reg">등록 시 현재가</option></select>
             <input id="stopPct" class="inp num pct" inputmode="decimal" autocomplete="off" aria-label="손절 %" value="+3.0">
             <span class="stepper"><button type="button" id="slPctUp" class="step-btn" aria-label="손절 % 0.5%p 올리기" title="0.5%p 올리기(키보드 ↑)"><svg aria-hidden="true" width="9" height="6" viewBox="0 0 9 6"><path d="M4.5 0.5L8.5 5.5H0.5Z" fill="currentColor"></path></svg></button><button type="button" id="slPctDown" class="step-btn" aria-label="손절 % 0.5%p 내리기" title="0.5%p 내리기(키보드 ↓)"><svg aria-hidden="true" width="9" height="6" viewBox="0 0 9 6"><path d="M4.5 5.5L8.5 0.5H0.5Z" fill="currentColor"></path></svg></button></span>
@@ -149,9 +155,9 @@
             <label for="ticks" class="sr">틱</label>
             <select id="ticks" class="inp"></select>
             <span>지정가 또는</span>
-            <label class="row"><input id="upperLimit" type="checkbox">상한가로</label>
-            <span>대주상환</span>
-            <span class="tip"><button type="button" class="i" aria-label="주문 가격 설명">i</button><span class="tipbox" role="tooltip">+틱을 고르면 발동 체결가에 그 틱 수를 더한 지정가로 주문합니다. 기본 +10틱. 예: 7,300 발동 → 7,400 주문(10원 단위 10틱). NXT 체결로 발동해도 그 가격 기준입니다. 손절 · 목표가 · 트레일링 어느 것으로 발동해도 같은 방식으로 냅니다(트레일링은 봉이 끝난 순간의 현재가 기준). 청산은 업틱룰이 없어 매도호가보다 높게 내도 됩니다. 상한가를 넘으면 상한가로 맞춥니다. 상한가로를 켜면 틱 대신 처음부터 상한가 지정가로 내고 정정하지 않습니다(틱 · 미체결 추격 한도는 꺼짐). 실제 체결은 그때 쌓인 매도호가부터 되므로 체결이 가장 확실합니다.</span></span>
+            <label class="row"><input id="upperLimit" type="checkbox"><span data-short="상한가로" data-spot="하한가로">상한가로</span></label>
+            <span><span data-short="대주상환" data-spot="매도">대주상환</span></span>
+            <span class="tip"><button type="button" class="i" aria-label="주문 가격 설명">i</button><span class="tipbox" role="tooltip"><span class="sd-spot">−틱을 고르면 발동 체결가에서 그 틱 수를 뺀 지정가로 매도합니다. 기본 −10틱. 예: 7,000 발동 → 6,900 주문. 손절 · 목표가 · 트레일링 어느 것으로 발동해도 같은 방식입니다. 하한가보다 낮으면 하한가로 맞춥니다. 하한가로를 켜면 처음부터 하한가 지정가로 내고 정정하지 않습니다. 현금 · 미수 보유분은 일반 매도(kt10001), 융자 보유분은 대출일을 지정한 신용 상환 매도(kt10007 신용구분 33)로 냅니다.</span><span class="sd-short">+틱을 고르면 발동 체결가에 그 틱 수를 더한 지정가로 주문합니다. 기본 +10틱. 예: 7,300 발동 → 7,400 주문(10원 단위 10틱). NXT 체결로 발동해도 그 가격 기준입니다. 손절 · 목표가 · 트레일링 어느 것으로 발동해도 같은 방식으로 냅니다(트레일링은 봉이 끝난 순간의 현재가 기준). 청산은 업틱룰이 없어 매도호가보다 높게 내도 됩니다. 상한가를 넘으면 상한가로 맞춥니다. 상한가로를 켜면 틱 대신 처음부터 상한가 지정가로 내고 정정하지 않습니다(틱 · 미체결 추격 한도는 꺼짐). 실제 체결은 그때 쌓인 매도호가부터 되므로 체결이 가장 확실합니다.</span></span></span>
           </div>
           <div class="row oneline indent">
             <label class="row strong"><input id="fix" type="checkbox" checked>미체결 추격 한도는</label>
@@ -159,7 +165,7 @@
             <label for="chasePct" class="sr">추격 한도 %</label>
             <select id="chasePct" class="inp"></select>
             <span id="chaseNote" class="accent small"></span>
-            <span class="tip"><button type="button" class="i" aria-label="미체결 정정 설명">i</button><span class="tipbox" role="tooltip">켜면 덜 체결된 수량을 정정해 따라 올라갑니다. 체결은 내 주문체결 실시간(00)으로 바로 확인하고 3초마다 조회로 한 번 더 봅니다. 3초마다 남은 수량을 최대 3회 정정합니다. 1회: 그때 매도1호가 + 고른 틱, 2회: 매도1호가 + 고른 틱의 2배, 3회: 추격 한도 가격. 추격 한도는 정정으로 따라 올라갈 최고 주문가로, 발동 순간의 체결가(발동가) × (1 + 고른 %)를 호가단위로 내림하고 상한가보다 높으면 상한가입니다. 처음 주문과 모든 정정가는 이 한도와 상한가를 넘지 않고, 한도에 닿으면 더 올리지 않고 알립니다. 오른쪽 금액(○○원)은 아직 발동 전이라 발동가 대신 손절 감시가(손절을 껐으면 목표가, 둘 다 없으면 현재가)로 미리 계산한 값이며, 실제 한도는 발동 순간의 체결가로 다시 계산합니다. 끄면 정정하지 않고 미체결을 알리기만 합니다.</span></span>
+            <span class="tip"><button type="button" class="i" aria-label="미체결 정정 설명">i</button><span class="tipbox" role="tooltip"><span class="sd-spot">켜면 덜 체결된 수량을 정정해 따라 내려갑니다. 3초마다 남은 수량을 최대 3회 정정합니다. 1회: 그때 매수1호가 − 고른 틱, 2회: 매수1호가 − 고른 틱의 2배, 3회: 추격 한도 가격. 추격 한도는 정정으로 따라 내려갈 최저 주문가로, 발동가 × (1 − 고른 %)를 호가단위로 올리고 하한가보다 낮으면 하한가입니다. 오른쪽 금액은 발동 전이라 손절가(손절을 껐으면 목표가, 둘 다 없으면 현재가)로 미리 계산한 값입니다. 끄면 정정하지 않고 미체결을 알리기만 합니다.</span><span class="sd-short">켜면 덜 체결된 수량을 정정해 따라 올라갑니다. 체결은 내 주문체결 실시간(00)으로 바로 확인하고 3초마다 조회로 한 번 더 봅니다. 3초마다 남은 수량을 최대 3회 정정합니다. 1회: 그때 매도1호가 + 고른 틱, 2회: 매도1호가 + 고른 틱의 2배, 3회: 추격 한도 가격. 추격 한도는 정정으로 따라 올라갈 최고 주문가로, 발동 순간의 체결가(발동가) × (1 + 고른 %)를 호가단위로 내림하고 상한가보다 높으면 상한가입니다. 처음 주문과 모든 정정가는 이 한도와 상한가를 넘지 않고, 한도에 닿으면 더 올리지 않고 알립니다. 오른쪽 금액(○○원)은 아직 발동 전이라 발동가 대신 손절 감시가(손절을 껐으면 목표가, 둘 다 없으면 현재가)로 미리 계산한 값이며, 실제 한도는 발동 순간의 체결가로 다시 계산합니다. 끄면 정정하지 않고 미체결을 알리기만 합니다.</span></span></span>
           </div>
           <div class="od-div"></div>
           <div class="row qty-row indent">
@@ -170,16 +176,16 @@
             <span class="qgrp"><label class="row"><input type="radio" name="qtyMode" value="shares">주</label>
             <input id="qtyShares" class="inp num" inputmode="numeric" aria-label="주 수" style="width: calc(4ch + 18px)" disabled>
             <span class="stepper"><button type="button" id="sharesUp" class="step-btn" aria-label="주 수 1주 늘리기" title="1주 늘리기(키보드 ↑)" disabled><svg aria-hidden="true" width="9" height="6" viewBox="0 0 9 6"><path d="M4.5 0.5L8.5 5.5H0.5Z" fill="currentColor"></path></svg></button><button type="button" id="sharesDown" class="step-btn" aria-label="주 수 1주 줄이기" title="1주 줄이기(키보드 ↓)" disabled><svg aria-hidden="true" width="9" height="6" viewBox="0 0 9 6"><path d="M4.5 5.5L8.5 0.5H0.5Z" fill="currentColor"></path></svg></button></span>
-            <span class="tip"><button type="button" class="i" aria-label="수량 설명">i</button><span class="tipbox" role="tooltip">고른 대출일 묶음의 가능수량 대비 % 또는 주 수입니다. 같은 대출일 묶음에 감시 건을 여러 개 둘 수 있고, 가능수량은 다른 감시 건(감시중 · 중지)에 이미 할당한 수량을 뺀 남은 수량입니다. 예: 10주 중 60%(6주)를 등록했으면 다음 건의 100%는 4주입니다. 기본값은 100%-1주로 남은 수량에서 1주를 남깁니다(남은 수량이 1주뿐이면 100%). %는 등록할 때 주 수로 정해지고, 발동하면 그 주 수(그때 가능수량까지)를 상환합니다. 주 칸은 오른쪽 위아래 화살표(또는 칸에서 키보드 ↑ ↓)로 1주씩 바꾸고, 남은 수량보다 많이 넣으면 남은 수량으로 바뀝니다. 주문 직전에 잔고를 다시 조회해 가능수량을 확인합니다.</span></span></span>
+            <span class="tip"><button type="button" class="i" aria-label="수량 설명">i</button><span class="tipbox" role="tooltip"><span class="sd-spot">현물은 현금 보유분이면 그 종목, 융자면 그 대출일 묶음의 가능수량 기준입니다. </span>고른 대출일 묶음의 가능수량 대비 % 또는 주 수입니다. 같은 대출일 묶음에 감시 건을 여러 개 둘 수 있고, 가능수량은 다른 감시 건(감시중 · 중지)에 이미 할당한 수량을 뺀 남은 수량입니다. 예: 10주 중 60%(6주)를 등록했으면 다음 건의 100%는 4주입니다. 기본값은 100%-1주로 남은 수량에서 1주를 남깁니다(남은 수량이 1주뿐이면 100%). %는 등록할 때 주 수로 정해지고, 발동하면 그 주 수(그때 가능수량까지)를 상환합니다. 주 칸은 오른쪽 위아래 화살표(또는 칸에서 키보드 ↑ ↓)로 1주씩 바꾸고, 남은 수량보다 많이 넣으면 남은 수량으로 바뀝니다. 주문 직전에 잔고를 다시 조회해 가능수량을 확인합니다.</span></span></span>
           </div>
           <div id="qtyNote" class="small warn" role="status" hidden></div>
           <div class="row indent">
-            <label class="row"><input id="allLots" type="checkbox">다른 대출일 묶음도 함께 상환</label>
-            <span class="tip"><button type="button" class="i" aria-label="다른 대출일 묶음 설명">i</button><span class="tipbox" role="tooltip">같은 종목의 다른 대출일 묶음도 발동 때 함께 상환합니다. 대출일별로 따로 주문하고, 만기가 가까운 묶음부터 냅니다. 기본은 꺼짐입니다.</span></span>
+            <label class="row"><input id="allLots" type="checkbox">다른 대출일 묶음도 함께 <span data-short="상환" data-spot="매도">상환</span></label>
+            <span class="tip"><button type="button" class="i" aria-label="다른 대출일 묶음 설명">i</button><span class="tipbox" role="tooltip"><span class="sd-spot">같은 종목의 다른 보유분(현금 · 다른 대출일 융자)도 발동 때 함께 매도합니다. </span>같은 종목의 다른 대출일 묶음도 발동 때 함께 <span data-short="상환" data-spot="매도">상환</span>합니다. 대출일별로 따로 주문하고, 만기가 가까운 묶음부터 냅니다. 기본은 꺼짐입니다.</span></span>
           </div>
           <div class="row indent">
-            <label class="row"><input id="cancelPending" type="checkbox" checked>동일종목 미체결 상환 취소 후 주문</label>
-            <span class="tip"><button type="button" class="i" aria-label="미체결 취소 설명">i</button><span class="tipbox" role="tooltip">이 종목에 미체결 대주상환 주문이 있으면 가능수량이 0이라 주문이 거부됩니다. 켜 두면 발동할 때 그 주문을 먼저 취소하고 상환 주문을 냅니다.</span></span>
+            <label class="row"><input id="cancelPending" type="checkbox" checked>동일종목 미체결 <span data-short="상환" data-spot="매도">상환</span> 취소 후 주문</label>
+            <span class="tip"><button type="button" class="i" aria-label="미체결 취소 설명">i</button><span class="tipbox" role="tooltip"><span class="sd-short">이 종목에 미체결 대주상환 주문이 있으면 가능수량이 0이라 주문이 거부됩니다. 켜 두면 발동할 때 그 주문을 먼저 취소하고 상환 주문을 냅니다.</span><span class="sd-spot">이 종목에 미체결 매도 주문(영웅문에서 낸 것 포함)이 있으면 그만큼 가능수량이 줄어 주문이 거부될 수 있습니다. 켜 두면 발동할 때 그 매도 주문을 먼저 취소하고 매도 주문을 냅니다.</span></span></span>
           </div>
         </div>
       </div>
@@ -189,7 +195,7 @@
           <span id="fromDay"></span>
           <input id="until" type="text" class="inp" style="width: 104px" autocomplete="off">
           <button id="calBtn" type="button" class="cal-btn" aria-label="달력 열기" aria-expanded="false"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#3B4556" stroke-width="1.4"><rect x="2" y="3" width="12" height="11" rx="1.5"></rect><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"></path></svg></button>
-          <span class="tip"><button type="button" class="i" aria-label="유효기간 설명">i</button><span class="tipbox" role="tooltip">기본은 등록일 + 1개월입니다. 대주 만기일 이후를 고르면 만기일로, 휴장일을 고르면 직전 거래일로, 오늘 이전이면 오늘로 자동 조정하고 그 이유를 날짜 칸 아래에 잠깐 보여 줍니다. 달력은 달력 아이콘을 누를 때만 뜹니다. 마지막 날 20:00에 만료됩니다.</span></span>
+          <span class="tip"><button type="button" class="i" aria-label="유효기간 설명">i</button><span class="tipbox" role="tooltip">기본은 등록일 + 1개월입니다. <span data-short="대주" data-spot="융자">대주</span> 만기일 이후를 고르면 만기일로, 휴장일을 고르면 직전 거래일로, 오늘 이전이면 오늘로 자동 조정하고 그 이유를 날짜 칸 아래에 잠깐 보여 줍니다. 달력은 달력 아이콘을 누를 때만 뜹니다. 마지막 날 20:00에 만료됩니다.</span></span>
           <div id="cal" class="cal" hidden></div>
           <div id="calNote" class="cal-note" role="status" hidden></div>
         </div>
@@ -241,7 +247,7 @@
 </div>
 <div id="policyModal" class="modal" hidden>
   <div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="policyTitle">
-    <div class="modal-hd"><h2 id="policyTitle">대주 StopLoss 정책</h2><button type="button" class="x" data-close aria-label="닫기">×</button></div>
+    <div class="modal-hd"><h2 id="policyTitle">정책</h2><button type="button" class="x" data-close aria-label="닫기">×</button></div>
     <div id="policyBody" class="policy"></div>
   </div>
 </div>

@@ -1,6 +1,6 @@
 (() => {
     'use strict';
-    // 트레이딩 탭 "대주StopLoss" 버튼(2026-11-19): 수급 버튼 왼쪽.
+    // 트레이딩 탭 "주문" 버튼(2026-11-19 "대주StopLoss" → 2026-11-29 "주문", 현물 · 대주 탭 창): 수급 버튼 왼쪽.
     // 2026-11-20부터 수급 · VI 창처럼 데스크톱 독립창 앱(marketthrough://)으로 연다. 창 위치 · 크기는 앱이 기억하고,
     // 메인 화면의 확대 · 축소 배율을 대주창이 따라간다. Windows PC에서만 버튼을 보인다(VI 창과 같음).
     function place(controls, button) {
@@ -13,8 +13,8 @@
         const platform = navigator.userAgentData?.platform || navigator.platform || '';
         if (!controls || !/Win/i.test(platform)) return;
         const button = document.createElement('button'), status = document.createElement('span');
-        button.type = 'button'; button.className = 'btn-secondary'; button.textContent = '대주StopLoss';
-        button.title = '키움 대주 StopLoss 독립창'; button.dataset.independent = 'short-stoploss';
+        button.type = 'button'; button.className = 'btn-secondary'; button.textContent = '주문';
+        button.title = '키움 주문 독립창(현물 · 대주 자동 청산)'; button.dataset.independent = 'short-stoploss';
         status.setAttribute('role', 'status'); status.dataset.independent = 'short-stoploss-status';
         const put = () => { button.after(status); };
         if (place(controls, button)) put();
@@ -31,7 +31,7 @@
             post('/api/short-stoploss/window-scale', { token, scale: devicePixelRatio }).then(r => { if (r.status === 404) { token = ''; sessionStorage.removeItem('short-stoploss-window-token'); } }).catch(() => {});
         });
         button.addEventListener('click', async () => {
-            button.disabled = true; status.textContent = '대주창 실행 중';
+            button.disabled = true; status.textContent = '주문창 실행 중';
             try {
                 const response = await post('/api/short-stoploss/window', { scale: devicePixelRatio });
                 const data = await response.json().catch(() => ({}));

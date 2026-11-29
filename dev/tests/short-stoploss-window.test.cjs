@@ -47,7 +47,7 @@ const { createShortStopLossWindowAccess } = require('../../short-stoploss-window
         const lateEx = await call('/api/short-stoploss/window-exchange', { launch: late }); assert.equal(lateEx.status, 401); assert.match((await lateEx.json()).error, /5분/);
         const ok = await issue(); clock.t += 5 * 60000 - 1000; assert.equal((await call('/api/short-stoploss/window-exchange', { launch: ok })).status, 200);
         // 모르는 토큰 · 로그아웃(쿠키 세션 만료)이면 401과 다시 여는 방법 안내
-        const bad = await call('/api/short-stoploss/state', { token: 'f'.repeat(64) }); assert.equal(bad.status, 401); assert.match((await bad.json()).error, /대주StopLoss 버튼을 다시/);
+        const bad = await call('/api/short-stoploss/state', { token: 'f'.repeat(64) }); assert.equal(bad.status, 401); assert.match((await bad.json()).error, /주문 버튼을 다시/);
         assert.equal((await call('/api/short-stoploss/window-exchange', { launch: 'f'.repeat(64) })).status, 401);
         delete sessions['sid=admin'];
         assert.equal((await call('/api/short-stoploss/state', { token })).status, 401);

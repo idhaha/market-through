@@ -236,3 +236,13 @@ label.row>input[type=checkbox],label.row>input[type=radio]{position:relative;top
 .exit-sec .box{gap:4px}.box .sub{gap:4px}.exit-sec{gap:6px}
 /* 2026-11-28 사용자 지적(설정란 오른쪽 여백이 큼): 박스 안 줄 간격 · % 칸을 줄여 가장 긴 줄(목표가 % 줄)을 짧게 하고 설정란 폭도 그만큼 줄인다 */
 .form-body .box .row:not(label){gap:4px}.inp.pct{width:46px}
+
+/* 주문창 탭(2026-11-29): 현물 · 대주. 방향이 다른 문구는 sd-short · sd-spot 중 지금 탭 것만 보인다(풍선 복사본 포함) */
+body.side-spot .sd-short, body:not(.side-spot) .sd-spot { display: none !important; }
+.ss-tabs { flex: 0 0 auto; display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); background: #E8EBF0; }
+.ss-tab { font: inherit; font-size: 14px; font-weight: 700; padding: 7px 22px; border: 1px solid var(--line); border-bottom: none; border-radius: 6px 6px 0 0; background: #E2E6EC; color: var(--muted); cursor: pointer; position: relative; top: 1px; }
+.ss-tab[aria-selected="true"] { background: var(--bg); color: var(--accent); box-shadow: inset 0 3px 0 #2F6FD6; }
+.ss-tab:focus-visible { outline: 2px solid #2F6FD6; outline-offset: -2px; }
+.kind { display: inline-block; font-size: 11px; line-height: 15px; padding: 0 5px; border-radius: 3px; border: 1px solid #C9D2E0; background: #F3F6FA; color: #3C4657; margin-left: 4px; font-weight: 500; }
+.kind.loan { border-color: #E6C48F; background: #FFF6E6; color: #7A4A00; }
+.kind.mi { border-color: #E6B2AD; background: #FCEFEE; color: #9C2A22; }

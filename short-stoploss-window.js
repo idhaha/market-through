@@ -11,7 +11,7 @@ const validScale = v => { const n = Number(v); return n >= 0.25 && n <= 8 ? n : 
 const newToken = () => crypto.randomBytes(32).toString('hex');
 function createShortStopLossWindowAccess({ session, allowed, now = Date.now }) {
     const launches = new Map(), grants = new Map();
-    const expired = '대주창 연결이 끝났습니다(서버 재시작 등). 메인 화면에서 대주StopLoss 버튼을 다시 누르세요.';
+    const expired = '주문창 연결이 끝났습니다(서버 재시작 등). 메인 화면에서 주문 버튼을 다시 누르세요.'; // 2026-11-29 대주창 → 주문창(현물 · 대주 탭)
     const tidy = () => { const t = now(); for (const m of [launches, grants]) for (const [k, g] of m) if (g.expiresAt <= t) m.delete(k); };
     const exchangePath = '/short-stoploss/window-exchange';
     // 창 토큰으로 쓸 수 있는 곳: 대주 API 전체(창 발급 · 상태 · 배율 보고 제외)와 휴장일 달력. 여는 토큰은 바꿔 받는 데만 쓴다
@@ -22,7 +22,7 @@ function createShortStopLossWindowAccess({ session, allowed, now = Date.now }) {
             if (req.method !== 'POST') return res.status(405).json({ error: '잘못된 요청' });
             const launch = launches.get(String(req.headers['x-ss-launch']));
             if (!launch || launch.used || launch.openBy <= now() || !session({ headers: { cookie: launch.cookie } })) {
-                return res.status(401).json({ error: launch?.used ? '이미 쓴 연결입니다. 메인 화면에서 대주StopLoss 버튼을 다시 누르세요.' : launch && launch.openBy <= now() ? '창이 늦게 열려 연결 시간(5분)이 지났습니다. 메인 화면에서 대주StopLoss 버튼을 다시 누르세요.' : expired });
+                return res.status(401).json({ error: launch?.used ? '이미 쓴 연결입니다. 메인 화면에서 주문 버튼을 다시 누르세요.' : launch && launch.openBy <= now() ? '창이 늦게 열려 연결 시간(5분)이 지났습니다. 메인 화면에서 주문 버튼을 다시 누르세요.' : expired });
             }
             const token = newToken();
             grants.set(token, { cookie: launch.cookie, email: launch.email, expiresAt: now() + GRANT_MS, scale: launch.scale });
@@ -38,9 +38,9 @@ function createShortStopLossWindowAccess({ session, allowed, now = Date.now }) {
     const launchOf = req => { const l = launches.get(String(req.body?.token || '')); return l && l.email === req.authUser?.email && l.expiresAt > now() ? l : null; };
     function mount(app) {
         app.post('/api/short-stoploss/window', (req, res) => {
-            if (!allowed(req)) return res.status(403).json({ error: '대주 StopLoss는 관리자 계정만 쓸 수 있습니다.' });
+            if (!allowed(req)) return res.status(403).json({ error: '주문창은 관리자 계정만 쓸 수 있습니다.' });
             tidy();
-            if (launches.size >= 200) return res.status(429).json({ error: '대주창 연결 한도' });
+            if (launches.size >= 200) return res.status(429).json({ error: '주문창 연결 한도' });
             const token = newToken();
             // openBy: 이때까지 한 번 바꿔 받아야 한다. expiresAt: 메인 화면이 이 값으로 상태 · 배율을 보고할 수 있는 기간(창 토큰과 같음)
             launches.set(token, { cookie: req.headers.cookie, email: req.authUser.email, openBy: now() + LAUNCH_MS, expiresAt: now() + GRANT_MS, scale: validScale(req.body?.scale), used: false, grant: '' });
@@ -52,13 +52,13 @@ function createShortStopLossWindowAccess({ session, allowed, now = Date.now }) {
         // 메인 화면 확대 · 축소가 바뀌면 열린 대주창도 따라간다(VI 창과 같음)
         app.post('/api/short-stoploss/window-scale', (req, res) => {
             const l = launchOf(req), scale = validScale(req.body?.scale);
-            if (!l) return res.status(404).json({ error: '대주창 없음' });
+            if (!l) return res.status(404).json({ error: '주문창 없음' });
             if (scale == null) return res.status(400).json({ error: '잘못된 배율' });
             l.scale = scale; const g = grants.get(l.grant); if (g) g.scale = scale;
             res.set('Cache-Control', 'no-store').json({ ok: true });
         });
         app.get('/api/short-stoploss/window-info', (req, res) => {
-            if (!req.ssWindow) return res.status(404).json({ error: '대주창 아님' });
+            if (!req.ssWindow) return res.status(404).json({ error: '주문창 아님' });
             res.set('Cache-Control', 'no-store').json({ scale: req.ssWindow.scale });
         });
     }

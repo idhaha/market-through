@@ -71,7 +71,7 @@ internal sealed class IndependentForm : Form {
         Text = "MarketThrough 독립창"; Font = new Font("맑은 고딕", 9F); FormBorderStyle = FormBorderStyle.Sizable; BackColor = Color.FromArgb(210, 218, 230);
         if (pagePath == "/quick-note.html") Text = "MarketThrough 노트";
         if (pagePath == "/vi-monitor.html") Text = "MarketThrough VI 모니터링";
-        if (pagePath == "/short-stoploss.html") Text = "MarketThrough 대주 StopLoss";
+        if (pagePath == "/short-stoploss.html") Text = "MarketThrough 주문"; // 2026-11-29 대주 StopLoss → 주문(현물 · 대주 탭)
         MinimumSize = new Size(320, 160); Size = new Size(1250, 800); StartPosition = FormStartPosition.Manual;
         Directory.CreateDirectory(folder); RestoreBoundsFromDisk();
         displayLayout = GetDisplayLayout();
@@ -206,10 +206,10 @@ internal sealed class IndependentForm : Form {
         var area = Screen.PrimaryScreen.WorkingArea;
         int width = 1250, height = 800;
         if (pagePath == "/short-stoploss.html") {
-            // 대주창 처음 크기: 화면 안쪽 1220×840(웹 화면 단위, 2026-11-28 청산 조건 박스로 설정란이 길어져 1200×660에서 늘림). 이 앱은 화면 배율을 인식하므로 배율만큼 키우고 테두리 · 제목 표시줄을 더한다
+            // 대주창 처음 크기: 화면 안쪽 1220×880(웹 화면 단위, 2026-11-28 청산 조건 박스로 1200×660 → 1220×840, 2026-11-29 현물 · 대주 탭 줄만큼 880). 이 앱은 화면 배율을 인식하므로 배율만큼 키우고 테두리 · 제목 표시줄을 더한다
             float dpi = 96; using (var g = CreateGraphics()) dpi = g.DpiX;
             width = (int)Math.Round(1220 * dpi / 96) + SystemInformation.FrameBorderSize.Width * 2;
-            height = (int)Math.Round(840 * dpi / 96) + SystemInformation.CaptionHeight + SystemInformation.FrameBorderSize.Height * 2;
+            height = (int)Math.Round(880 * dpi / 96) + SystemInformation.CaptionHeight + SystemInformation.FrameBorderSize.Height * 2;
         }
         Bounds = new Rectangle(area.Left + 30, area.Top + 30, Math.Min(width, area.Width), Math.Min(height, area.Height));
         preferredBounds = Bounds;

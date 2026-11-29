@@ -4,7 +4,8 @@
 //  - 계좌가 하나뿐이어도 같은 형식을 쓴다.
 const SEP = '|';
 
-function createShortStopLossAccounts(accounts) {
+// 현물(2026-11-29): 같은 묶음을 base '/api/short-stoploss/spot'으로 하나 더 둔다(주문창 현물 탭)
+function createShortStopLossAccounts(accounts, { base = '/api/short-stoploss', name = '대주 StopLoss' } = {}) {
     const byId = new Map(accounts.map(a => [a.id, a]));
     const split = value => {
         const s = String(value || ''), i = s.indexOf(SEP);
@@ -30,7 +31,8 @@ function createShortStopLossAccounts(accounts) {
             // 자동 주문 켜짐(2026-11-26 사용자 지적): 계좌를 합친 상태에 enabled가 빠져 오라클(SHORT_STOPLOSS=on)에서도 늘 '자동 주문 꺼짐'이었고
             // 감시 건 판정 칸도 '자동 주문 꺼짐 · 판정 안 함'으로 보였다(11/21 추가 계좌부터, 실제 판정은 돌고 있었음). 한 계좌라도 켜져 있으면 켜짐, 계좌별 값은 accounts[].enabled.
             enabled: snaps.some(([, s]) => s.enabled), segment: first.segment, now: first.now,
-            accounts: snaps.map(([a, s]) => ({ id: a.id, account: tag(a, s), enabled: !!s.enabled, lotsAt: s.lotsAt, lotsError: s.lotsError, halted: s.halted, realtime: s.realtime })),
+            // uncl: 계좌 현금미수금(현물만, 2026-11-29)
+            accounts: snaps.map(([a, s]) => ({ id: a.id, account: tag(a, s), enabled: !!s.enabled, lotsAt: s.lotsAt, lotsError: s.lotsError, halted: s.halted, realtime: s.realtime, uncl: s.uncl || 0 })),
             account: snaps.map(([a, s]) => tag(a, s)).join(' · '),
             halted: halted.length > 0, haltedReason: halted.map(([a, s]) => (snaps.length > 1 ? tag(a, s) + ': ' : '') + s.haltedReason).join(' / '), haltedAt: Math.max(0, ...halted.map(([, s]) => s.haltedAt || 0)),
             lotsAt: Math.min(...snaps.map(([, s]) => s.lotsAt || 0)) || 0,
@@ -42,10 +44,9 @@ function createShortStopLossAccounts(accounts) {
     const accountOf = a => a.svc.snapshot().account || a.id;
 
     function mount(app, { allowed }) {
-        const guard = (req, res, next) => allowed(req) ? next() : res.status(403).json({ error: '대주 StopLoss는 관리자 계정만 쓸 수 있습니다' });
+        const guard = (req, res, next) => allowed(req) ? next() : res.status(403).json({ error: `${name}는 관리자 계정만 쓸 수 있습니다` });
         const send = (res, fn) => Promise.resolve().then(fn).then(v => res.set('Cache-Control', 'no-store').json(v ?? { ok: true }))
             .catch(error => res.status(error.status || 502).set('Cache-Control', 'no-store').json({ error: error.status ? error.message : '키움 조회에 실패했습니다: ' + (error.message || error) }));
-        const base = '/api/short-stoploss';
         const one = (id, fn) => { const [a, rest] = split(id); return Promise.resolve(fn(a.svc, rest)).then(w => w && w.id ? watchOut(a, w, accountOf(a)) : w); };
         app.get(base + '/state', guard, (req, res) => send(res, state));
         app.post(base + '/refresh', guard, (req, res) => send(res, async () => { for (const a of accounts) await a.svc.loadLots(); return state(); }));
