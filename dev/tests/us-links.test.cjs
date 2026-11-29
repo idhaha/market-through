@@ -173,7 +173,7 @@ const assert = require('node:assert/strict');
  await appPage.addScriptTag({content:fs.readFileSync('public/app.js','utf8')});
  const integration = await appPage.evaluate(() => {
   ensurePermanentTabs(); activateTab(US_TAB_ID);
-  const adjacent = document.querySelector('[data-tab="tab_earnings"]').nextElementSibling.dataset.tab;
+  const earningsNext = document.querySelector('[data-tab="tab_earnings"]').nextElementSibling; const adjacent = earningsNext.dataset.tab + '>' + earningsNext.nextElementSibling.dataset.tab;
   tabData[US_TAB_ID].items=[{id:'integration',title:'연결 검증',url:'https://example.com'}];
   USLinks.refresh();
   const snapshot=getSerializedState(); resetDynamicTabs();
@@ -181,7 +181,7 @@ const assert = require('node:assert/strict');
   applyData(snapshot);
   return {adjacent,retained,count:document.querySelectorAll('[data-tab="tab_us"]').length,items:getSerializedState().contents[US_TAB_ID].items};
  });
- assert.equal(integration.adjacent,'tab_us'); assert.ok(integration.retained);
+ assert.equal(integration.adjacent,'tab_economy>tab_us'); assert.ok(integration.retained);
  assert.equal(integration.count,1); assert.equal(integration.items[0].id,'integration');
  console.log('PASS: add, open, double-click edit, copy, duplicate rejection, update, reorder, delete confirmation, URL validation, restore, truncation, permanent tab order, settings integration');
  } finally {await browser.close();}

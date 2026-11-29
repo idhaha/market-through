@@ -13,6 +13,7 @@ const PERM_TAB_ID = 'tab_rank';
 const MEMO_TAB_ID = 'tab_memo';
 const EARNINGS_TAB_ID = 'tab_earnings';
 const US_TAB_ID = 'tab_us';
+const ECONOMY_TAB_ID = 'tab_economy';
 const BASE_INTEREST_TAB_ID = 'tab_base_interest';
 const BASE_INTEREST_SOURCES = [
     { id: 'cbrates', name: 'CBRates', url: 'https://www.cbrates.com/' },
@@ -1804,6 +1805,19 @@ function ensurePermanentTabs() {
     }
     earningsBtn.textContent = '증시캘린더';
     earningsBtn.title = '고정 탭 (증시 캘린더)';
+    // 경기 탭: 증시캘린더 바로 뒤
+    let economyBtn = document.querySelector(`.tab-btn[data-tab="${ECONOMY_TAB_ID}"]`);
+    if (!economyBtn) {
+        economyBtn = document.createElement('button');
+        economyBtn.className = 'tab-btn perm-tab';
+        economyBtn.dataset.tab = ECONOMY_TAB_ID;
+        economyBtn.dataset.perm = 'true';
+        economyBtn.draggable = false;
+    }
+    economyBtn.textContent = '경기';
+    economyBtn.title = '고정 탭 (선행 신호 · 경제 국면별 자산 배분 · 경기 순환 시계)';
+    tabsWrapper.insertBefore(economyBtn, earningsBtn.nextSibling);
+    createTabContentElement(ECONOMY_TAB_ID);
     let usBtn = document.querySelector(`.tab-btn[data-tab="${US_TAB_ID}"]`);
     if (!usBtn) {
         usBtn = document.createElement('button');
@@ -1814,7 +1828,7 @@ function ensurePermanentTabs() {
     }
     usBtn.textContent = '자본동향';
     usBtn.title = '고정 탭 (자본동향)';
-    tabsWrapper.insertBefore(usBtn, earningsBtn.nextSibling);
+    tabsWrapper.insertBefore(usBtn, economyBtn.nextSibling);
     createTabContentElement(US_TAB_ID);
     let interestBtn = document.querySelector(`.tab-btn[data-tab="${BASE_INTEREST_TAB_ID}"]`);
     if (!interestBtn) {
@@ -1846,6 +1860,7 @@ function resolveTabName(tabId, candidateName = null, tabObj = null) {
     if (tabId === BASE_INTEREST_TAB_ID) return '기준금리';
     if (tabId === EARNINGS_TAB_ID) return '증시캘린더';
     if (tabId === US_TAB_ID) return '자본동향';
+    if (tabId === ECONOMY_TAB_ID) return '경기';
 
     // 1. 이미 유효하고 '(복구)'가 없는 후보 이름인 경우
     if (candidateName && typeof candidateName === 'string' && !candidateName.includes("(복구)") && candidateName.trim() !== "") {
@@ -2019,7 +2034,7 @@ async function syncSettingsToServer(data) {
 
 function saveTabState(tabId) {
     const content = document.getElementById(tabId);
-    if (!content || tabId === PERM_TAB_ID || tabId === EARNINGS_TAB_ID || tabId === BASE_INTEREST_TAB_ID || tabId === US_TAB_ID || tabId === MEMO_TAB_ID) return;
+    if (!content || tabId === PERM_TAB_ID || tabId === EARNINGS_TAB_ID || tabId === BASE_INTEREST_TAB_ID || tabId === US_TAB_ID || tabId === MEMO_TAB_ID || tabId === ECONOMY_TAB_ID) return;
 
     // Special handling for dynamic overseas/exchange tabs: they don't use standard grid saving
     const type = tabData[tabId]?.type;
@@ -2120,7 +2135,7 @@ function applyData(data) {
                 tabData[t.id].name = fixedName;
             }
 
-            if (t.id === PERM_TAB_ID || t.id === EARNINGS_TAB_ID || t.id === BASE_INTEREST_TAB_ID || t.id === US_TAB_ID || t.id === MEMO_TAB_ID) {
+            if (t.id === PERM_TAB_ID || t.id === EARNINGS_TAB_ID || t.id === BASE_INTEREST_TAB_ID || t.id === US_TAB_ID || t.id === MEMO_TAB_ID || t.id === ECONOMY_TAB_ID) {
                 const btn = document.querySelector(`.tab-btn[data-tab="${t.id}"]`);
                 if (btn) {
                     if (t.id === EARNINGS_TAB_ID) {
@@ -2286,7 +2301,7 @@ async function saveMemoToServer(memoHtml, memoDelta, memoUpdatedAt = Date.now())
 
 function resetDynamicTabs() {
     document.querySelectorAll('.tab-btn:not(.add-tab-btn):not([data-perm])').forEach(b => b.remove());
-    document.querySelectorAll('.tab-content:not(#tab_rank):not(#tab_earnings):not(#tab_base_interest):not(#tab_us):not(#tab_memo)').forEach(c => c.remove());
+    document.querySelectorAll('.tab-content:not(#tab_rank):not(#tab_earnings):not(#tab_economy):not(#tab_base_interest):not(#tab_us):not(#tab_memo)').forEach(c => c.remove());
 }
 
 function activateTab(tabId) {
@@ -2301,7 +2316,7 @@ function activateTab(tabId) {
 
     document.querySelectorAll(".tab-content.active").forEach(tab => {
         if (tab.id !== tabId) {
-            if (tab.id !== PERM_TAB_ID && tab.id !== EARNINGS_TAB_ID && tab.id !== BASE_INTEREST_TAB_ID && tab.id !== US_TAB_ID && tab.id !== MEMO_TAB_ID) {
+            if (tab.id !== PERM_TAB_ID && tab.id !== EARNINGS_TAB_ID && tab.id !== BASE_INTEREST_TAB_ID && tab.id !== US_TAB_ID && tab.id !== MEMO_TAB_ID && tab.id !== ECONOMY_TAB_ID) {
                 saveTabState(tab.id);
                 // tab.innerHTML = ''; // Removed to persist content and prevent reload
             }
@@ -2345,6 +2360,33 @@ function activateTab(tabId) {
     }
 }
 
+// 경기 탭의 소탭(선행 신호 / 경기 순환 시계). 고른 소탭은 이 브라우저에만 기억한다.
+const ECONOMY_VIEW_KEY = 'marketthrough-economy-view';
+function mountEconomySubTabs(content) {
+    const buttons = [...content.querySelectorAll('[data-economy-view]')];
+    if (!buttons.length) return;
+    const show = view => {
+        if (!buttons.some(button => button.dataset.economyView === view)) view = 'signals'; // 예전 'regime' 저장값은 선행 신호로 합쳐졌다(2026-11-29)
+        buttons.forEach(button => {
+            const selected = button.dataset.economyView === view;
+            button.classList.toggle('active', selected);
+            button.setAttribute('aria-selected', String(selected));
+        });
+        content.querySelectorAll('[data-economy-panel]').forEach(panel => { panel.hidden = panel.dataset.economyPanel !== view; });
+        if (view === 'signals') window.EconomySignals?.load(content.querySelector('.economy-signals'));
+        content.querySelector('.tab-scroll-body')?.scrollTo?.(0, 0);
+        try { localStorage.setItem(ECONOMY_VIEW_KEY, view); } catch {}
+    };
+    if (content.dataset.economyTabsMounted !== 'true') {
+        content.dataset.economyTabsMounted = 'true';
+        buttons.forEach(button => button.addEventListener('click', () => show(button.dataset.economyView)));
+        content.querySelector('.economy-signals-refresh')?.addEventListener('click', () => window.EconomySignals?.load(content.querySelector('.economy-signals'), true));
+        let saved = null;
+        try { saved = localStorage.getItem(ECONOMY_VIEW_KEY); } catch {}
+        show(saved || 'signals');
+    }
+}
+
 function syncTabHeading(tabId, name) {
     const content = document.getElementById(tabId);
     const heading = content?.querySelector('header h1');
@@ -2374,6 +2416,7 @@ function initializeTab(tabId) {
     }, saveAppData);
     if (tabId === EARNINGS_TAB_ID) loadEarningsCalendarFrame(tabId);
     if (tabId === BASE_INTEREST_TAB_ID) mountBaseInterestLinks(content);
+    if (tabId === ECONOMY_TAB_ID) mountEconomySubTabs(content);
 
     // 2. Attach specialized listeners (idempotent checks included)
     if (!isInitialized) {
@@ -2474,7 +2517,7 @@ function createTabContentElement(id) {
     if (document.getElementById(id)) return document.getElementById(id);
     const div = document.createElement("div");
     div.className = "tab-content";
-    if (id === EARNINGS_TAB_ID || id === BASE_INTEREST_TAB_ID) div.classList.add("full-tab");
+    if (id === EARNINGS_TAB_ID || id === ECONOMY_TAB_ID || id === BASE_INTEREST_TAB_ID) div.classList.add("full-tab");
     div.id = id;
     tabContents.appendChild(div);
     return div;
@@ -2519,6 +2562,49 @@ function getInvestingUrl() {
 
 function createChartGrid(tabId) {
     if (tabId === US_TAB_ID) return window.USLinks.layout();
+
+    if (tabId === ECONOMY_TAB_ID) {
+        // 표 높이에 iframe 높이를 맞춘다. 높이 변경을 다음 프레임으로 미루고 값이 다를 때만 바꿔
+        // ResizeObserver 콜백 안에서 레이아웃이 다시 바뀌는 반복("ResizeObserver loop") 오류를 막는다(2026-11-29).
+        const fitRegimeFrame = "const d=this.contentDocument,s=d&&d.querySelector('.sheet');if(s){let r=0;const fit=()=>{cancelAnimationFrame(r);r=requestAnimationFrame(()=>{const h=(s.offsetHeight+48)+'px';if(this.style.height!==h)this.style.height=h})};fit();new ResizeObserver(fit).observe(s)}";
+        return `<div class="container overseas-container economy-container">
+            <header><div class="header-single-line"><h1><strong>경기</strong></h1></div></header>
+            <div class="calendar-source-tabs economy-subtabs" role="tablist" aria-label="경기 보기">
+                <button type="button" class="calendar-source-tab active" role="tab" aria-selected="true" data-economy-view="signals">선행 신호</button>
+                <button type="button" class="calendar-source-tab" role="tab" aria-selected="false" data-economy-view="clock">경기 순환 시계</button>
+            </div>
+            <div class="economy-panel" data-economy-panel="signals" role="tabpanel">
+            <section class="economy-section">
+                <div class="economy-title-row"><h2 class="economy-title">선행 신호</h2><button type="button" class="economy-signals-refresh">새로고침</button></div>
+                <div class="economy-signals"></div>
+            </section>
+            <section class="economy-section">
+                <h2 class="economy-title">경제 국면별 자산 배분</h2>
+                <iframe class="economy-regime-frame" src="/economic-regime.html" title="경제 국면별 자산 배분" scrolling="no" onload="${fitRegimeFrame}"></iframe>
+            </section>
+            </div>
+            <div class="economy-panel" data-economy-panel="clock" role="tabpanel" hidden>
+            <section class="economy-section">
+                <h2 class="economy-title">경기 순환 시계 (글로벌, 미국)</h2>
+                <table class="us-links-table economy-links"><colgroup><col class="us-title-col"><col></colgroup>
+                    <thead><tr><th scope="col">항목</th><th scope="col">설명</th></tr></thead>
+                    <tbody><tr>
+                        <td><a class="us-link" href="https://en.macromicro.me/charts/123246/global-econ-cycle" target="_blank" rel="noopener noreferrer">MacroMicro 글로벌 경기 순환 시계 ↗</a><a class="us-url-link" href="https://en.macromicro.me/charts/123246/global-econ-cycle" target="_blank" rel="noopener noreferrer">en.macromicro.me/charts/123246/global-econ-cycle</a></td>
+                        <td class="economy-link-desc">세계 경기가 회복(Recovery) · 성장(Growth) · 둔화(Slow Growth) · 경기침체(Recession) 중 어디에 있는지 보여 준다.</td>
+                    </tr><tr>
+                        <td><a class="us-link" href="https://en.macromicro.me/charts/64/econ-cycle" target="_blank" rel="noopener noreferrer">MacroMicro 미국 경기 순환 시계 ↗</a><a class="us-url-link" href="https://en.macromicro.me/charts/64/econ-cycle" target="_blank" rel="noopener noreferrer">en.macromicro.me/charts/64/econ-cycle</a></td>
+                        <td class="economy-link-desc">미국 경기가 회복 · 성장 · 둔화 · 경기침체 중 어디에 있는지 보여 준다.</td>
+                    </tr></tbody>
+                </table>
+                <p class="economy-link-note">MacroMicro는 다른 화면 안에 넣는 것을 막아 두어 새 창으로 연다.</p>
+            </section>
+            <section class="economy-section">
+                <div class="economy-title-row"><h2 class="economy-title">경기 순환 시계 (한국)</h2><a href="https://kosis.kr/visual/bcc/index/index.do?language=kor&mb=N" target="_blank" rel="noopener noreferrer">원본 열기 ↗</a></div>
+                <iframe class="economy-kosis-frame" src="https://kosis.kr/visual/bcc/index/index.do?language=kor&mb=N" title="KOSIS 경기순환시계" loading="lazy"></iframe>
+            </section>
+            </div>
+        </div>`;
+    }
 
     if (tabId === BASE_INTEREST_TAB_ID) {
         return `<div class="container overseas-container">
@@ -5793,7 +5879,7 @@ function applyFullStateBackup(data) {
     const allTabBtns = document.querySelectorAll('.tab-btn:not(.add-tab-btn)');
     allTabBtns.forEach(btn => {
         const id = btn.dataset.tab;
-        if (id !== PERM_TAB_ID && id !== EARNINGS_TAB_ID && id !== BASE_INTEREST_TAB_ID && id !== US_TAB_ID && id !== MEMO_TAB_ID) {
+        if (id !== PERM_TAB_ID && id !== EARNINGS_TAB_ID && id !== BASE_INTEREST_TAB_ID && id !== US_TAB_ID && id !== MEMO_TAB_ID && id !== ECONOMY_TAB_ID) {
             btn.remove();
             const content = document.getElementById(id);
             if (content) content.remove();
@@ -5803,7 +5889,7 @@ function applyFullStateBackup(data) {
     // 3. 탭 버튼 및 컨텐츠 재생성 (JSON에 기록된 순서대로)
     if (data.tabs && Array.isArray(data.tabs)) {
         data.tabs.forEach(tab => {
-            if (tab.id !== PERM_TAB_ID && tab.id !== EARNINGS_TAB_ID && tab.id !== BASE_INTEREST_TAB_ID && tab.id !== US_TAB_ID && tab.id !== MEMO_TAB_ID) {
+            if (tab.id !== PERM_TAB_ID && tab.id !== EARNINGS_TAB_ID && tab.id !== BASE_INTEREST_TAB_ID && tab.id !== US_TAB_ID && tab.id !== MEMO_TAB_ID && tab.id !== ECONOMY_TAB_ID) {
                 const fixedName = resolveTabName(tab.id, tab.name, tabData[tab.id]);
                 tab.name = fixedName;
                 createTabButtonElement(tab.id, fixedName);
@@ -5911,7 +5997,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // window's or an older server settings snapshot's active tab.
         let reloadTab;
         try { reloadTab = sessionStorage.getItem('marketthrough-active-tab'); } catch {}
-        const fixedTabs = [PERM_TAB_ID, MEMO_TAB_ID, EARNINGS_TAB_ID, BASE_INTEREST_TAB_ID, US_TAB_ID];
+        const fixedTabs = [PERM_TAB_ID, MEMO_TAB_ID, EARNINGS_TAB_ID, ECONOMY_TAB_ID, BASE_INTEREST_TAB_ID, US_TAB_ID];
         if (reloadTab && (fixedTabs.includes(reloadTab) || finalData.tabs?.some(tab => tab.id === reloadTab))) {
             finalData = { ...finalData, activeTabId: reloadTab };
         }

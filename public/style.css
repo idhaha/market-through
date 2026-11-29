@@ -3223,3 +3223,83 @@ td, th { font-variant-numeric: tabular-nums; }
 .memo-image-handle-sw { left:-6px; bottom:-6px; cursor:nesw-resize; }
 .memo-image-handle-w { left:-6px; top:calc(50% - 5px); cursor:ew-resize; }
 .memo-image-size { position:absolute; right:0; bottom:-22px; padding:1px 5px; font-size:11px; line-height:16px; color:#fff; background:#2563ebd9; border-radius:3px; white-space:nowrap; }
+
+/* 경기 탭: 글로벌 시계 링크 · KOSIS 경기순환시계 · 국면별 자산 배분 */
+.economy-container > .tab-scroll-body { padding: 0 20px 24px; }
+.economy-section { flex: none; margin-top: 18px; }
+.economy-subtabs { margin: 0 -20px; padding-left: 20px; flex: none; }
+.economy-panel { flex: none; }
+.economy-panel .economy-section + .economy-section { margin-top: 40px; }
+.economy-panel[hidden] { display: none; }
+.economy-title { margin: 0 0 10px; font-size: 18px; font-weight: 700; color: #1f2937; }
+.economy-title-row { display: flex; align-items: baseline; gap: 14px; }
+.economy-title-row a { font-size: 13px; color: #2563eb; text-decoration: none; }
+.economy-links { min-width: 0; }
+.economy-links a.us-link, .economy-links a.us-url-link { text-decoration: none; }
+.economy-links a.us-link:hover { color: #2563eb; text-decoration: underline; }
+.economy-links td:first-child .us-url-link { margin-left: 0; width: 100%; }
+.economy-link-note { margin: 6px 0 0; font-size: 12px; color: #64748b; }
+.economy-links .economy-link-desc { font-size: 13px; line-height: 1.5; color: #334155; }
+.economy-kosis-frame { display: block; width: 100%; min-width: 1000px; height: 1000px; border: 1px solid #dce1e7; background: #fff; }
+.economy-regime-frame { display: block; width: 100%; height: 1600px; border: 0; }
+
+/* 경기 탭 '선행 신호' 소탭 */
+.economy-signals-refresh { height: 28px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; color: #334155; font-size: 12px; cursor: pointer; }
+.economy-signals .es-intro { margin: 0 0 8px; font-size: 13px; color: #475569; line-height: 1.5; }
+.economy-signals .es-status { font-size: 13px; color: #64748b; }
+.economy-signals .es-error { color: #b91c1c; }
+.economy-signals .es-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; font-size: 12px; color: #334155; }
+.economy-signals .es-chip { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: -4px; }
+.economy-signals .es-note { color: #64748b; margin-left: 6px; }
+.economy-signals .es-scroll { overflow-x: auto; }
+.economy-signals .es-table { border-collapse: collapse; width: 100%; min-width: 1100px; font-size: 12px; background: #fff; }
+.economy-signals .es-table th, .economy-signals .es-table td { border: 1px solid #dce1e7; padding: 6px 6px; text-align: center; white-space: nowrap; }
+.economy-signals .es-table thead th { background: #f8fafc; color: #334155; font-weight: 600; }
+.economy-signals .es-group { background: #f1f5f9; color: #334155; font-weight: 700; width: 64px; }
+.economy-signals .es-name { text-align: left; font-weight: 700; color: #1f2937; cursor: help; }
+.economy-signals .es-name small, .economy-signals .es-last small { display: block; font-weight: 400; color: #64748b; font-size: 11px; }
+.economy-signals .es-last { font-weight: 700; color: #1f2937; }
+.economy-signals .es-cell { font-variant-numeric: tabular-nums; color: #1f2937; }
+.economy-signals .es-good { background: #c7ecd3; }
+.economy-signals .es-flat { background: #eef1f4; }
+.economy-signals .es-bad { background: #f6c9c9; }
+.economy-signals .es-none { background: repeating-linear-gradient(45deg, #fff, #fff 4px, #f1f5f9 4px, #f1f5f9 8px); color: #64748b; }
+.economy-signals .es-empty { background: #fff; }
+.economy-signals tfoot th { text-align: right; background: #f8fafc; font-weight: 600; color: #334155; }
+.economy-signals .es-good-text { color: #15803d; }
+.economy-signals .es-bad-text { color: #b91c1c; }
+.economy-signals .es-warnings { margin: 8px 0 0; padding-left: 18px; font-size: 12px; color: #b45309; }
+.economy-signals .es-rules { margin-top: 10px; font-size: 12px; color: #334155; line-height: 1.6; }
+.economy-signals .es-rules summary { cursor: pointer; font-weight: 600; }
+.economy-signals .es-rules p { margin: 4px 0 0; color: #64748b; }
+.economy-signals .es-pending .es-name { color: #94a3b8; }
+.economy-signals .es-pending .es-name small, .economy-signals .es-pending .es-last small { color: #b6c0cc; }
+.economy-signals .es-pending-cell { background: #fafbfc; }
+.economy-signals .es-pending-note { color: #94a3b8; }
+.economy-signals .es-star { color: #f59e0b; margin-right: 3px; }
+/* 2년치(24개월)라 표가 넓다: 분류 · 지표 · 최근 값 열은 가로 스크롤해도 왼쪽에 고정 */
+.economy-signals .es-table { min-width: 0; width: max-content; }
+.economy-signals .es-table td.es-cell { min-width: 52px; padding: 6px 4px; }
+.economy-signals .es-s1, .economy-signals .es-s2, .economy-signals .es-s3 { position: sticky; z-index: 1; background-clip: padding-box; box-sizing: border-box; }
+.economy-signals .es-s1 { left: 0; width: 88px; min-width: 88px; max-width: 88px; white-space: normal; }
+.economy-signals .es-s2 { left: 88px; width: 200px; min-width: 200px; max-width: 200px; }
+.economy-signals .es-s3 { left: 288px; width: 68px; min-width: 68px; max-width: 68px; box-shadow: 2px 0 0 #cbd5e1; }
+.economy-signals .es-sfoot { width: 356px; min-width: 356px; max-width: 356px; box-shadow: 2px 0 0 #cbd5e1; }
+.economy-signals tbody .es-s2, .economy-signals tbody .es-s3, .economy-signals tfoot .es-s1 { background: #fff; }
+.economy-signals thead .es-s1, .economy-signals thead .es-s2, .economy-signals thead .es-s3 { background: #f8fafc; }
+/* 고정 열은 border-collapse에서 테두리가 지워지므로 칸마다 오른쪽 · 아래 테두리를 직접 그린다 */
+.economy-signals .es-table { border-collapse: separate; border-spacing: 0; border-top: 1px solid #dce1e7; border-left: 1px solid #dce1e7; }
+.economy-signals .es-table th, .economy-signals .es-table td { border: 0; border-right: 1px solid #dce1e7; border-bottom: 1px solid #dce1e7; }
+.economy-signals .es-table { border-left: 0; }
+.economy-signals .es-table .es-s1 { border-left: 1px solid #dce1e7; }
+.economy-signals .es-unit { display: block; font-size: 10px; font-weight: 400; line-height: 1.1; color: #64748b; }
+.economy-signals .es-table td.es-cell { min-width: 40px; }
+/* 최근 값 열은 맨 오른쪽에 고정, 지표 이름은 원본 자료 링크(↗) (2026-11-29) */
+.economy-signals .es-s3 { left: auto; right: 0; box-shadow: -2px 0 0 #cbd5e1; }
+.economy-signals .es-sfoot { width: 288px; min-width: 288px; max-width: 288px; box-shadow: 2px 0 0 #cbd5e1; }
+.economy-signals tfoot .es-s3 { background: #fff; }
+.economy-signals .es-s2 { box-shadow: 2px 0 0 #cbd5e1; }
+.economy-signals .es-link { color: inherit; text-decoration: none; }
+.economy-signals .es-link:hover { text-decoration: underline; }
+.economy-signals .es-ext { margin-left: 2px; font-size: 11px; color: #2563eb; }
+.economy-signals .es-freq { color: #64748b; font-weight: 400; }

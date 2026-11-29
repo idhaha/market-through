@@ -2690,16 +2690,21 @@ async function fetchFredRows(seriesId, period, startDate) {
         .map(row => ({ date: row.date, value: Number(row.value) }));
 }
 
-async function fetchEcosRows(table, item, startDay) {
+// cycle 'D'(일별, 기본) 또는 'M'(월별: 경기 탭 선행 신호의 경기종합지수 · 수출금액, 2026-11-29). 월별 행의 날짜는 그 달 1일.
+async function fetchEcosRows(table, item, startDay, cycle = 'D') {
     const apiKey = process.env.ECOS_APIKEY;
     if (!apiKey) throw new Error('ECOS_APIKEY가 설정되지 않았습니다.');
     const compact = day => day.replaceAll('-', '');
     const end = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+    const monthly = cycle === 'M', span = day => monthly ? compact(day).slice(0, 6) : compact(day);
     // numOfdata 100000: all rows of the range in one call.
-    const url = `https://ecos.bok.or.kr/api/StatisticSearch/${apiKey}/json/kr/1/100000/${encodeURIComponent(table)}/D/${compact(startDay)}/${compact(end)}/${encodeURIComponent(item)}`;
+    const url = `https://ecos.bok.or.kr/api/StatisticSearch/${apiKey}/json/kr/1/100000/${encodeURIComponent(table)}/${monthly ? 'M' : 'D'}/${span(startDay)}/${span(end)}/${encodeURIComponent(item)}`;
     const response = await axios.get(url, { timeout: 30000 });
     const result = response.data;
     if (result?.StatisticSearch?.row) {
+        if (monthly) return result.StatisticSearch.row
+            .filter(row => /^\d{6}$/.test(String(row.TIME)) && Number.isFinite(parseFloat(row.DATA_VALUE)))
+            .map(row => ({ date: `${row.TIME.slice(0, 4)}-${row.TIME.slice(4, 6)}-01`, value: parseFloat(row.DATA_VALUE) }));
         return result.StatisticSearch.row
             .filter(row => /^\d{8}$/.test(String(row.TIME)) && Number.isFinite(parseFloat(row.DATA_VALUE)))
             .map(row => ({ date: `${row.TIME.slice(0, 4)}-${row.TIME.slice(4, 6)}-${row.TIME.slice(6, 8)}`, value: parseFloat(row.DATA_VALUE) }));
@@ -2721,9 +2726,10 @@ const macroSeries = require('./macro-series-cache').createMacroSeriesCache({
             policy: { wait: 8000, forceWait: 45000 }
         },
         ecos: {
-            keyOf: p => `${p.table}_${p.item}`,
+            // 일별 계열의 키는 예전 그대로(저장 파일 유지), 월별만 _M을 붙인다.
+            keyOf: p => `${p.table}_${p.item}${p.cycle === 'M' ? '_M' : ''}`,
             fullFrom: p => p.start,
-            fetch: (p, from) => fetchEcosRows(p.table, p.item, from),
+            fetch: (p, from) => fetchEcosRows(p.table, p.item, from, p.cycle),
             widen: (stored, requested) => requested.start < stored.start ? { ...stored, start: requested.start } : null,
             policy: { wait: 8000, forceWait: 30000 }
         },
@@ -3033,7 +3039,8 @@ app.get('/api/ecos', async (req, res) => {
     }
     const iso = day => day.slice(0, 4) + '-' + day.slice(4, 6) + '-' + day.slice(6, 8);
     try {
-        const result = await macroSeries.get('ecos', { table, item, start: iso(start) }, { force });
+        // cycle=M: 월별 계열(start · end는 그대로 YYYYMMDD로 받는다)
+        const result = await macroSeries.get('ecos', { table, item, start: iso(start), ...(req.query.cycle === 'M' ? { cycle: 'M' } : {}) }, { force });
         const from = iso(start), to = iso(end);
         // Same row shape as the ECOS API (TIME YYYYMMDD, DATA_VALUE) so the screen code is unchanged.
         const rows = result.rows.filter(row => row.date >= from && row.date <= to)
