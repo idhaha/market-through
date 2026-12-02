@@ -491,7 +491,17 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.deepEqual(await sp.evaluate(() => [...document.querySelectorAll('#slBox .ge, #targetSub .le, #trOp')].map(x => x.innerText.trim())), ['≧', '≧', '≦', '≦', '≦'], '목표가 ≧ · 트레일링 ≦ · 손절 ≦(화면 순서)');
         assert.deepEqual(await sp.evaluate(() => [...document.querySelectorAll('#tpBox .tag.tp, #slBox .tag.sl')].map(x => x.innerText.trim())), ['오르면', '내리면']);
         assert.equal(await sp.evaluate(() => document.getElementById('upperLimit').parentElement.innerText.trim()), '하한가로');
+        // 회귀(2026-12-02 사용자 지적: 종목명이 길면 현금 꼬리표가 줄바꿈돼 설정란 높이가 바뀜): 순서는 KRX · NXT → 현금(위) · 종목코드(아래) → 종목명, 한 줄 고정 높이
+        const spForm = () => sp.evaluate(() => Math.round(document.getElementById('formCard').scrollHeight));
+        const spBefore = [await spForm(), Math.round(await sp.$eval('#fName', n => n.getBoundingClientRect().height))];
         await sp.locator('#lotsTable tbody tr.pick').first().click();
+        assert.deepEqual(await sp.$eval('#fName', n => [...n.children].map(c => c.className)), ['ex', 'fn-kc', 'fn-name'], '종목 줄 순서');
+        assert.deepEqual(await sp.$eval('#fName .fn-kc', n => [...n.children].map(c => c.textContent)), ['현금', '005930'], '현금 위 · 종목코드 아래');
+        for (const long of ['삼성전자', 'TIGER 미국S&P500레버리지(합성 H) 아주 긴 종목 이름']) {
+            const g = await sp.evaluate(t => { document.querySelector('#fName .fn-name').textContent = t; const r = id => document.querySelector(id).getBoundingClientRect(), n = r('#fName'), kc = r('#fName .fn-kc'), nm = document.querySelector('#fName .fn-name');
+                return { h: Math.round(n.height), form: Math.round(document.getElementById('formCard').scrollHeight), oneLine: Math.abs(kc.top + kc.height / 2 - (n.top + n.height / 2)) <= 1 && nm.getClientRects().length === 1 && r('#fName .fn-name').right <= n.right + 0.5 }; }, long);
+            assert.deepEqual(g, { h: spBefore[1], form: spBefore[0], oneLine: true }, '종목명 길이와 상관없이 한 줄 · 높이 그대로 ' + long + ' ' + JSON.stringify([g, spBefore]));
+        }
         assert.match(await sp.textContent('#fLot'), / · 매입단가 7,100$/);
         assert.equal(await sp.inputValue('#targetPrice'), '7,320', '목표가 기본값 매입단가 +3% = 7,313 → 호가 올림 7,320');
         await sp.check('#profitOn'); assert.deepEqual([await sp.inputValue('#targetPct'), await sp.textContent('#targetCalc')], ['+3.0', '(7,320원)']);

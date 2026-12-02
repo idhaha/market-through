@@ -198,7 +198,11 @@ label.row{gap:4px}label.row>input[type=checkbox],label.row>input[type=radio]{mar
 /* % 뒤 주 수 자리(2026-11-27): 비어 있거나 자릿수가 달라도 수량 줄 너비가 덜 흔들리게 최소 폭 */
 #qtyCalc{display:inline-block;min-width:4ch}
 /* 설정란 종목 줄(2026-11-27 사용자 지적): 잔고를 고르면 KRX · NXT 표시(두 줄, 23px)가 들어와 줄이 17px → 23px로 늘며 아래가 밀렸다. 처음부터 그 높이로 둔다 */
-#fName{min-height:23px}
+#fName{min-height:27px;min-width:0;flex-wrap:nowrap} /* 종목 줄은 한 줄 고정 높이(2026-12-02: 긴 종목명에 현금 꼬리표가 줄바꿈돼 설정란 높이가 바뀌었다) */
+#fName .fn-kc{display:inline-flex;flex-direction:column;align-items:flex-start;flex:none;gap:0}
+#fName .fn-kc .kind,#fName .fn-kc .dae{margin-left:0;line-height:13px;padding-top:0;padding-bottom:0}
+#fName .fn-kc .code{font-size:11px;line-height:12px}
+#fName .fn-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 수량 줄(2026-11-27 사용자 요청): % 쪽과 주 쪽 사이를 벌리고, % 뒤 주 수 자리는 9,999주까지 미리 잡아 둔다 */
 .qty-row .qgrp+.qgrp{margin-left:10px}#qtyCalc{min-width:6ch}
 /* 체크박스 · 라디오 세로 정렬(2026-11-27 사용자 지적): 상자 가운데가 한글 글자 가운데보다 0.5~0.8px 위에 그려져(100~150% 배율 실측) 1px 내린다 */

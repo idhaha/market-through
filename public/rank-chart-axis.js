@@ -970,12 +970,15 @@
     function sharedFetch(url,options={}){
         const to=new URL(url,location.href).searchParams.get('to') || '',today=kstDay(Date.now()).replaceAll('-','');
         const fetcher=window.RankChartCache?.fetch || fetch;
-        if(!(/^\d{8}$/.test(to) && to<today))return fetcher(url,options);
+        // 오늘이 든 범위는 받는 중인 요청만 같이 기다리고, 끝난 결과는 다시 쓰지 않는다(2026-12-02 오라클 측정 6:
+        // 같은 ADR 캔들 451KB를 카드 셋이 동시에 따로 받아 각각 2.3초).
+        const live=!(/^\d{8}$/.test(to) && to<today);
         let entry=sharedFetches.get(url);
-        if(!entry || Date.now()-entry.at>60000){
+        if(!entry || entry.done || Date.now()-entry.at>60000){
             const task=(async()=>{const r=await fetcher(url);const data=await r.json();return {ok:r.ok,status:r.status,data};})();
-            entry={at:Date.now(),task};sharedFetches.set(url,entry);
-            task.then(v=>{if(!v.ok)sharedFetches.delete(url);},()=>sharedFetches.delete(url));
+            const created={at:Date.now(),task,live};entry=created;sharedFetches.set(url,created);
+            const forget=()=>{if(sharedFetches.get(url)===created)sharedFetches.delete(url);};
+            task.then(v=>{if(!v.ok || live){created.done=true;forget();}},()=>{created.done=true;forget();});
             while(sharedFetches.size>20)sharedFetches.delete(sharedFetches.keys().next().value);
         }
         // 기다리던 카드들이 한 작업 안에서 한꺼번에 처리하지 않도록 카드마다 차례를 나눠 넘긴다.
@@ -990,5 +993,14 @@
     // 화면 복귀(visibilitychange) 새로고침도 자동 갱신과 같이 건너뛸지(2026-11-25): 더 불러오기가 도는 동안이나 과거 분봉 구간을 보는 동안.
     // 측정 4)에서 80초 과거 조회 도중 탭으로 돌아오자 수급 카드 넷이 오늘 분봉을 다시 받았다.
     const skipMinuteRefresh=()=>historyBusy || !!windowEnd;
-    window.RankChartAxis={skipMinuteRefresh,minuteRequestFirst,kstDay,sharedFetch,drawOhlc,kstMinute,dayBoundaryPositions,showWindow,minuteWindow,dailyWindow,openPositions,drawDayBoundaries,concentrationCumulative,loadingBar,intradayGap,restoreHistoryRange,marketChoice,validCandle,candleLabel,selectViewport,plotBounds,registerHover,synchronizeHover,matchesHover,updateSlider,scrollViewport,synchronizeViewport,refreshOrder,refreshCharts,registerHistoryLoader,requestHistory,showHistory,showToday,sessionDay,sharedRange,dailyDomain,minuteDomain,ticks,todayRange,limitToday,sessionRange,limitSessions,sessionX,eightTick,sessionStartLabel,candleLayout,todayButton};
+    // 받았거나 받는 중인 구간 캔들 범위(앞 · 끝 날짜로 끝나는 키)가 새 범위를 이미 덮는지(2026-12-02 오라클 측정 2 · 8 · 9).
+    // 더 불러오기가 넓힌 범위(ensureRange)를 받는 동안 그리기가 옛 공통 축 범위로 캔들을 다시 물어 넓은 요청을 끊고,
+    // 끝난 뒤 넓은 범위를 다시 받았다. 덮이면 묻지 않는다. 오늘 새 봉은 카드가 갱신 때 키를 비워 다시 받는다.
+    function rangeCovers(have,key){
+        if(!have || !key)return false;
+        const a=String(have).split(':'),b=String(key).split(':'),day=v=>String(v||'').replaceAll('-','');
+        if(a.length!==b.length || a.length<3 || a.slice(0,-2).join(':')!==b.slice(0,-2).join(':'))return false;
+        return day(a.at(-2))<=day(b.at(-2)) && day(a.at(-1))>=day(b.at(-1));
+    }
+    window.RankChartAxis={skipMinuteRefresh,rangeCovers,previousOpenDay,minuteRequestFirst,kstDay,sharedFetch,drawOhlc,kstMinute,dayBoundaryPositions,showWindow,minuteWindow,dailyWindow,openPositions,drawDayBoundaries,concentrationCumulative,loadingBar,intradayGap,restoreHistoryRange,marketChoice,validCandle,candleLabel,selectViewport,plotBounds,registerHover,synchronizeHover,matchesHover,updateSlider,scrollViewport,synchronizeViewport,refreshOrder,refreshCharts,registerHistoryLoader,requestHistory,showHistory,showToday,sessionDay,sharedRange,dailyDomain,minuteDomain,ticks,todayRange,limitToday,sessionRange,limitSessions,sessionX,eightTick,sessionStartLabel,candleLayout,todayButton};
 })();

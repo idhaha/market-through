@@ -108,10 +108,48 @@
     function sameData(a,b){const text=v=>JSON.stringify(v,(k,x)=>VOLATILE.has(k)?undefined:x);try{return text(a)===text(b);}catch{return false;}}
     // live: 뒤에서 다시 받은 오늘 자료가 바뀐 알림(서버 과거 자료 수정 revision 알림은 live가 아니다). 쏠림율처럼 POST 본문에 mode가 있으면 그것을 쓴다.
     function notify(url,{live=false,mode}={}){document.dispatchEvent(new CustomEvent('rank-chart-cache-updated',{detail:{path:url.pathname,mode:url.searchParams.get('mode')||mode||null,live}}));}
+    // 과거 분봉 구간의 다음 쪽 미리 받기(2026-12-02 오라클 측정 3 · 5). 시장 거래대금 · 시장 수급(키움) · 쏠림율은 구간을 날짜 쪽 하나씩
+    // 차례로 받아(각 34쪽 안팎) 처음 열 때 13.7초, 저장분만으로 다시 열어도 10초였다. 카드가 지난 날짜 쪽을 물으면 그다음 쪽들
+    // (하루 쪽은 앞 거래일, 쏠림율은 2거래일 앞)을 3개까지 함께 받아 두고, 카드가 그 쪽을 물으면 받아 둔 것을 넘긴다.
+    // 구간(minuteWindow) 안 날짜만 받는다. 휴장일을 잘못 짚은 쪽은 쓰이지 않고 1분 뒤 버린다.
+    const primed=new Map(),PRIME_AHEAD=3,PRIME_TTL=60000;
+    const primeDayRoutes=new Set(['/api/ls-turnover/chart','/api/kiwoom-market-supply/chart']),primeTwoDayRoutes=new Set(['/api/concentration-chart','/api/ls-concentration-chart']);
+    function rawKey(url,method,body){const p=new URLSearchParams(url.search);p.sort();return method+' '+url.pathname+'?'+p+'|'+(body?JSON.stringify(Object.fromEntries(Object.entries(body).sort(([a],[b])=>a.localeCompare(b)))):'');}
+    const compact=d=>d.replaceAll('-',''),dashed=d=>`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`;
+    function primeNext(url,method,body,options){
+        const win=window.RankChartAxis?.minuteWindow?.(),previous=window.RankChartAxis?.previousOpenDay;if(!win||!previous)return;
+        const today=compact(day());let current,step;
+        if(method==='GET'&&primeDayRoutes.has(url.pathname)&&url.searchParams.get('mode')==='minute'&&/^\d{8}$/.test(url.searchParams.get('cursor')||'')){current=url.searchParams.get('cursor');step=1;}
+        else if(method==='POST'&&primeTwoDayRoutes.has(url.pathname)&&body?.mode==='minute'){const c=/^day:(\d{8})$/.exec(String(body.cursor||''));current=c?c[1]:!body.cursor&&/^\d{8}$/.test(String(body.base_dt||''))?String(body.base_dt):'';step=2;}
+        if(!current||current>=today)return;
+        const now=Date.now();for(const [k,v] of primed)if(now-v.at>PRIME_TTL)primed.delete(k);
+        let next=dashed(current);
+        for(let i=0;i<PRIME_AHEAD;i++){
+            for(let s=0;s<step;s++)next=previous(next);
+            if(next<win.from)break;
+            const nextUrl=new URL(url.href);let nextBody=null;
+            if(method==='GET')nextUrl.searchParams.set('cursor',compact(next));
+            else{nextBody={...body,cursor:'day:'+compact(next)};delete nextBody.base_dt;}
+            const key=rawKey(nextUrl,method,nextBody);if(primed.has(key))continue;
+            const task=request(nextUrl.pathname+nextUrl.search,{method,...(options.headers?{headers:options.headers}:{}),...(nextBody?{body:JSON.stringify(nextBody)}:{}),primeRequest:true})
+                .then(async r=>({ok:r.ok,status:r.status,data:await r.json()})).catch(()=>null);
+            primed.set(key,{at:now,task});
+            while(primed.size>40)primed.delete(primed.keys().next().value);
+        }
+    }
     async function request(input,options={}){
         const url=new URL(typeof input==='string'?input:input.url,location.href),method=(options.method||'GET').toUpperCase();
         if(url.origin!==location.origin||!routes.test(url.pathname)||!['GET','POST'].includes(method))return nativeFetch(input,options);
         let body;try{body=method==='POST'?JSON.parse(options.body||'{}'):null;}catch{return nativeFetch(input,options);}
+        if(!options.primeRequest){
+            const ready=primed.get(rawKey(url,method,body));
+            try{primeNext(url,method,body,options);}catch{}
+            if(ready&&Date.now()-ready.at<PRIME_TTL){
+                primed.delete(rawKey(url,method,body));
+                const value=await waitForShared(ready.task,options.signal);
+                if(value?.ok)return response(value.data);
+            }
+        }
         // Concentration cursors are short-lived, owner-bound server sessions.
         // 2026-11-16: the server forgets a cursor after 30 minutes or a restart (410). Drop the cached first pages that carry it,
         // so the card's next first-page read gets a new session instead of the dead cursor again.

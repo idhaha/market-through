@@ -442,6 +442,7 @@
             const key=`${futuresTest?selected:market}:${mode}:${from}:${to}`;
             if(requestedRange && candleRangeError)candleRangeKey='';
             if(key===candleRangeKey || key===candleRangePending)return;
+            if(!requestedRange && [candleRangeKey,candleRangePending].some(have=>window.RankChartAxis.rangeCovers?.(have,key)))return;
             candleController?.abort();const current=candleController=new AbortController(),id=++candleRevision;
             candleRangePending=key;candleRangeError='';candleLoading=true;requestDraw();
             try{
@@ -495,7 +496,8 @@
             if (append && (loading || !nextCursor)) return;
             controller?.abort(); const current = controller = new AbortController(), id = ++revision;
             // 오늘이 든 범위만 다시 받는다(2026-11-22). 지난 구간은 쪽마다 같은 캔들(7~8월 1분봉 940KB)을 다시 받던 것을 막는다.
-            if(!candleLoading && !(candleRangeKey.split(':')[3] < dayKey(Date.now()).replaceAll('-','')))candleRangeKey='';
+            // 더 불러오기(append)는 과거 쪽만 받으므로 지우지 않는다(2026-12-02 오라클 측정 6 · 8 · 9: 쪽마다 같은 지수선물 캔들 295KB를 다시 받았다).
+            if(!append && !candleLoading && !(candleRangeKey.split(':')[3] < dayKey(Date.now()).replaceAll('-','')))candleRangeKey='';
             if (!selected) { loading = false; clearView(); chartMessage = '시장을 선택하세요.'; setStatus(); return; }
             const queryEndpoint = flowEndpoint(selected);
             if(append){window.RankChartAxis.showHistory();todayOnly=false;}

@@ -297,7 +297,9 @@
     function fillLotInfo(lot) {
         const name = $('fName'); name.textContent = '';
         if (!lot) { name.textContent = '-'; $('fLot').textContent = '-'; $('fAcct').textContent = '-'; return; }
-        name.append(lot.name, ' ', el('span', { class: 'code' }, lot.code), badges(lot.nxt), kindTag(lot));
+        // 종목 줄(2026-12-02 사용자 요청: 종목명이 길면 현금 꼬리표가 다음 줄로 넘어가 설정란 높이가 바뀌었다):
+        // KRX · NXT → 현금 · 융자(대주) 꼬리표 위 · 종목코드 아래 → 종목명 순서로 한 줄에 두고, 긴 종목명은 말줄임(전체 이름은 마우스를 올리면)
+        name.append(badges(lot.nxt), el('span', { class: 'fn-kc' }, kindTag(lot), el('span', { class: 'code' }, lot.code)), el('span', { class: 'fn-name', title: lot.name }, lot.name));
         // 가능수량은 다른 감시 건(감시중 · 중지)에 할당한 수량을 뺀 남은 수량(2026-11-26 사용자 지적: 등록한 수량까지 다 가능으로 보였음)
         const rem = remainingFor(lot, selectedWatch), held = rem == null ? lot.able : rem;
         // 대출일 · 만기일은 잔고 표에 있어 설정란에서는 가능수량만 보인다(2026-11-26 사용자 요청: 제목 '대출일' → '가능수량').

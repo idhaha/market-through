@@ -38,7 +38,8 @@
             const from=((mode==='minute' && domain && window.RankChartAxis.minuteRequestFirst?.(domain.first)) || domain?.first || dateKey(Date.now()-180*86400000)).slice(0,10).replaceAll('-','');
             const to=(domain?.last || dateKey(Date.now())).slice(0,10).replaceAll('-','');
             const identity=`${selectedMarket}:${mode}`,key=`${identity}:${from}:${to}`;
-            if(key===priceKey || key===pricePending)return;
+            // 받는 중인 범위가 덮으면 묻지 않는다. 받아 둔 범위는 오늘이 들지 않았을 때만(이 카드는 갱신 때 키를 비우지 않아, 범위가 바뀔 때 오늘 봉을 새로 받는다).
+            if(key===priceKey || key===pricePending || window.RankChartAxis.rangeCovers?.(pricePending,key) || priceKey.split(':').at(-1)<dateKey(Date.now()).replaceAll('-','') && window.RankChartAxis.rangeCovers?.(priceKey,key))return;
             priceController?.abort();const current=priceController=new AbortController(),market=selectedMarket;
             pricePending=key;priceBusy=true;
             try{

@@ -393,6 +393,7 @@ tip.hidden=false;}
             const key = `${priceMarket}:${breadth ? breadthMode : 'day'}:${first}:${last}`;
             if(target && breadthPriceError)candleKey='';
             if(key===candleKey || key===breadthPricePending)return;
+            if(!target && [candleKey,breadthPricePending].some(have=>window.RankChartAxis.rangeCovers?.(have,key)))return;
             breadthPricePending=key;breadthPriceError='';window.RankChartAxis.loadingBar(candleArea,true,'캔들');
             candleController?.abort(); candleController = new AbortController(); const request = ++candleRequest;
             candleStatus.textContent = `${priceName} ${breadth && breadthMode==='minute'?'1분봉':'일봉'} 조회 중…`;
@@ -452,7 +453,8 @@ tip.hidden=false;}
                 status.textContent = [shownDates.length ? `${shownDates[0]} ~ ${shownDates.at(-1)}` : breadthMode==='minute' && todayOnly ? '당일 분봉 데이터 없음' : '기준 봉 없음', pages[0]?.warning, '키움 · 250일 고저 기준 · 누락 —'].filter(Boolean).join(' · ');
                 window.setRankCardConnection?.(panel, !pages[0]?.warning);
                 if (more) { start = 0; count = null; }
-                candleKey = ''; draw(); void loadCandles();
+                // 더 불러오기 쪽(more)마다 비우면 같은 범위 캔들을 쪽마다 다시 받았다(2026-12-02 오라클 측정 8 · 9). 갱신 때만 비운다.
+                if (!more) candleKey = ''; draw(); void loadCandles();
             } catch (error) { status.textContent = error.message; window.setRankCardConnection?.(panel, false); }
             finally {
                 if (generation !== breadthGeneration) return;
