@@ -20,8 +20,10 @@ function fakeKiwoom({ price = 7000, bid = 6990, io = '-매도', fill = true } = 
         if (api === 'kt00005') return r({ ch_uncla: String(k.uncl) });
         if (api === 'ka10001') {
             if (body.stk_cd.endsWith('_NX')) return r({ cur_prc: k.nxtPrice ? '+' + k.nxtPrice : '', base_pric: k.nxtPrice ? '7000' : '', trde_qty: k.nxtPrice ? '10' : '0' });
-            return r({ cur_prc: '+' + k.price, trde_qty: '1000', upl_pric: '+9100', lst_pric: '+4900', base_pric: '7000', exp_cntr_pric: k.exp ? '+' + k.exp : '' });
+            return r({ cur_prc: '+' + k.price, trde_qty: '1000', upl_pric: '+9100', lst_pric: '+4900', base_pric: '7000', exp_cntr_pric: '' }); // 실제처럼 ka10001 예상체결가는 비어 있다(2026-12-02 측정)
         }
+        // ka10007: 단일가 예상체결가(k.exp, KRX · NXT 공통). 없으면 실제처럼 NXT "-0" · KRX 빈 값
+        if (api === 'ka10007') { (k.exp7 = k.exp7 || []).push(body.stk_cd); return r({ exp_cntr_pric: k.exp ? '+' + k.exp : body.stk_cd.endsWith('_NX') ? '-0' : '' }); }
         if (api === 'ka10004') return r({ sel_fpr_bid: '+' + (k.price + 10), buy_fpr_bid: '+' + (k.bidSeq ? k.bidSeq[Math.min(k.modifies.length, k.bidSeq.length - 1)] : k.bid) });
         if (api === 'kt10001' || api === 'kt10007' || api === 'kt10006') {
             const ord = String(++k.seq).padStart(7, '0'); k.orders.push({ api, ...body });

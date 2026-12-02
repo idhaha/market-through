@@ -17,8 +17,10 @@ function fakeKiwoom({ price = 7350, volume = 1000, ask = 7360, nxt = true, io = 
         if (api === 'ka10085') return r({ acnt_prft_rt: [{ stk_cd: '004980', crd_tp: '07', loan_dt: '20261123', expr_dt: '20270222', crd_int: String(k.interest || 0) }] });
         if (api === 'ka10001') {
             if (body.stk_cd.endsWith('_NX') && !k.nxt) return r({ cur_prc: '', base_pric: '' });
-            return r({ cur_prc: '+' + (body.stk_cd.endsWith('_NX') && k.nxtPrice ? k.nxtPrice : k.price), trde_qty: String(k.volume), upl_pric: '+8900', base_pric: '6850', exp_cntr_pric: k.exp ? '+' + k.exp : '' });
+            return r({ cur_prc: '+' + (body.stk_cd.endsWith('_NX') && k.nxtPrice ? k.nxtPrice : k.price), trde_qty: String(k.volume), upl_pric: '+8900', base_pric: '6850', exp_cntr_pric: '' }); // 실제처럼 ka10001 예상체결가는 비어 있다(2026-12-02 측정)
         }
+        // ka10007: 단일가 예상체결가(k.exp, KRX · NXT 공통). 없으면 실제처럼 NXT "-0" · KRX 빈 값
+        if (api === 'ka10007') { (k.exp7 = k.exp7 || []).push(body.stk_cd); return r({ exp_cntr_pric: k.exp ? '+' + k.exp : body.stk_cd.endsWith('_NX') ? '-0' : '' }); }
         if (api === 'ka10004') return r({ sel_fpr_bid: '+' + (k.askSeq ? k.askSeq[Math.min(k.modifies.length, k.askSeq.length - 1)] : k.ask) });
         if (api === 'kt10006') {
             const ord = String(++k.seq).padStart(7, '0'); k.orders.push(body);
@@ -132,6 +134,48 @@ async function runUntilDone(e, w, rounds = 40) { for (let i = 0; i < rounds; i++
         e._state().watches[0].status = '실패'; // 추적 중단(가짜 시계가 6시간을 넘기도록 두지 않음)
         for (const o of k.book.values()) o.open = 0;
         await runUntilDone(e, w);
+    }
+
+    // 7-1) 09:00:00~09:00:30 시가 단일가 랜덤엔드에는 정정하지 않고, 09:00:30부터 정정 3회를 쓴다(2026-12-02 실계좌: 09:00 정각 SOR이 21~27초에 체결)
+    assert.equal(S.openingRandomEnd(at('2026-12-02T08:59:59')), false);
+    assert.equal(S.openingRandomEnd(at('2026-12-02T09:00:00')), true);
+    assert.equal(S.openingRandomEnd(at('2026-12-02T09:00:29')), true);
+    assert.equal(S.openingRandomEnd(at('2026-12-02T09:00:30')), false);
+    //  시가 결정 신호(내 주문 체결 또는 KRX 거래량 > 0)가 오면 09:00:30 전이라도 정정한다(2026-12-02 사용자 결정).
+    //  open: 'none'(신호 없음) | 'volume'(09:00:10부터 KRX 거래량) | 'fill'(09:00:10에 내 주문 1주 체결)
+    const hms = t => new Date(t + 9 * 3600000).toISOString().slice(11, 19);
+    for (const open of ['none', 'volume', 'fill']) {
+        const k = fakeKiwoom({ price: 7300, fill: false, held: 2, able: 2 }), { e, clock } = engine(k, { t: '2026-12-02T09:00:01' });
+        k.held = 2; k.askSeq = [7500, 7700, 7700];
+        const modAt = [], post = k.http.post, opensAt = at('2026-12-02T09:00:10');
+        k.onOrder = () => { k.volume = 0; }; // 주문 낸 뒤(09:00:0x)는 시가 전이라 KRX 거래량 0
+        k.http.post = async (u, b, o) => {
+            const api = o.headers['api-id'];
+            if (api === 'kt10008') modAt.push(clock.t);
+            if (clock.t >= opensAt && open === 'volume') k.volume = 1000;
+            if (clock.t >= opensAt && open === 'fill') for (const x of k.book.values()) if (x.open === 2 && !x.filled) { x.open = 1; x.filled = 1; }
+            return post(u, b, o);
+        };
+        await e.loadLots();
+        const w = await e.create(input('004980:20261123'));
+        await e.step();
+        for (let i = 0; i < 80 && k.modifies.length < 3; i++) await new Promise(r => setTimeout(r, 5));
+        const log = e.history(w.id).log.map(x => x.text).join(' | ');
+        assert.equal(k.orders[0].ord_uv, '7400');
+        assert.match(log, /09:00:30 전 시가 단일가\(랜덤엔드\)라 정정을 미룹니다/, open + ': 시가 전에는 미룸');
+        assert.ok(modAt.length === 3, open + ': 정정 3회 ' + modAt.map(hms));
+        if (open === 'none') {
+            assert.ok(modAt.every(t => t >= at('2026-12-02T09:00:30')), '신호 없으면 09:00:30 전에는 정정 안 함 ' + modAt.map(hms));
+            assert.doesNotMatch(log, /시가 결정 확인/);
+        } else {
+            assert.ok(modAt[0] >= opensAt && modAt[0] < at('2026-12-02T09:00:30'), open + ': 신호 뒤 09:00:30 전에 정정 ' + modAt.map(hms));
+            assert.match(log, open === 'fill' ? /시가 결정 확인\(내 주문 체결\)/ : /시가 결정 확인\(KRX 거래량 1,000\)/);
+        }
+        assert.deepEqual(k.modifies.map(m => m.mdfy_uv), ['7600', '7900', '8030'], open + ': 대기로 정정 횟수를 쓰지 않음');
+        e._state().watches[0].status = '실패';
+        for (const o of k.book.values()) o.open = 0;
+        await runUntilDone(e, w);
+        e.stop();
     }
 
     // 8) 재시작: 주문 전 "발동"에서 멈춘 건은 다시 발동하지 않는다
@@ -494,6 +538,15 @@ async function runUntilDone(e, w, rounds = 40) { for (let i = 0; i < rounds; i++
             assert.deepEqual([r.k.orders[0]?.dmst_stex_tp, r.k.orders[0]?.ord_uv], ['NXT', '7000']); assert.match(r.fired, /NXT 예상체결가 6,900/);
             // 단일가에 예상체결가가 목표가보다 높으면 주문 안 함(현재가 7,350이 아니라 예상체결가 7,100으로 판정)
             r = await target('2026-11-20T15:25:00', { set: { exp: 7100 } }); assert.equal(r.k.orders.length, 0);
+            // 2026-12-02: 단일가 예상체결가는 ka10007로 읽는다(ka10001은 빈 값). 15:20:05 전에는 아침 값일 수 있어 판정하지 않는다
+            r = await target('2026-11-20T15:20:02', { set: { exp: 6900 } });
+            assert.equal(r.k.orders.length, 0); assert.equal(r.w.lastCheck.text, 'KRX 예상체결가 기준 · 15:20:05부터 판정'); assert.equal((r.k.exp7 || []).length, 0);
+            // KRX 예상체결가가 아직 없으면 "오늘 체결 없음"이 아니라 예상체결가 기준이라고 알린다
+            r = await target('2026-11-20T15:25:00');
+            assert.equal(r.k.orders.length, 0); assert.equal(r.w.lastCheck.text, 'KRX 예상체결가 기준 · 아직 예상체결가 없음'); assert.deepEqual(r.k.exp7, ['004980']);
+            // NXT 단일가에 예상체결가가 없으면("-0") 오늘 마지막 NXT 체결가로 판정
+            r = await target('2026-11-20T15:35:00', { set: { nxtPrice: 6950 } });
+            assert.deepEqual([r.k.orders[0]?.dmst_stex_tp, r.k.exp7?.[0]], ['NXT', '004980_NX']); assert.match(r.fired, /NXT 체결가 6,950/);
             // 15:40~16:00 NXT만: NXT 체결가로 판정 · NXT 주문
             r = await target('2026-11-20T15:45:00', { set: { nxtPrice: 6950 } });
             assert.deepEqual([r.k.orders[0]?.dmst_stex_tp, r.k.orders[0]?.ord_uv], ['NXT', '7050']);
@@ -520,9 +573,14 @@ async function runUntilDone(e, w, rounds = 40) { for (let i = 0; i < rounds; i++
                 clock.t = at(judge); await e.step(); const done = await runUntilDone(e, w, 400); e.stop();
                 return { k, w: done, fired: (e.history(w.id).log.find(x => x.kind === '발동') || {}).text || '' };
             };
-            // 15:15~15:20 5분봉 → 15:20:03 KRX 종가 단일가: KRX 예상체결가 7,010 기준 KRX 주문 7,110
+            // 15:15~15:20 5분봉 → 15:20:04 KRX 종가 단일가: ka10007 예상체결가가 아직 아침 값일 수 있는 15:20:05 전이라
+            // 예상체결가를 쓰지 않고 현재가 7,020 기준 KRX 주문 7,120(2026-12-02 측정: 15:20:01쯤 바뀜)
             let r = await trail('2026-11-20T15:16:00', '2026-11-20T15:20:04', '2026-11-20T15:15:00', 5, { set: { exp: 7010 } });
+            assert.deepEqual([r.k.orders[0]?.dmst_stex_tp, r.k.orders[0]?.ord_uv], ['KRX', '7120']); assert.match(r.fired, /KRX 현재가 7,020 기준/);
+            // 같은 봉을 15:20:10에 판정하면 ka10007 예상체결가 7,010 기준 KRX 주문 7,110
+            r = await trail('2026-11-20T15:16:00', '2026-11-20T15:20:10', '2026-11-20T15:15:00', 5, { set: { exp: 7010 } });
             assert.deepEqual([r.k.orders[0]?.dmst_stex_tp, r.k.orders[0]?.ord_uv], ['KRX', '7110']); assert.match(r.fired, /KRX 예상체결가 7,010 기준/);
+            assert.ok(r.k.exp7?.length && r.k.exp7.every(c => c === '004980'), 'KRX 예상체결가는 ka10007(KRX 코드)');
             // 15:15~15:30 15분봉 → 15:30:03 NXT 애프터 단일가: NXT 예상체결가 기준 NXT 미리 접수
             r = await trail('2026-11-20T15:16:00', '2026-11-20T15:30:04', '2026-11-20T15:15:00', 15, { set: { exp: 7010 } });
             assert.deepEqual([r.k.orders[0]?.dmst_stex_tp, r.k.orders[0]?.ord_uv], ['NXT', '7110']);
