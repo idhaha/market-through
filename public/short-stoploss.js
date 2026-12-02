@@ -128,8 +128,8 @@
     const SORT_DOT = '<svg viewBox="0 0 10 14"><circle cx="5" cy="7" r="1.2"/></svg>';
     const qtyNum = w => { const m = qtyText(w).match(/^([\d,]+)주/); return m ? Number(m[1].replace(/,/g, '')) : null; };
     const SORT_KEYS = {
-        lots: [l => l.name, l => l.qty, l => l.able, l => l.sellPrice || null, l => l.price || null, l => l.pl, l => l.loanDt || null, l => l.maturity || null],
-        watch: [w => w.status === '감시중' ? 1 : 0, w => w.status, w => w.name, qtyNum, w => condParts(w).length ? condLabel(w) : null, w => methodText(w), w => lastText(w) || null,
+        lots: [l => l.name, l => l.qty, l => l.able, l => lotAmt(l) || null, l => l.sellPrice || null, l => l.price || null, l => l.pl, l => l.loanDt || null, l => l.maturity || null],
+        watch: [w => w.status === '감시중' ? 1 : 0, w => w.status, w => w.name, w => watchAmt(w)?.v ?? null, qtyNum, w => condParts(w).length ? condLabel(w) : null, w => methodText(w), w => lastText(w) || null,
             w => w.loanDt || null, w => w.until || null, null]
     };
     const sorts = { lots: null, watch: null };
@@ -168,12 +168,12 @@
     function renderLots() {
         const body = $('lotsTable').tBodies[0]; body.textContent = '';
         const lots = sortRows('lots', shown(state.lots));
-        if (!lots.length) { body.append(el('tr', {}, el('td', { colspan: 8, class: 'empty' }, SPOT() ? '현물 잔고가 없습니다' : '대주 잔고가 없습니다'))); return; }
+        if (!lots.length) { body.append(el('tr', {}, el('td', { colspan: 9, class: 'empty' }, SPOT() ? '현물 잔고가 없습니다' : '대주 잔고가 없습니다'))); return; }
         for (const l of lots) {
             const tr = el('tr', { class: 'pick' + (l.key === selectedLot ? ' sel' : ''), tabindex: 0, onclick: () => pickLot(l.key), onkeydown: e => { if (e.key === 'Enter') pickLot(l.key); } },
                 el('td', { title: `${l.name} ${l.code}` }, el('span', { class: 'namecell strong' }, badges(l.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, l.name, SPOT() ? kindTag(l) : ''), el('span', { class: 'code' }, l.code, acctTag(l))))),
                 el('td', { class: 'r' }, fmt(l.qty)), el('td', { class: 'r' + (l.able < l.qty ? ' warn' : '') }, fmt(l.able) + (l.able < l.qty ? ` (미체결 ${fmt(l.qty - l.able)})` : '')),
-                el('td', { class: 'r' }, fmt(l.sellPrice)), el('td', { class: 'r' }, fmt(l.price)),
+                el('td', { class: 'r' }, fmt(lotAmt(l))), el('td', { class: 'r' }, fmt(l.sellPrice)), el('td', { class: 'r' }, fmt(l.price)),
                 el('td', { class: 'r ' + (l.pl > 0 ? 'pl-up' : l.pl < 0 ? 'pl-down' : '') }, `${l.pl > 0 ? '+' : ''}${fmt(l.pl)} (${l.rate > 0 ? '+' : ''}${l.rate.toFixed(2)}%)`),
                 el('td', { title: l.loanDt }, short(l.loanDt)), el('td', { title: l.maturity || '' }, short(l.maturity)));
             body.append(tr);
@@ -229,7 +229,7 @@
     }
     // 감시 · 청산수량(2026-11-24): 청산 전에는 감시수량, 청산 뒤에는 청산(체결)수량. 둘 다 "N주 (보유수량 대비 %)"
     // 예: 보유 10주를 6주 · 4주 두 건으로 나누면 6주 (60%), 4주 (40%)
-    function qtyText(w, lots = state.lots) {
+    function watchQty(w, lots = state.lots) {
         const lot = lots.find(l => l.key === w.lotKey), os = (w.orders || []).filter(o => o.qty > 0);
         let n, base = w.baseQty || 0;
         if (os.length) {
@@ -240,9 +240,30 @@
             n = watchShares(w, lot);
             if (!base) base = lot?.qty || 0;
         }
+        return { n, base, lot, os };
+    }
+    function qtyText(w, lots = state.lots) {
+        const { n, base } = watchQty(w, lots);
         if (n == null) return w.qtyMode === 'pct' ? `- (${pctLabel(w.qtyValue)})` : '-';
         return `${fmt(n)}주${base > 0 ? ` (${Math.min(100, Math.round(n / base * 100))}%)` : ''}`;
     }
+    // 금액 열(2026-12-02 사용자 요청): 잔고 매입액(공매도액) = 키움 매입금액(없으면 보유수량 × 단가),
+    // 감시 · 청산액 = 감시 · 청산수량 칸의 주 수 × 단가. 청산(체결완료) 전에는 매입단가(등록 때 값, 없으면 지금 잔고 단가),
+    // 체결완료 뒤에는 체결가. 체결가가 여러 개면 체결가별 수량을 몰라 평균으로 셈하고 '약'을 붙인다(approx)
+    const lotAmt = l => l.purAmt || (l.sellPrice && l.qty ? l.sellPrice * l.qty : 0);
+    function watchAmt(w, lots = state.lots) {
+        const { n, lot, os } = watchQty(w, lots);
+        if (!n) return n === 0 ? { v: 0 } : null;
+        if (w.status === '체결완료' && os.length) {
+            const prices = [...new Set(os.flatMap(o => o.fillPrices || []))];
+            if (!prices.length) return null;
+            return { v: Math.round(n * prices.reduce((a, b) => a + b, 0) / prices.length), approx: prices.length > 1 };
+        }
+        const avg = w.avgPrice || lot?.sellPrice || 0;
+        return avg ? { v: n * avg } : null;
+    }
+    const amtText = w => { const a = watchAmt(w); return a ? (a.approx ? '약 ' : '') + fmt(a.v) : '-'; };
+    window.__ssAmtWith = (w, lots) => watchAmt(w, lots); // 화면 시험용(감시 · 청산액 칸)
     function renderWatches() {
         const body = $('watchTable').tBodies[0]; body.textContent = '';
         const ws = shown(state.watches);
@@ -251,7 +272,7 @@
         const all = $('watchAll'); all.disabled = !toggles.length || state.halted;
         const on = toggles.filter(w => w.status === '감시중').length;
         all.checked = toggles.length > 0 && on === toggles.length; all.indeterminate = on > 0 && on < toggles.length;
-        if (!ws.length) { body.append(el('tr', {}, el('td', { colspan: 10, class: 'empty' }, '감시 조건이 없습니다. 잔고에서 행을 고르고 조건을 추가하세요.'))); return; }
+        if (!ws.length) { body.append(el('tr', {}, el('td', { colspan: 11, class: 'empty' }, '감시 조건이 없습니다. 잔고에서 행을 고르고 조건을 추가하세요.'))); return; }
         for (const w of sortRows('watch', ws)) {
             const canToggle = ['감시중', '중지'].includes(w.status) && !state.halted;
             const box = el('input', { type: 'checkbox', 'aria-label': `${w.name} 감시`, disabled: !canToggle });
@@ -265,7 +286,7 @@
             body.append(el('tr', { class: 'pick' + (w.id === selectedWatch ? ' sel' : ''), onclick: () => pickWatch(w.id) },
                 el('td', {}, box), el('td', {}, el('span', { class: 'st ' + statusClass(w.status) }, w.status)),
                 el('td', { title: `${w.name} ${w.code}` }, el('span', { class: 'namecell' }, badges(w.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, w.name, SPOT() ? kindTag(w) : ''), el('span', { class: 'code' }, w.code, acctTag(w))))),
-                el('td', { class: 'r' }, qtyText(w)), el('td', { class: 'wrap', title: condLabel(w) }, condTags(w)), el('td', { class: 'wrap', title: methodText(w) }, methodText(w)),
+                el('td', { class: 'r' }, amtText(w)), el('td', { class: 'r' }, qtyText(w)), el('td', { class: 'wrap', title: condLabel(w) }, condTags(w)), el('td', { class: 'wrap', title: methodText(w) }, methodText(w)),
                 el('td', { class: 'wrap ' + (['실패', '확인 필요', '부분체결'].includes(w.status) ? 'loss' : 'muted') }, lastText(w)),
                 el('td', { title: w.loanDt }, short(w.loanDt)), el('td', { title: '~' + w.until }, '~' + short(w.until)), el('td', {}, buttons)));
         }
@@ -704,7 +725,7 @@
              ['꺼진 사이 유효기간이 지남', '첫 판정에서 "만료"로 바뀝니다.']],
             ['꺼져 있던 동안의 시세는 볼 수 없습니다. 그사이 감시가를 넘었다가 다시 내려왔다면 발동하지 않습니다.']],
         ['안전장치 · 기록', ['발동은 한 번만: 주문 전에 "발동"을 파일에 기록합니다', '주문 직전에 잔고를 다시 조회합니다', '접수 3초 안에 "+상환대주"가 확인되지 않으면 즉시 취소하고 전체 감시를 멈춥니다(빨간 띠, "확인했습니다"를 눌러야 닫힘)', '발동 · 주문 · 정정 · 체결 · 감시 켬/끔은 바로 저장하고, 30초마다 감시 건의 마지막 판정 · 실시간 수신 건수를 확인용으로 따로 남깁니다(발동 시점과는 무관)', '자동 주문은 SHORT_STOPLOSS=on인 서버에서만 냅니다(지금은 로컬 PC만). 관리자 계정만 이 창을 쓸 수 있습니다']],
-        ['화면', ['처음 창 크기는 1220×880(2026-11-28 1220×840, 2026-11-29 탭 줄만큼 880, 열 때 설정란이 넘치면 그만큼 창을 늘림). 잔고 · 감시 건이 늘면 각 칸 안에서만 스크롤되고, 열 너비도 고정입니다', '안내 문구(주황)와 전체 중지 띠(빨강)는 맨 위 띠 아래에 겹쳐 뜨고 "확인"을 눌러야 닫힙니다. 아래 칸을 밀지 않습니다', '감시 체크박스: 켜면 감시, 끄면 중지(실시간 등록도 해지) · 전체 감시 체크박스', '판정 · 결과: 감시 중이면 마지막 판정 시세, 주의가 필요하면 그 이유, 끝났으면 한 줄 결과 · 기록: 처리 과정 전체']],
+        ['화면', ['처음 창 크기는 1304×880(2026-11-28 1220×840, 2026-11-29 탭 줄만큼 880, 2026-12-02 금액 열만큼 폭 1304. 창이 이보다 좁거나 설정란이 넘치면 열 때 그만큼 창을 늘림). 잔고 · 감시 건이 늘면 각 칸 안에서만 스크롤되고, 열 너비도 고정입니다', '안내 문구(주황)와 전체 중지 띠(빨강)는 맨 위 띠 아래에 겹쳐 뜨고 "확인"을 눌러야 닫힙니다. 아래 칸을 밀지 않습니다', '감시 체크박스: 켜면 감시, 끄면 중지(실시간 등록도 해지) · 전체 감시 체크박스', '판정 · 결과: 감시 중이면 마지막 판정 시세, 주의가 필요하면 그 이유, 끝났으면 한 줄 결과 · 기록: 처리 과정 전체']],
         ['아직 시험하지 않은 것', ['시간표의 ? 칸(장 전 08:00~08:50 SOR 체결 거래소), SOR 정정, 여러 대출일 동시 상환, VI 중 접수, ETF · ETN 호가단위, 대주 우선으로 VI 등록을 해지하는 경우']]
     ];
     // 현물 탭 정책(2026-11-29 사용자 결정). 시간표 · 확인 주기 · 계좌 · 서버 재시작 동작은 대주와 같다
@@ -782,9 +803,9 @@
     setInterval(() => { $('clock').textContent = new Date(serverNow() + 9 * 3600000).toISOString().slice(0, 19).replace('T', ' '); }, 500);
     let timer;
     // 창 크기 맞추기(2026-11-28 사용자 요청: 설정란에 스크롤이 생기지 않게): 독립창 앱에서 열 때 한 번, 설정란이 넘치는 만큼 창 높이를,
-    // 폭이 1220보다 좁으면 그만큼 폭을 늘려 달라고 앱에 알린다. 줄이지는 않고, 설정란을 접어 둔 상태에서는 건드리지 않는다
+    // 폭이 WINDOW_WIDTH보다 좁으면 그만큼 폭을 늘려 달라고 앱에 알린다. 줄이지는 않고, 설정란을 접어 둔 상태에서는 건드리지 않는다
     // (앱은 화면 아래 끝을 넘으면 창을 위로 올리고, 화면보다 크면 화면 높이까지만 늘린다)
-    const WINDOW_WIDTH = 1220; let sized = false;
+    const WINDOW_WIDTH = 1304; let sized = false; // 1220 → 1304(2026-12-02 사용자 요청: 잔고 공매도액 · 매입액, 감시 · 청산액 열 84px만큼 가로폭을 키움)
     function fitWindow() {
         if (sized || !native || document.body.classList.contains('form-closed')) return; sized = true;
         const f = $('formCard'), dh = Math.max(0, f.scrollHeight - f.clientHeight), dw = Math.max(0, WINDOW_WIDTH - window.innerWidth);
@@ -849,6 +870,6 @@
     applySide(); setExit({ stopOn: true, stopMode: 'price', stopPct: 3, stopBasis: 'avg', profitOn: false, targetOn: true, targetMode: 'pct', targetPct: 3, targetBasis: 'avg', target: 0, trailOn: false, trailMin: 15, trailMa: 10 });
     window.__ssSide = () => side; // 화면 시험용
     sortable($('lotsTable'), 'lots'); sortable($('watchTable'), 'watch'); // 정렬 단추를 먼저 넣고 열 폭 손잡이는 그 뒤에
-    resizable($('lotsTable'), 'short-stoploss-cols-lots-v2'); resizable($('watchTable'), 'short-stoploss-cols-watch-v3'); // 열 순서가 바뀌어(2026-11-24) · 감시가 열이 청산 조건 열로 넓어져(2026-11-28) 예전에 저장한 폭은 쓰지 않는다
+    resizable($('lotsTable'), 'short-stoploss-cols-lots-v3'); resizable($('watchTable'), 'short-stoploss-cols-watch-v4'); // 열 순서가 바뀌어(2026-11-24) · 감시가 열이 청산 조건 열로 넓어져(2026-11-28) · 금액 열이 생겨(2026-12-02) 예전에 저장한 폭은 쓰지 않는다
     autoUntil(); loadCalendar(); loop();
 })();

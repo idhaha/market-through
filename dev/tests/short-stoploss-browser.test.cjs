@@ -96,7 +96,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         // 회귀(2026-11-23): 평가손익(대주)은 이익 빨강 · 손실 파랑(예전에는 이익이 파랑)
         const plColor = pl => page.evaluate(pl => { const td = document.createElement('td'); td.className = 'r ' + (pl > 0 ? 'pl-up' : 'pl-down'); document.querySelector('#lotsTable tbody tr').append(td); const c = getComputedStyle(td).color; td.remove(); return c; }, pl);
         assert.deepEqual([await plColor(1), await plColor(-1)], ['rgb(179, 38, 30)', 'rgb(21, 87, 176)']);
-        assert.equal(await page.$eval('#lotsTable tbody tr td:nth-child(6)', td => getComputedStyle(td).color), 'rgb(179, 38, 30)', '실제 잔고 행(평가손익 +1)은 빨강');
+        assert.equal(await page.$eval('#lotsTable tbody tr td:nth-child(7)', td => getComputedStyle(td).color), 'rgb(179, 38, 30)', '실제 잔고 행(평가손익 +1)은 빨강');
         assert.equal(await page.getAttribute('#trigger', 'placeholder'), '현재 7,000');
         // 감시가 기본값(청산이라 업틱룰 무관): 현재가 7,000이 들어가 있어 고치지 않고 바로 조건 추가 가능, 직접 고치기 전까지는 현재가를 따라간다
         assert.equal(await page.inputValue('#trigger'), '7,000'); assert.equal(await page.isDisabled('#addBtn'), false); assert.match(await page.textContent('#chaseNote'), /7,700원/);
@@ -138,7 +138,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         // 회귀(2026-11-23): 계좌가 하나뿐이어도 표의 대출일 아래 줄에 계좌 뒤 4자리를 보인다
         // 회귀(2026-11-24): 열 순서(잔고: 종목 · 보유수량 · 가능수량 · 공매도단가 · 현재가 · 평가손익(대주) · 대출일 · 만기일), 계좌 표시 단어 없음,
         // 거래소 표시는 종목명 왼쪽, 계좌 앞 8자리는 종목명 아래 줄 종목 코드 오른쪽
-        assert.deepEqual(await page.$$eval('#lotsTable thead th', t => t.map(x => x.textContent)), ['종목', '보유수량', '가능수량', '공매도단가', '현재가', '평가손익(대주)', '대출일', '만기일']);
+        assert.deepEqual(await page.$$eval('#lotsTable thead th', t => t.map(x => x.textContent)), ['종목', '보유수량', '가능수량', '공매도액', '공매도단가', '현재가', '평가손익(대주)', '대출일', '만기일']);
         assert.equal(await page.locator('label[for="acct"]').count(), 0);
         assert.deepEqual((await page.$$eval('#lotsTable .acct-tag', t => t.map(x => [x.textContent, x.closest('td').cellIndex, x.parentElement.className]))).filter((v, i, a) => i === 0 || JSON.stringify(v) !== JSON.stringify(a[0])), [['3699-5772', 0, 'code']]);
         assert.equal(await page.$eval('#lotsTable tbody .namecell', n => n.firstElementChild.className), 'ex', '거래소 표시가 종목명 왼쪽');
@@ -176,9 +176,10 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         await page.waitForSelector('#watchTable tbody .st');
         assert.equal(await page.textContent('#watchTable tbody .st'), '감시중');
         // 회귀(2026-11-23): 수량 칸은 설정(주 · %)과 상관없이 주 수 먼저, %는 괄호. 값은 설정한 그대로(주 설정은 그 주 수, % 설정은 가능수량 × % 내림 · 최소 1주)
-        assert.deepEqual(await page.$$eval('#watchTable thead th', t => t.map(x => x.textContent)), ['감시', '상태', '종목', '감시 · 청산수량', '청산 조건', '주문 방식', '판정 · 결과', '대출일', '유효기간', '조작']);
-        assert.equal(await page.textContent('#watchTable tbody tr td:nth-child(5)'), '≥ 7,300', '청산 조건 열: 켠 조건만 꼬리표(2026-11-28)');
-        assert.equal(await page.textContent('#watchTable tbody tr td:nth-child(4)'), '1주 (100%)');
+        assert.deepEqual(await page.$$eval('#watchTable thead th', t => t.map(x => x.textContent)), ['감시', '상태', '종목', '감시 · 청산액', '감시 · 청산수량', '청산 조건', '주문 방식', '판정 · 결과', '대출일', '유효기간', '조작']);
+        assert.equal(await page.textContent('#watchTable tbody tr td:nth-child(6)'), '≥ 7,300', '청산 조건 열: 켠 조건만 꼬리표(2026-11-28)');
+        assert.equal(await page.textContent('#watchTable tbody tr td:nth-child(5)'), '1주 (100%)');
+        assert.equal(await page.textContent('#watchTable tbody tr td:nth-child(4)'), '7,030', '감시 · 청산액(2026-12-02) = 감시 1주 × 매입단가 7,030');
         // 회귀(2026-11-24): 같은 묶음을 다시 고르면 남은 가능수량 0(1주 모두 할당) → 조건 추가 꺼짐
         await page.locator('#lotsTable tbody tr.pick').first().click();
         assert.deepEqual(await (async () => ({ add: [await page.isDisabled('#addBtn'), await page.$eval('#addBtn', n => n.classList.contains('primary'))], edit: [await page.isDisabled('#editBtn'), await page.$eval('#editBtn', n => n.classList.contains('primary'))] }))(), { add: [true, true], edit: [true, false] }, '잔고 행을 고르면(새 설정) 조건 추가가 파랑, 조건 수정은 무색 · 꺼짐');
@@ -193,10 +194,10 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.deepEqual(await (async () => ({ add: [await page.isDisabled('#addBtn'), await page.$eval('#addBtn', n => n.classList.contains('primary'))], edit: [await page.isDisabled('#editBtn'), await page.$eval('#editBtn', n => n.classList.contains('primary'))] }))(), { add: [true, false], edit: [false, true] });
         // 상한가로 체크해 조건 수정 → 서버에 상한가로 저장('상한가 지정가'), 다시 고르면 드롭다운이 상한가. 되돌려 둔다
         const method = () => page.evaluate(async () => (await (await fetch('/api/short-stoploss/state')).json()).watches.find(w => w.status === '감시중'));
-        await page.check('#upperLimit'); await page.click('#editBtn'); await page.waitForFunction(() => /상한가 지정가/.test(document.querySelector('#watchTable tbody tr td:nth-child(6)')?.textContent || ''));
+        await page.check('#upperLimit'); await page.click('#editBtn'); await page.waitForFunction(() => /상한가 지정가/.test(document.querySelector('#watchTable tbody tr td:nth-child(7)')?.textContent || ''));
         assert.equal((await method()).upperLimit, true);
         await page.locator('#lotsTable tbody tr.pick').first().click(); await page.locator('#watchTable tbody tr.pick').first().click(); assert.equal(await page.isChecked('#upperLimit'), true);
-        await page.uncheck('#upperLimit'); await page.click('#editBtn'); await page.waitForFunction(() => /[+]10틱/.test(document.querySelector('#watchTable tbody tr td:nth-child(6)')?.textContent || ''));
+        await page.uncheck('#upperLimit'); await page.click('#editBtn'); await page.waitForFunction(() => /[+]10틱/.test(document.querySelector('#watchTable tbody tr td:nth-child(7)')?.textContent || ''));
         assert.deepEqual([(await method()).upperLimit, (await method()).ticks], [false, 10]);
         const q = (w, able) => page.evaluate(([w, able]) => { const st = { lotKey: 'x', ...w }; const lots = able == null ? [] : [{ key: 'x', able, qty: Math.max(able, 10) }]; return window.__ssQtyTextWith(st, lots); }, [w, able]);
         assert.deepEqual([await q({ qtyMode: 'pct', qtyValue: 30 }, 10), await q({ qtyMode: 'pct', qtyValue: 10 }, 5), await q({ qtyMode: 'shares', qtyValue: 3 }, 10), await q({ qtyMode: 'shares', qtyValue: 10 }, 10),
@@ -205,6 +206,13 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
             await q({ qtyMode: 'shares', qtyValue: 3, status: '체결완료', orders: [{ qty: 3, filled: 3, able: 10 }] }, null), await q({ qtyMode: 'shares', qtyValue: 3, status: '주문접수', orders: [{ qty: 3, filled: 0 }] }, 9),
             await q({ qtyMode: 'pct', qtyValue: 60, shares: 6, baseQty: 10 }, 10), await q({ qtyMode: 'pct', qtyValue: 100, shares: 4, baseQty: 10 }, 4), await q({ qtyMode: 'pct', qtyValue: 60, shares: 6, baseQty: 10, status: '체결완료', orders: [{ qty: 6, filled: 6, able: 10 }] }, 4)],
             ['3주 (30%)', '1주 (10%)', '3주 (30%)', '10주 (100%)', '- (50%)', '4주', '7주 (70%)', '0주 (0%)', '2주 (100%)', '3주 (100%)', '3주 (30%)', '3주 (30%)', '6주 (60%)', '4주 (40%)', '6주 (60%)']);
+        // 감시 · 청산액(2026-12-02): 수량 칸의 주 수 × 매입단가(등록 때 값 → 없으면 잔고 단가), 체결완료 뒤에는 × 체결가(여러 개면 평균 · 약)
+        const amt = (w, lot) => page.evaluate(([w, lot]) => window.__ssAmtWith({ lotKey: 'x', ...w }, lot ? [{ key: 'x', able: 10, qty: 10, ...lot }] : []), [w, lot]);
+        assert.deepEqual([await amt({ qtyMode: 'shares', qtyValue: 3, avgPrice: 7000 }, { sellPrice: 6900 }), await amt({ qtyMode: 'shares', qtyValue: 3 }, { sellPrice: 6900 }), await amt({ qtyMode: 'shares', qtyValue: 3 }, null),
+            await amt({ qtyMode: 'pct', qtyValue: 50 }, null), await amt({ qtyMode: 'shares', qtyValue: 3, avgPrice: 7000, status: '체결완료', orders: [{ qty: 3, filled: 3, fillPrices: [7100] }] }, null),
+            await amt({ qtyMode: 'shares', qtyValue: 3, avgPrice: 7000, status: '체결완료', orders: [{ qty: 2, filled: 2, fillPrices: [7100] }, { qty: 1, filled: 1, fillPrices: [7110] }] }, null),
+            await amt({ qtyMode: 'shares', qtyValue: 3, avgPrice: 7000, status: '체결완료', orders: [{ qty: 3, filled: 3 }] }, null), await amt({ qtyMode: 'shares', qtyValue: 3, avgPrice: 7000, status: '주문접수', orders: [{ qty: 3, filled: 0 }] }, null)],
+            [{ v: 21000 }, { v: 20700 }, null, null, { v: 21300, approx: false }, { v: 21315, approx: true }, null, { v: 21000 }]);
         // 상태 칸 등 말줄임 칸은 마우스를 올리면 전체 문구(title), 종목 코드는 이름 아래 줄
         assert.equal(await page.getAttribute('#watchTable tbody tr td:nth-child(2)', 'title'), '감시중');
         const nm = await page.evaluate(() => { const n = document.querySelector('#watchTable tbody .namecell .name').getBoundingClientRect(), c = document.querySelector('#watchTable tbody .namecell .code').getBoundingClientRect(); return c.top >= n.bottom - 1; });
@@ -260,18 +268,18 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         await page.evaluate(() => { document.getElementById('messageText').textContent = '시험'; document.getElementById('message').hidden = false; });
         await page.waitForTimeout(300); assert.equal(await page.isVisible('#message'), true);
         await page.click('#messageOk'); assert.equal(await page.isVisible('#message'), false);
-        // 메인 화면 버튼이 여는 크기(2026-11-28부터 1220×880)에서 창 전체 스크롤도, 설정란 안 스크롤도 없다
+        // 메인 화면 버튼이 여는 크기(2026-11-28부터 1220×880, 2026-12-02 금액 열로 1304×880)에서 창 전체 스크롤도, 설정란 안 스크롤도 없다
         // 넓은 창: 남는 폭을 모든 열이 기본 폭 비율대로 나눠 가진다(한 열만 크게 늘어나지 않음, 2026-11-20 사용자 지적)
         await page.setViewportSize({ width: 1700, height: 900 });
         await page.waitForTimeout(200);
         const wide = await page.evaluate(() => [...document.querySelectorAll('#lotsTable thead th')].map(h => Math.round(h.getBoundingClientRect().width)));
         // 날짜 · 보유 · 가능수량은 기본 폭 그대로, 종목 · 가격 · 평가손익만 기본 폭 비율로 넓어짐(2026-11-20 사용자 요청: 날짜는 딱 맞게)
-        assert.deepEqual([wide[1], wide[2], wide[6], wide[7]], [60, 70, 72, 72], JSON.stringify(wide)); // 열 순서 2026-11-24: 종목 · 보유수량 · 가능수량 · 공매도단가 · 현재가 · 평가손익 · 대출일 · 만기일
-        assert.ok(Math.abs(wide[0] / wide[5] - 150 / 120) < 0.05, JSON.stringify(wide));
-        await page.setViewportSize({ width: 1220, height: 880 });
+        assert.deepEqual([wide[1], wide[2], wide[3], wide[7], wide[8]], [60, 70, 84, 72, 72], JSON.stringify(wide)); // 열 순서 2026-11-24(2026-12-02 공매도액 추가): 종목 · 보유수량 · 가능수량 · 공매도액 · 공매도단가 · 현재가 · 평가손익 · 대출일 · 만기일
+        assert.ok(Math.abs(wide[0] / wide[6] - 150 / 120) < 0.05, JSON.stringify(wide));
+        await page.setViewportSize({ width: 1304, height: 880 });
         const fit = await page.evaluate(() => { const f = document.querySelector('.ss-form'); return { page: document.documentElement.scrollHeight - innerHeight, form: f.scrollHeight - f.clientHeight, wrapped: f.getBoundingClientRect().top > 100 }; });
         assert.deepEqual(fit, { page: 0, form: 0, wrapped: false }, JSON.stringify(fit));
-        // 설정란 폭은 438px 고정(가장 긴 줄에 맞춤), 감시 목록(청산 조건 열)은 1220 창에서 가로 스크롤 없이 들어간다(2026-11-28)
+        // 설정란 폭은 438px 고정(가장 긴 줄에 맞춤), 감시 목록(청산 조건 열)은 1304 창에서 가로 스크롤 없이 들어간다(2026-11-28)
         await page.waitForTimeout(300); const fitW = await page.evaluate(() => [Math.round(document.getElementById('formCard').getBoundingClientRect().width), ...['#watchTable', '#lotsTable'].map(t => { const w = document.querySelector(t).parentElement; return w.scrollWidth - w.clientWidth; })]);
         assert.deepEqual(fitW, [438, 0, 0], '설정란 폭 · 표 가로 넘침 ' + JSON.stringify(fitW));
         // 가운데 화살표로 청산 조건 설정을 접고 편다(기본 펼침). 접어도 왼쪽 가로폭 · 높이는 그대로이고(2026-11-20 사용자 지시), 위쪽 띠의 상태 · 시각 · 시간대는 그대로 보인다
@@ -282,11 +290,11 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         const closed = await foldInfo(); assert.equal(closed.formShown, false); assert.equal(closed.expanded, 'false'); assert.ok(closed.leftW === open0.leftW && closed.leftH === open0.leftH && closed.page === 0 && closed.header, JSON.stringify([open0, closed]));
         await page.setViewportSize({ width: 640, height: 880 });
         const narrow = await foldInfo(); assert.ok(narrow.leftW <= 640 - 24 && narrow.leftH === open0.leftH && narrow.page === 0 && narrow.header && !narrow.formShown, '좁은 창에서 접은 상태 ' + JSON.stringify(narrow));
-        await page.setViewportSize({ width: 1220, height: 880 });
+        await page.setViewportSize({ width: 1304, height: 880 });
         await page.click('#foldBtn'); const open1 = await foldInfo(); assert.deepEqual([open1.formShown, open1.leftW, open1.expanded], [true, open0.leftW, 'true']);
         // 독립창 앱(2026-11-20): 앱이 주는 window.chrome.webview를 흉내 낸다. 주소의 토큰을 X-SS-Token으로 보내고,
         // 접으면 창 폭을 화살표 옆까지 줄이라고(resize-window:-N), 펴면 다시 N만큼 늘리라고 앱에 알린다. 접힘 상태는 다시 열어도 그대로
-        const np = await browser.newPage({ viewport: { width: 1220, height: 880 } }); np.on('pageerror', e => errors.push(String(e))); await shortTab(np);
+        const np = await browser.newPage({ viewport: { width: 1304, height: 880 } }); np.on('pageerror', e => errors.push(String(e))); await shortTab(np);
         await np.addInitScript(() => { window.chrome = window.chrome || {}; window.chrome.webview = { postMessage: m => { (window.__msgs = window.__msgs || []).push(m); } }; });
         const tok = 'a'.repeat(64); seenTokens.clear();
         await np.goto(`http://127.0.0.1:${port}/short-stoploss.html#token=${tok}`); await np.waitForSelector('#lotsTable tbody tr.pick');
@@ -307,9 +315,9 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         const nInfo = () => np.evaluate(() => ({ msgs: window.__msgs || [], leftW: Math.round(document.querySelector('.ss-left').getBoundingClientRect().width), closed: document.body.classList.contains('form-closed'), fold: JSON.parse(localStorage.getItem('short-stoploss-fold') || 'null'), need: Math.ceil(document.querySelector('.ss-fold').getBoundingClientRect().right) + 12 }));
         const n0 = await nInfo(); assert.deepEqual(n0.msgs.filter(m => m.startsWith('resize-window')), [], '처음에는 창 크기를 바꾸지 않는다');
         await np.click('#foldBtn'); const n1 = await nInfo();
-        const cut = 1220 - n1.need; assert.ok(cut > 400, JSON.stringify(n1));
-        assert.deepEqual(n1.msgs.filter(m => m.startsWith('resize-window')), [`resize-window:${-cut},0,1220,880`], JSON.stringify(n1));
-        assert.equal(n1.leftW, n0.leftW, '접어도 잔고 · 감시 목록 폭 그대로'); assert.deepEqual(n1.fold, { closed: true, left: n1.fold.left, openWidth: 1220 });
+        const cut = 1304 - n1.need; assert.ok(cut > 400, JSON.stringify(n1));
+        assert.deepEqual(n1.msgs.filter(m => m.startsWith('resize-window')), [`resize-window:${-cut},0,1304,880`], JSON.stringify(n1));
+        assert.equal(n1.leftW, n0.leftW, '접어도 잔고 · 감시 목록 폭 그대로'); assert.deepEqual(n1.fold, { closed: true, left: n1.fold.left, openWidth: 1304 });
         // 앱이 창을 줄인 것처럼 화면 폭을 맞춘다. 접은 채로 닫았다 다시 열면(앱이 접은 크기로 창을 연다) 접힌 상태로 열리고 창 크기는 건드리지 않는다
         await np.setViewportSize({ width: n1.need, height: 880 });
         await np.reload(); await np.waitForSelector('#lotsTable tbody tr.pick'); const n2 = await nInfo();
@@ -320,7 +328,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.deepEqual(n3.msgs.filter(m => m.startsWith('resize-window')), [`resize-window:${cut},0,${n1.need},880`], JSON.stringify(n3));
         assert.equal(n3.closed, true, '창이 늘어나기 전에는 접힌 그대로'); assert.deepEqual(n3.fold, { closed: false });
         const flash = await np.evaluate(() => { const f = document.getElementById('formCard').getBoundingClientRect(); return f.width > 0 && f.left < innerWidth / 2; }); assert.equal(flash, false, '설정란이 왼쪽에 보이지 않음');
-        await np.setViewportSize({ width: 1220, height: 880 }); await np.waitForFunction(() => !document.body.classList.contains('form-closed'), null, { timeout: 2000 });
+        await np.setViewportSize({ width: 1304, height: 880 }); await np.waitForFunction(() => !document.body.classList.contains('form-closed'), null, { timeout: 2000 });
         assert.ok(await np.evaluate(() => { const f = document.getElementById('formCard').getBoundingClientRect(), l = document.querySelector('.ss-left').getBoundingClientRect(); return f.left > l.right && Math.abs(f.top - l.top) < 2; }), '창이 늘어난 뒤 설정란은 오른쪽에');
         // 메인 화면 버튼을 다시 누르면 앱이 새 토큰을 넘긴다(서버 재시작 뒤 이어 쓰기)
         await np.check('#topmost'); const topBefore = (await np.evaluate(() => window.__msgs)).filter(m => m === 'topmost:true').length;
@@ -331,7 +339,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         seenTokens.clear(); await np.evaluate(t => window.refreshNativeShortStopLossCredentials(t), tok); await np.waitForTimeout(2600);
         assert.match(await np.textContent('#messageText'), /이미 쓴 연결/); assert.ok(seenTokens.has('S' + tok2.slice(0, 8)), '쓰던 창 토큰 유지');
         await np.close();
-        // 예전 크기(1200×660)로 기억된 창(2026-11-28 사용자 요청: 스크롤이 생기지 않게): 열 때 한 번만 폭 20 · 설정란이 넘치는 높이만큼 늘려 달라고 앱에 알린다
+        // 예전 크기(1200×660)로 기억된 창(2026-11-28 사용자 요청: 스크롤이 생기지 않게): 열 때 한 번만 폭 104(2026-12-02 금액 열로 1304까지, 예전 20) · 설정란이 넘치는 높이만큼 늘려 달라고 앱에 알린다
         {
             const op = await browser.newPage({ viewport: { width: 1200, height: 660 } }); op.on('pageerror', e => errors.push(String(e))); await shortTab(op);
             await op.addInitScript(() => { window.chrome = window.chrome || {}; window.chrome.webview = { postMessage: m => { (window.__msgs = window.__msgs || []).push(m); } }; });
@@ -339,7 +347,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
             await op.evaluate(() => { localStorage.removeItem('short-stoploss-fold'); }); await op.reload(); await op.waitForSelector('#lotsTable tbody tr.pick'); await op.waitForTimeout(2600);
             const over = await op.evaluate(() => { const f = document.getElementById('formCard'); return f.scrollHeight - f.clientHeight; });
             const sent = (await op.evaluate(() => window.__msgs || [])).filter(m => m.startsWith('resize-window'));
-            assert.ok(over > 100 && sent.length === 1 && sent[0] === `resize-window:20,${over},1200,660`, '예전 크기 창 늘리기 ' + JSON.stringify({ over, sent }));
+            assert.ok(over > 100 && sent.length === 1 && sent[0] === `resize-window:104,${over},1200,660`, '예전 크기 창 늘리기 ' + JSON.stringify({ over, sent }));
             await op.close();
         }
         // 설정란 i 풍선은 왼쪽 칸 경계에 잘리지 않고 창 안에 다 보인다(2026-11-20 사용자 지적)
@@ -459,7 +467,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.equal(k.charts, charts, '이평만 바꾸면 서버가 20초 동안 같은 분봉을 다시 쓴다(키움 조회 안 늘어남)'); await page.selectOption('#trailMa', '10');
         await page.uncheck('#stopOn'); await page.click('#addBtn'); await page.click('#stopOffOk');
         await page.waitForFunction(() => /≤ 6,810/.test(document.querySelector('#watchTable tbody')?.textContent || ''));
-        assert.equal(await page.locator('#watchTable tbody tr', { hasText: '6,810' }).locator('td').nth(4).textContent(), '≤ 6,81015분 10이평');
+        assert.equal(await page.locator('#watchTable tbody tr', { hasText: '6,810' }).locator('td').nth(5).textContent(), '≤ 6,81015분 10이평');
         assert.deepEqual(await page.locator('#watchTable tbody tr', { hasText: '6,810' }).locator('.cond-tags .tag').evaluateAll(t => t.map(x => x.title)), ['익절 목표가 ≤ 6,810 (매입단가 -3%)', '익절 트레일링 15분봉 종가 ≥ 10이평']);
         const saved = svc._state().watches.find(w => w.target === 6810 && w.profitOn); // 익절을 끈 건도 목표가 칸 값(기본 6,810)은 저장된다
         assert.deepEqual([saved.stopOn, saved.profitOn, saved.targetMode, saved.trailOn, saved.trailMin, saved.trailMa, saved.avgPrice], [false, true, 'pct', true, 15, 10, 7030]);
@@ -470,11 +478,11 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         await page.waitForFunction(() => /현재 7,020≧7,002/.test(document.getElementById('trNow').textContent));
         assert.deepEqual([await page.isChecked('#stopOn'), await page.isChecked('#trailOn'), await page.inputValue('#targetPct')], [false, true, '-3.0'], '고른 감시 건의 설정이 칸에 채워짐');
         // ---- 현물 탭(2026-11-29 사용자 결정): 처음 열면 현물, 방향만 반대, 탭은 마지막에 보던 것 ----
-        const sp = await browser.newPage({ viewport: { width: 1220, height: 880 } }); sp.on('pageerror', e => errors.push(String(e))); sp.on('dialog', d => d.accept());
+        const sp = await browser.newPage({ viewport: { width: 1304, height: 880 } }); sp.on('pageerror', e => errors.push(String(e))); sp.on('dialog', d => d.accept());
         await sp.goto(`http://127.0.0.1:${port}/short-stoploss.html`); await sp.waitForSelector('#lotsTable tbody tr.pick');
         assert.deepEqual([await sp.title(), await sp.textContent('h1'), await sp.getAttribute('#tabSpot', 'aria-selected'), await sp.getAttribute('#tabShort', 'aria-selected')], ['주문', '주문', 'true', 'false'], '처음 열면 현물 탭');
         assert.deepEqual(await sp.$$eval('.ss-left h2', h => h.map(x => x.innerText.trim())), ['현물 잔고', '현물 감시 목록']);
-        assert.deepEqual(await sp.$$eval('#lotsTable thead th', t => t.map(x => x.innerText.trim())), ['종목', '보유수량', '가능수량', '매입단가', '현재가', '평가손익', '대출일', '만기일']);
+        assert.deepEqual(await sp.$$eval('#lotsTable thead th', t => t.map(x => x.innerText.trim())), ['종목', '보유수량', '가능수량', '매입액', '매입단가', '현재가', '평가손익', '대출일', '만기일']);
         assert.deepEqual(await sp.$$eval('#lotsTable tbody tr.pick', t => t.map(x => x.querySelector('.name').innerText.replace(/\s+/g, ' ').trim())), ['삼성전자현금', '성신양회융자'], '현금 · 융자 줄, 대주 행은 빠짐');
         await sp.waitForFunction(() => /현금미수금/.test(document.getElementById('unclTags').textContent));
         assert.equal(await sp.innerText('#unclTags'), '3699-5772 현금미수금 있음');
@@ -492,7 +500,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.equal(await sp.textContent('#chaseNote'), '6,230원', '추격 한도(아래, 기본 10%) = 6,920 × 0.9 = 6,228 → 호가 올림 6,230');
         await sp.check('#trailOn'); await sp.waitForFunction(() => /현재/.test(document.getElementById('trNow').textContent));
         assert.match(await sp.textContent('#trNow'), /^\d\d:\d\d 현재 7,000≦7,018\(-0\.26%\)$/, '트레일링 현재 줄: 종가 7,000 ≦ 이평 7,018');
-        { const f = await sp.evaluate(() => { const c = document.getElementById('formCard'); return [document.documentElement.scrollHeight - innerHeight, c.scrollHeight - c.clientHeight, c.getBoundingClientRect().top > 120]; }); assert.deepEqual(f, [0, 0, false], '현물 탭도 1220×880에서 스크롤 없음 ' + JSON.stringify(f)); }
+        { const f = await sp.evaluate(() => { const c = document.getElementById('formCard'); return [document.documentElement.scrollHeight - innerHeight, c.scrollHeight - c.clientHeight, c.getBoundingClientRect().top > 120]; }); assert.deepEqual(f, [0, 0, false], '현물 탭도 1304×880에서 스크롤 없음 ' + JSON.stringify(f)); }
         if (process.env.SS_SHOT) await sp.screenshot({ path: process.env.SS_SHOT });
         await sp.click('#addBtn');
         await sp.waitForFunction(() => /≤ 6,920/.test(document.querySelector('#watchTable tbody')?.textContent || ''));
@@ -502,20 +510,25 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         // 열 정렬(2026-11-29): 거래대금 상위 표와 같은 화살표 · 점, 내림차순 → 오름차순 → 원래 순서, 2초 새로 그리기 뒤에도 유지
         const lotNames = () => sp.$$eval('#lotsTable tbody tr.pick .name', t => t.map(x => x.firstChild.textContent));
         const sortIcons = sel => sp.$$eval(sel + ' thead th', t => t.map(th => th.querySelector('.sort-icon circle') ? 'dot' : th.querySelector('.sort-icon path.u') ? 'arrow' : '-'));
-        assert.deepEqual(await sortIcons('#lotsTable'), Array(8).fill('arrow'), '처음에는 모든 열에 화살표');
+        assert.deepEqual(await sortIcons('#lotsTable'), Array(9).fill('arrow'), '처음에는 모든 열에 화살표');
         assert.equal((await sortIcons('#watchTable')).at(-1), '-', '조작 열은 정렬하지 않음');
-        assert.deepEqual(await sp.$$eval('#lotsTable thead th', t => t.map(x => x.innerText.trim())), ['종목', '보유수량', '가능수량', '매입단가', '현재가', '평가손익', '대출일', '만기일'], '머리글 글자는 그대로');
+        assert.deepEqual(await sp.$$eval('#lotsTable thead th', t => t.map(x => x.innerText.trim())), ['종목', '보유수량', '가능수량', '매입액', '매입단가', '현재가', '평가손익', '대출일', '만기일'], '머리글 글자는 그대로');
         await sp.click('#lotsTable thead th:nth-child(2) .sort-btn');
         assert.deepEqual([await lotNames(), await sp.getAttribute('#lotsTable thead th:nth-child(2)', 'aria-sort'), await sortIcons('#lotsTable')],
-            [['성신양회', '삼성전자'], 'descending', ['dot', 'arrow', 'dot', 'dot', 'dot', 'dot', 'dot', 'dot']], '보유수량 내림차순(20 · 10), 다른 열은 점');
+            [['성신양회', '삼성전자'], 'descending', ['dot', 'arrow', 'dot', 'dot', 'dot', 'dot', 'dot', 'dot', 'dot']], '보유수량 내림차순(20 · 10), 다른 열은 점');
         await sp.waitForTimeout(2600); assert.deepEqual(await lotNames(), ['성신양회', '삼성전자'], '2초마다 새로 그려도 정렬 유지');
         await sp.click('#lotsTable thead th:nth-child(2) .sort-btn');
         assert.deepEqual([await lotNames(), await sp.getAttribute('#lotsTable thead th:nth-child(2)', 'aria-sort')], [['삼성전자', '성신양회'], 'ascending']);
         await sp.click('#lotsTable thead th:nth-child(2) .sort-btn');
-        assert.deepEqual([await lotNames(), await sortIcons('#lotsTable')], [['삼성전자', '성신양회'], Array(8).fill('arrow')], '세 번째는 원래 순서 · 모두 화살표');
-        await sp.click('#lotsTable thead th:nth-child(4) .sort-btn'); assert.deepEqual(await lotNames(), ['삼성전자', '성신양회'], '매입단가 내림차순(7,100 · 6,900)');
-        await sp.click('#lotsTable thead th:nth-child(4) .sort-btn'); await sp.click('#lotsTable thead th:nth-child(4) .sort-btn');
-        if (process.env.SS_SHOT_SORT) { await sp.click('#lotsTable thead th:nth-child(6) .sort-btn'); await sp.screenshot({ path: process.env.SS_SHOT_SORT }); await sp.click('#lotsTable thead th:nth-child(6) .sort-btn'); await sp.click('#lotsTable thead th:nth-child(6) .sort-btn'); }
+        assert.deepEqual([await lotNames(), await sortIcons('#lotsTable')], [['삼성전자', '성신양회'], Array(9).fill('arrow')], '세 번째는 원래 순서 · 모두 화살표');
+        // 매입액(2026-12-02): 키움 매입금액 71,000 · 138,000. 다른 열과 같은 정렬(내림 → 오름 → 원래)
+        assert.deepEqual(await sp.$$eval('#lotsTable tbody tr.pick td:nth-child(4)', t => t.map(x => x.textContent)), ['71,000', '138,000']);
+        await sp.click('#lotsTable thead th:nth-child(4) .sort-btn'); assert.deepEqual([await lotNames(), await sp.getAttribute('#lotsTable thead th:nth-child(4)', 'aria-sort')], [['성신양회', '삼성전자'], 'descending'], '매입액 내림차순(138,000 · 71,000)');
+        await sp.click('#lotsTable thead th:nth-child(4) .sort-btn'); assert.deepEqual(await lotNames(), ['삼성전자', '성신양회'], '매입액 오름차순');
+        await sp.click('#lotsTable thead th:nth-child(4) .sort-btn');
+        await sp.click('#lotsTable thead th:nth-child(5) .sort-btn'); assert.deepEqual(await lotNames(), ['삼성전자', '성신양회'], '매입단가 내림차순(7,100 · 6,900)');
+        await sp.click('#lotsTable thead th:nth-child(5) .sort-btn'); await sp.click('#lotsTable thead th:nth-child(5) .sort-btn');
+        if (process.env.SS_SHOT_SORT) { await sp.click('#lotsTable thead th:nth-child(7) .sort-btn'); await sp.screenshot({ path: process.env.SS_SHOT_SORT }); await sp.click('#lotsTable thead th:nth-child(7) .sort-btn'); await sp.click('#lotsTable thead th:nth-child(7) .sort-btn'); }
         // 대주 탭으로 바꾸면 대주 잔고 · 문구, 다시 열면 마지막 탭(대주)
         await sp.click('#tabShort'); await sp.waitForFunction(() => { const b = document.querySelector('#lotsTable tbody'); return b && /성신양회/.test(b.textContent) && !/삼성전자/.test(b.textContent); });
         assert.deepEqual(await sp.$$eval('.ss-left h2', h => h.map(x => x.innerText.trim())), ['대주 잔고', '대주 감시 목록']);
