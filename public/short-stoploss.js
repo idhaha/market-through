@@ -217,8 +217,14 @@
     // 수량 %: −1은 "100%-1주"(가능수량에서 1주를 남김), 그 밖에는 내림 · 최소 1주(서버 pctShares와 같음)
     function pctShares(base, v) { return v === -1 ? Math.max(0, base - 1) : base >= 1 ? Math.max(1, Math.floor(base * v / 100)) : 0; }
     function pctLabel(v) { return v === -1 ? '100%-1주' : v + '%'; }
+    // 등록(수정) 뒤 체결로 보유가 늘면 % 건은 늘어난 만큼도 같은 %로 더한다(서버 grownShares와 같음, 2026-12-04)
+    function grownShares(w, lot) {
+        if (w.qtyMode !== 'pct' || !(w.baseQty > 0) || !lot || lot.key !== w.lotKey) return 0;
+        const d = lot.qty - w.baseQty;
+        return d > 0 ? (w.qtyValue === -1 ? d : Math.floor(d * w.qtyValue / 100)) : 0;
+    }
     function watchShares(w, lot) {
-        if (w.shares > 0) return w.shares;
+        if (w.shares > 0) return w.shares + grownShares(w, lot);
         if (!lot) return w.qtyMode === 'shares' ? w.qtyValue : null;
         return w.qtyMode === 'pct' ? pctShares(lot.able, w.qtyValue) : Math.min(w.qtyValue, lot.able);
     }
@@ -238,7 +244,7 @@
             if (!base) base = os.every(o => o.able > 0) ? os.reduce((a, o) => a + o.able, 0) : (lot?.qty || 0) + filled; // 예전 건: 주문 때 가능수량 또는 남은 보유 + 체결
         } else {
             n = watchShares(w, lot);
-            if (!base) base = lot?.qty || 0;
+            if (!base || grownShares(w, lot) > 0) base = lot?.qty || base; // 등록 뒤 체결로 보유가 늘었으면 지금 보유 대비
         }
         return { n, base, lot, os };
     }
@@ -687,8 +693,8 @@
         ['시간', 'KRX', 'NXT', 'SOR', '판정(현재가)', '엔진 주문'],
         ['08:00~08:50', '접수 × 장개시전 (11/25)', '접수 ○ · 체결 ○ (11/20)', '접수 ○ (11/25) · 체결 ○ → NXT (11/30)', 'NXT 체결가', 'NXT (비대상은 09:00 대기)'],
         ['08:50~09:00', '접수 ○ (11/25) · 체결 △ 09:00', '접수 × 휴장 (11/25)', '접수 ○ (11/25) · 체결 △ 09:00', '판정 안 함', '보류'],
-        ['09:00~15:20', '접수 ○ · 체결 ○ (11/19)', '접수 ○ · 체결 ○', '접수 ○ · 체결 ○ (11/20)', 'KRX · NXT 체결가', 'SOR (비대상은 KRX)'],
-        ['15:20~15:30', '접수 ○ · 체결 △ 15:30 (11/20)', '접수 × 휴장 (11/25)', '접수 ○ (11/25) · 체결 △ 15:30', 'KRX 예상체결가(15:20:05부터)', 'KRX'],
+        ['09:00~15:20', '접수 ○ · 체결 ○ (11/19)', '접수 ○ · 체결 ○', '접수 ○ · 체결 ○ (11/20)', 'KRX · NXT 체결가(09:00:30 전에는 KRX 시가 뒤 KRX만)', 'SOR (비대상은 KRX)'],
+        ['15:20~15:30', '접수 ○ · 체결 △ 15:30 (11/20)', '접수 × 휴장 (11/25)', '접수 ○ (11/25) · 체결 △ 15:30', 'KRX 예상체결가(15:20:05부터)', 'KRX · 정정 안 함'],
         ['15:30~15:40', '접수 × · 체결 ×', '접수 ○ · 체결 △ 15:40 (11/24)', '접수 ○ (11/25) · 체결 △ 15:40 → NXT (11/27)', 'NXT 예상체결가(없으면 마지막 체결가)', 'NXT 미리 접수 · 정정 안 함'],
         ['15:40~16:00', '접수 × 장종료 (11/24)', '접수 ○ · 체결 ○', '접수 ○ · 체결 ○ → NXT (11/25)', 'NXT 체결가', 'NXT (비대상은 16:00 대기)'],
         ['16:00~20:00', '접수 ○ · 체결 ○ (11/25)', '접수 ○ · 체결 ○ (11/23)', '접수 ○ · 체결 ○ → NXT (11/25)', 'KRX · NXT 체결가', 'SOR (비대상은 KRX)'],

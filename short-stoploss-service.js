@@ -72,7 +72,7 @@ function segmentAt(t, openDate) {
     if (openDate && openDate(day) === false) return null;
     if (m >= 480 && m < 530) return { id: 'NXT_PRE', ex: 'NXT', label: 'NXT 프리마켓' };
     if (m >= 530 && m < 540) return { id: 'HOLD', ex: null, label: '보류(08:50~09:00)' };
-    // dual: KRX · NXT 체결을 모두 판정하고 NXT 거래 종목은 SOR로 낸다. auction: 단일가(체결 없음) → 예상체결가로 판정, 1초 조회, 정정 안 함
+    // dual: KRX · NXT 체결을 모두 판정하고 NXT 거래 종목은 SOR로 낸다. auction: 단일가(체결 없음) → 예상체결가로 판정, 1초 조회, 정정 미룸
     if (m >= 540 && m < 920) return { id: 'KRX', ex: 'KRX', dual: true, label: 'KRX 정규장' };
     if (m >= 920 && m < 930) return { id: 'KRX_CLOSE', ex: 'KRX', auction: true, label: 'KRX 종가 단일가' };
     // 2026-09-14 개편 뒤 장 마감 이후(2026-11-24 실계좌 접수 시험, outputs/kiwoom-short-cover-20261124):
@@ -256,7 +256,9 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             const kind = kindOf(r); if (!kind) continue;
             const code = code6(r.stk_cd), key = keyOf(r, kind), loan = kind !== 'cash';
             const row = { key, code, kind, name: String(r.stk_nm || '').replace(/^\//, ''), loanDt: loan ? ymd(r.crd_loan_dt) : '', loanRaw: loan ? r.crd_loan_dt : '',
-                maturity: loan ? ymd(maturity.get(code + ':' + r.crd_loan_dt) || '') : '', qty: abs(r.rmnd_qty), able: abs(r.trde_able_qty), sellPrice: abs(r.pur_pric), price: abs(r.cur_prc), pl: num(r.evltv_prft), rate: num(r.prft_rt), purAmt: abs(r.pur_amt) };
+                maturity: loan ? ymd(maturity.get(code + ':' + r.crd_loan_dt) || '') : '', qty: abs(r.rmnd_qty), able: Math.min(abs(r.rmnd_qty), abs(r.trde_able_qty)), sellPrice: abs(r.pur_pric), price: abs(r.cur_prc), pl: num(r.evltv_prft), rate: num(r.prft_rt), purAmt: abs(r.pur_amt) };
+            // 가능수량은 보유(rmnd_qty)를 넘지 않게 한다(2026-12-04 OCI홀딩스 대주: 보유 28주인데 trde_able_qty 40주로 미체결 대주매도까지 들어 있어
+            // 100%-1주 = 39주 상환이 "대주상환가능수량을 초과" 거부). 체결 안 된 미체결 수량은 감시 · 주문 수량에 넣지 않는다(사용자 결정, 현물도 같음).
             // 같은 종목 현금 행이 둘 이상 오면 한 줄로 합친다(매입단가는 매입금액 가중)
             const same = next.find(l => l.key === key);
             if (same) { same.qty += row.qty; same.able += row.able; same.pl += row.pl; same.purAmt += row.purAmt; if (same.qty) same.sellPrice = Math.round(same.purAmt / same.qty) || same.sellPrice; }
@@ -316,8 +318,15 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
     // 수량 %: qtyValue −1은 "100%-1주"(2026-11-27 사용자 요청, 가능수량에서 1주를 남김). 그 밖에는 10~100%를 내림, 최소 1주
     const pctShares = (base, v) => v === -1 ? Math.max(0, base - 1) : base >= 1 ? Math.max(1, Math.floor(base * v / 100)) : 0;
     const pctLabel = v => v === -1 ? '100%-1주' : v + '%';
+    // 등록(수정) 뒤 보유가 늘면(체결된 수량만, lot.qty) % 건은 늘어난 만큼도 같은 %로 더한다(100%-1주는 늘어난 수량 전부, 2026-12-04 사용자 결정).
+    // 주 수로 정한 건은 그대로. 주문 때는 그때 가능수량(보유 이하)을 넘지 않는다.
+    const grownShares = (w, lot) => {
+        if (w.qtyMode !== 'pct' || !(w.baseQty > 0) || !lot || lot.key !== w.lotKey) return 0;
+        const d = lot.qty - w.baseQty;
+        return d > 0 ? (w.qtyValue === -1 ? d : Math.floor(d * w.qtyValue / 100)) : 0;
+    };
     function watchShares(w, lot) {
-        if (w.shares > 0) return w.shares;
+        if (w.shares > 0) return w.shares + grownShares(w, lot);
         return w.qtyMode === 'pct' ? pctShares(lot.able, w.qtyValue) : Math.min(w.qtyValue, lot.able);
     }
     function remainingFor(lot, exceptId) {
@@ -429,7 +438,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
     }
     async function quote(code, ex) {
         const r = await call('stkinfo', 'ka10001', { stk_cd: ex === 'NXT' ? code + '_NX' : code });
-        return { cur: abs(r.cur_prc), exp: abs(r.exp_cntr_pric), volume: abs(r.trde_qty), upper: abs(r.upl_pric), lower: abs(r.lst_pric), base: abs(r.base_pric), ok: r.return_code === 0 };
+        return { cur: abs(r.cur_prc), exp: abs(r.exp_cntr_pric), volume: abs(r.trde_qty), open: abs(r.open_pric), upper: abs(r.upl_pric), lower: abs(r.lst_pric), base: abs(r.base_pric), ok: r.return_code === 0 };
     }
     // 정정 기준 호가: 대주상환(매수)은 매도1호가, 현물 매도는 매수1호가
     async function bestAsk(code, ex) { const r = await call('mrkcond', 'ka10004', { stk_cd: ex === 'NXT' ? code + '_NX' : code }); return abs(spot ? r.buy_fpr_bid : r.sel_fpr_bid); }
@@ -525,7 +534,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             w.orders = [];
             for (const lot of targets) {
                 // 이 건의 대출일 묶음은 등록 때 정한 주 수(그때 가능수량까지), 함께 상환하는 다른 묶음은 예전처럼 % · 주로 계산
-                const qty = w.shares > 0 && lot.key === w.lotKey ? Math.min(w.shares, lot.able) : w.qtyMode === 'pct' ? pctShares(lot.able, w.qtyValue) : Math.min(w.qtyValue, lot.able);
+                const qty = w.shares > 0 && lot.key === w.lotKey ? Math.min(watchShares(w, lot), lot.able) : w.qtyMode === 'pct' ? pctShares(lot.able, w.qtyValue) : Math.min(w.qtyValue, lot.able);
                 const lotName = lot.loanDt ? `대출일 ${lot.loanDt}` : '현금';
                 if (!(lot.able >= 1) || !(qty >= 1)) { event(w, '잔고 확인', `${lotName} 가능수량 0 · 주문하지 않음`); continue; }
                 event(w, '잔고 확인', `${lotName} 가능수량 ${lot.able}주 → ${qty}주 ${spot ? '매도' : '상환'}`);
@@ -587,14 +596,21 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
                 pending = true;
                 // 09:00:30 전(시가 단일가 랜덤엔드)에는 정정 횟수를 쓰지 않고 기다린다(2026-12-02).
                 // 단 시가가 정해진 신호(내 주문 체결 또는 KRX 오늘 거래량 > 0)가 오면 연속매매가 시작된 것이라 바로 정정한다(2026-12-02 사용자 결정).
+                // 거래량은 장전 시간외 거래분(삼성전자 09:00 전 377주)이 남아 있어 시가(open_pric > 0)로 본다(2026-12-03 측정 · 12-04 사용자 결정).
                 if (w.fix && !w.upperLimit && seg && seg.id === 'KRX' && openingRandomEnd(now()) && !o.openedEarly) {
                     let opened = o.filled > 0 ? '내 주문 체결' : '';
-                    if (!opened) { const q = await quote(w.code, 'KRX'); if (q.ok && q.volume > 0) opened = `KRX 거래량 ${q.volume.toLocaleString('ko-KR')}`; }
+                    if (!opened) { const q = await quote(w.code, 'KRX'); if (q.ok && q.open > 0) opened = `KRX 시가 ${q.open.toLocaleString('ko-KR')}`; }
                     if (opened) { o.openedEarly = true; event(w, '알림', `시가 결정 확인(${opened}) · 09:00:30 전이지만 정정합니다`); }
                     else {
                         if (!o.heldOpen) { o.heldOpen = true; event(w, '알림', '09:00:30 전 시가 단일가(랜덤엔드)라 정정을 미룹니다'); }
                         continue;
                     }
+                }
+                // KRX 종가 단일가(15:20~15:30)도 시가 단일가처럼 정정을 미룬다. 12/03 판정 시험에서 15:20:05~12에 3회를 다 써 한도까지 갔다(2026-12-04 사용자 결정).
+                // 15:30에 KRX 주문이 없어지면 NXT · 16:00 KRX로 다시 낼 때 정정 횟수를 새로 센다.
+                if (w.fix && !w.upperLimit && seg && seg.id === 'KRX_CLOSE') {
+                    if (!o.heldClose) { o.heldClose = true; event(w, '알림', '15:20~15:30 KRX 종가 단일가라 정정을 미룹니다'); }
+                    continue;
                 }
                 // NXT 애프터 단일가(15:30~15:40)에는 체결이 없으므로 정정 횟수를 쓰지 않고 15:40을 기다린다
                 if (w.fix && !w.upperLimit && o.attempts < 3 && seg && seg.id !== 'HOLD' && seg.id !== 'NXT_SINGLE') {
@@ -647,8 +663,11 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             for (const code of codes) {
                 const group = priced.filter(x => x.code === code);
                 // KRX 정규장 · 애프터마켓에는 NXT 체결도 본다(실시간이 끊겨 조회로 감시할 때). 오늘 체결이 있는 쪽만 쓴다.
+                // 09:00:00~09:00:30(KRX 시가 단일가 · NXT 메인마켓 열기 전)에는 NXT 가격이 08:50 프리마켓 마지막가라 빼고,
+                // KRX도 시가가 정해진 뒤(open_pric > 0) 가격만 쓴다(장전 시간외 거래로 거래량이 이미 있는 종목, 2026-12-03 측정 · 12-04 사용자 결정).
+                const randomEnd = seg.id === 'KRX' && openingRandomEnd(t);
                 const sources = [seg.ex];
-                if (seg.dual && group.some(w => w.nxt)) sources.push('NXT');
+                if (seg.dual && !randomEnd && group.some(w => w.nxt)) sources.push('NXT');
                 const seen = [];
                 let noExp = '';
                 for (const ex of sources) {
@@ -660,6 +679,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
                         if (seg.id === 'KRX_CLOSE') continue;
                     }
                     const q = await quote(code, ex);
+                    if (randomEnd && !(q.ok && q.open > 0)) { noExp = 'KRX 시가 단일가 · 시가 결정 뒤 판정'; continue; }
                     if (q.ok && q.cur && q.volume) seen.push({ ex, price: q.cur });
                 }
                 for (const w of group) {

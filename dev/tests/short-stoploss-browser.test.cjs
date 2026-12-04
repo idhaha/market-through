@@ -206,6 +206,11 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
             await q({ qtyMode: 'shares', qtyValue: 3, status: '체결완료', orders: [{ qty: 3, filled: 3, able: 10 }] }, null), await q({ qtyMode: 'shares', qtyValue: 3, status: '주문접수', orders: [{ qty: 3, filled: 0 }] }, 9),
             await q({ qtyMode: 'pct', qtyValue: 60, shares: 6, baseQty: 10 }, 10), await q({ qtyMode: 'pct', qtyValue: 100, shares: 4, baseQty: 10 }, 4), await q({ qtyMode: 'pct', qtyValue: 60, shares: 6, baseQty: 10, status: '체결완료', orders: [{ qty: 6, filled: 6, able: 10 }] }, 4)],
             ['3주 (30%)', '1주 (10%)', '3주 (30%)', '10주 (100%)', '- (50%)', '4주', '7주 (70%)', '0주 (0%)', '2주 (100%)', '3주 (100%)', '3주 (30%)', '3주 (30%)', '6주 (60%)', '4주 (40%)', '6주 (60%)']);
+        // 2026-12-04: % 건은 등록 뒤 체결로 늘어난 보유도 같은 %로 더한다(100%-1주: 보유 28 → 38주면 27 → 37주, 지금 보유 대비 %). 주 수 건 · 보유가 줄면 그대로
+        const qg = (w, lot) => page.evaluate(([w, lot]) => window.__ssQtyTextWith({ lotKey: 'x', ...w }, [{ key: 'x', ...lot }]), [w, lot]);
+        assert.deepEqual([await qg({ qtyMode: 'pct', qtyValue: -1, shares: 27, baseQty: 28 }, { qty: 38, able: 38 }), await qg({ qtyMode: 'pct', qtyValue: 50, shares: 10, baseQty: 20 }, { qty: 25, able: 25 }),
+            await qg({ qtyMode: 'shares', qtyValue: 5, shares: 5, baseQty: 20 }, { qty: 30, able: 30 }), await qg({ qtyMode: 'pct', qtyValue: 100, shares: 20, baseQty: 20 }, { qty: 15, able: 15 })],
+            ['37주 (97%)', '12주 (48%)', '5주 (25%)', '20주 (100%)']);
         // 감시 · 청산액(2026-12-02): 수량 칸의 주 수 × 매입단가(등록 때 값 → 없으면 잔고 단가), 체결완료 뒤에는 × 체결가(여러 개면 평균 · 약)
         const amt = (w, lot) => page.evaluate(([w, lot]) => window.__ssAmtWith({ lotKey: 'x', ...w }, lot ? [{ key: 'x', able: 10, qty: 10, ...lot }] : []), [w, lot]);
         assert.deepEqual([await amt({ qtyMode: 'shares', qtyValue: 3, avgPrice: 7000 }, { sellPrice: 6900 }), await amt({ qtyMode: 'shares', qtyValue: 3 }, { sellPrice: 6900 }), await amt({ qtyMode: 'shares', qtyValue: 3 }, null),
