@@ -1,0 +1,15 @@
+{
+  "effortLevel": "medium",
+  "permissions": {
+    "deny": [
+      "Read(./node_modules/**)",
+      "Read(./desktop/packages/**)",
+      "Read(./desktop/dist/**)",
+      "Read(./.env)",
+      "Read(./data/auth-private/**)",
+      "Read(./data/kis-token/**)",
+      "Read(./data/kiwoom-token/**)",
+      "Read(./data/ls-token/**)"
+    ]
+  }
+}
