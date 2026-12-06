@@ -444,10 +444,12 @@ const shortStopLossOn = () => /^(on|true|1)$/i.test(String(process.env.SHORT_STO
 // 현물 StopLoss(2026-11-29, 주문창 현물 탭): 같은 엔진(side 'spot')으로 현금 · 융자 보유분 매도. 자동 주문은 SPOT_STOPLOSS=on인 서버에서만(대주와 따로).
 // 실시간은 대주와 같은 연결에 다른 그룹(기본 계좌 5, 추가 계좌 3)으로 체결(0B)을 등록하고, 주문체결(00)은 대주와 같은 그룹을 함께 쓴다.
 const spotStopLossOn = () => /^(on|true|1)$/i.test(String(process.env.SPOT_STOPLOSS || '').trim());
+// 조건 진입(2026-12-05): 매수 주문(kt10000)은 자동 청산 스위치(SPOT_STOPLOSS)와 따로 ENTRY_ORDER=on인 서버에서만 낸다. 기본 꺼짐(오라클 포함) — 실계좌 시험 전에는 켜지 않는다.
+const entryOrderOn = () => /^(on|true|1)$/i.test(String(process.env.ENTRY_ORDER || '').trim());
 const spotStopLossAccounts = [{ id: 'main', svc: require('./short-stoploss-service').createShortStopLoss({
     side: 'spot', directory: path.join(__dirname, 'data', 'spot-stoploss'), http: axios,
     getToken: () => getAccessToken((process.env.KIWOOM_APPKEY || '').trim(), (process.env.KIWOOM_SECRETKEY || '').trim()),
-    rejectToken: () => rejectMainKiwoomToken(), enabled: spotStopLossOn, openDate: date => tradingSession.openDate(date), log: fileLog,
+    rejectToken: () => rejectMainKiwoomToken(), enabled: spotStopLossOn, entryEnabled: entryOrderOn, openDate: date => tradingSession.openDate(date), log: fileLog,
     realtime: viMonitorService.sharedRealtime, rtGroups: { quote: '5', account: '4' }
 }) }];
 for (const suffix of ['28']) {
@@ -464,7 +466,7 @@ for (const suffix of ['28']) {
     }) });
     spotStopLossAccounts.push({ id: suffix, svc: require('./short-stoploss-service').createShortStopLoss({
         side: 'spot', directory: path.join(__dirname, 'data', 'spot-stoploss-' + suffix), http: axios, getToken: token.get, rejectToken: token.reject,
-        enabled: spotStopLossOn, openDate: date => tradingSession.openDate(date), log: fileLog,
+        enabled: spotStopLossOn, entryEnabled: entryOrderOn, openDate: date => tradingSession.openDate(date), log: fileLog,
         realtime, rtGroups: { quote: '3', account: '2' }
     }) });
 }
@@ -480,7 +482,7 @@ const shortStopLossAll = require('./short-stoploss-accounts').createShortStopLos
 shortStopLossWindow.mount(app);
 shortStopLossAll.mount(app, { allowed: req => req.authUser?.email === AUTH_ADMIN_EMAIL });
 shortStopLossAll.start();
-const spotStopLossAll = require('./short-stoploss-accounts').createShortStopLossAccounts(spotStopLossAccounts, { base: '/api/short-stoploss/spot', name: '현물 StopLoss' });
+const spotStopLossAll = require('./short-stoploss-accounts').createShortStopLossAccounts(spotStopLossAccounts, { base: '/api/short-stoploss/spot', name: '현물 StopLoss', searchStocks: async q => (await concentrationChartService.searchStocksReady(q)).map(r => ({ code: r.code, name: r.name, market: r.market === 'K' ? '코스피' : r.market === 'Q' ? '코스닥' : String(r.market || '') })) });
 spotStopLossAll.mount(app, { allowed: req => req.authUser?.email === AUTH_ADMIN_EMAIL });
 spotStopLossAll.start();
 app.get('/api/market-alerts', (req, res) => res.set('Cache-Control', 'no-store').json(marketAlertService.snapshot(req.authUser.email)));

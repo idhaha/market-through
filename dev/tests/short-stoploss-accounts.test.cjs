@@ -71,8 +71,8 @@ function fakeKiwoom(token, acctNo, pur) {
         assert.deepEqual(await page.$$eval('#lotsTable .acct-tag', t => t.map(x => [x.closest('td').cellIndex, x.parentElement.className])), [[0, 'code'], [0, 'code']]);
         assert.equal(await page.locator('#lotsTable .code .acct-tag').count(), 2);
         // 실시간 연결은 마우스를 올리지 않아도 계좌별로 따로 보인다
-        assert.deepEqual(await page.$$eval('#rtStates .ss-pill', p => p.map(x => [x.textContent, x.className])), [['5772 실시간 연결', 'ss-pill on'], ['0328 실시간 연결', 'ss-pill on']]);
-        rt28.connected = () => false; await page.waitForFunction(() => document.querySelectorAll('#rtStates .ss-pill')[1]?.textContent === '0328 실시간 끊김');
+        assert.deepEqual(await page.$$eval('#rtStates .ss-pill', p => p.map(x => [x.textContent, x.className])), [['5772 실시간 on', 'ss-pill on'], ['0328 실시간 on', 'ss-pill on']]);
+        rt28.connected = () => false; await page.waitForFunction(() => document.querySelectorAll('#rtStates .ss-pill')[1]?.textContent === '0328 실시간 off');
         assert.equal(await page.$eval('#rtStates .ss-pill', x => x.className), 'ss-pill on', '한 계좌가 끊겨도 다른 계좌 표시는 그대로');
         rt28.connected = () => true;
         assert.deepEqual(await page.$$eval('#acct option', o => o.map(x => x.textContent)), ['전체 계좌', '3699-5772-11', '5641-0328-10']);

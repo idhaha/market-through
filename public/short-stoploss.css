@@ -33,7 +33,7 @@ h2{font-size:14px;margin:0}
 .ss-main{display:flex;gap:12px;padding:12px;flex-wrap:wrap;align-items:stretch;flex:1 1 auto;min-height:0}
 /* 왼쪽(대주 잔고 + 감시 목록) 전체 높이 = 오른쪽 청산 조건 설정 높이. 두 칸은 같은 높이로 나누고 표는 칸 안에서 세로 스크롤 */
 .ss-left{flex:999 1 560px;min-width:0;position:relative}
-.ss-left-inner{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px}
+.ss-left-inner{position:absolute;inset:0;display:flex;flex-direction:column;gap:0}
 .card.half{flex:1 1 0;min-height:0}
 .card.half .tbl-wrap{flex:1 1 auto;min-height:0;overflow:auto}
 .tbl thead th{position:sticky;top:0;z-index:2}
@@ -259,3 +259,57 @@ body.side-spot .sd-short, body:not(.side-spot) .sd-spot { display: none !importa
 .tbl th .sort-icon svg{width:8px;height:12px;fill:none;stroke:var(--muted);stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round}
 .tbl th .sort-icon circle{fill:var(--muted);stroke:none}
 .tbl th[aria-sort="ascending"] .sort-icon .u,.tbl th[aria-sort="descending"] .sort-icon .d{stroke:var(--text);stroke-width:1.6}
+
+/* 잔고 탭(2026-12-05 사용자 결정): 현물 · 대주 · 신용을 한 표에. 대주 행은 아주 옅은 파랑, 신용(융자) 행은 아주 옅은 빨강 */
+.tbl tbody tr.r-short{background:#EEF5FD}
+.tbl tbody tr.r-loan{background:#FDF0EF}
+.tbl tbody tr.pick.r-short:hover{background:#E2EEFB}
+.tbl tbody tr.pick.r-loan:hover{background:#FAE4E1}
+.tbl tbody tr.sel.r-short{background:#D4E5FA}
+.tbl tbody tr.sel.r-loan{background:#F6D8D4}
+.ss-filter{margin-left:auto;display:flex;gap:0;align-self:center;padding-bottom:3px}
+.ss-filter button{font:inherit;font-size:12px;padding:3px 12px;border:1px solid var(--line);background:#F6F7F9;color:var(--muted);cursor:pointer}
+.ss-filter button:first-child{border-radius:4px 0 0 4px}.ss-filter button:last-child{border-radius:0 4px 4px 0}.ss-filter button+button{border-left:none}
+.ss-filter button[aria-pressed="true"]{background:var(--blue);border-color:var(--blue);color:#FFFFFF;font-weight:700}
+.ss-filter button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+/* 잔고와 감시 목록 사이 끌어서 높이 조절(2026-12-05 사용자 요청): 12px 띠가 두 칸 사이 간격을 겸한다 */
+.ss-split{flex:0 0 12px;cursor:row-resize;position:relative;touch-action:none}
+.ss-split::after{content:"";position:absolute;left:50%;top:50%;width:44px;height:4px;margin:-2px 0 0 -22px;border-radius:2px;background:#C3C9D3}
+.ss-split:hover::after,.ss-split:focus-visible::after,.ss-split.drag::after{background:var(--blue)}
+.ss-split:focus-visible{outline:none}
+body.split-drag{cursor:row-resize;user-select:none}
+@media (max-width:1000px){.ss-split{display:none}.ss-left-inner .card.half+.card.half{margin-top:12px}}
+
+/* 조건 진입(2026-12-05): 박스는 현물에서만. 경고는 설정란 크기를 바꾸지 않게 흰 바탕 · 붉은 글씨로 창 위에 겹쳐 뜬다(.warnfloat, 위치는 JS가 정함) */
+body:not(.side-spot) #enBox{display:none}
+.tag.en{color:#1F6B3A;border-color:#9CCDAB;background:#EAF6EE}
+.kind.en{border-color:#9CCDAB;background:#EAF6EE;color:#1F6B3A}
+.tag.enoff{color:#B3261E;border-color:#E6B2AD;background:#fff}
+.tag.dash{border-style:dashed;background:transparent}
+.st.wait{background:#FFF1DC;color:#8A4B00}
+.box.en .en-sum{display:none;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--muted)}
+.box.en .en-body{display:flex;flex-direction:column;gap:8px}
+.box.en.fold .en-body{display:none}.box.en.fold .en-sum{display:block}
+.box.en.off .en-body{opacity:.45}
+.box.en .en-lbl{width:34px}
+.en-foldbtn{margin-left:auto;font:inherit;font-size:12px;border:1px solid var(--line);background:#fff;border-radius:4px;padding:1px 8px;cursor:pointer;color:var(--accent)}
+.sel-op{width:50px}.sel-base{width:90px}.sel-cmp{width:120px}
+.box.en .inp{height:26px}
+.en-unit{display:inline-block;width:16px}
+.en-sentence{flex-wrap:nowrap;height:20px;overflow:hidden;white-space:nowrap}
+.ac{position:relative;flex:1 1 auto;min-width:0}.ac .inp{width:100%}
+.ac-list{position:fixed;z-index:70;background:#fff;border:1px solid var(--line);border-radius:4px;box-shadow:0 6px 18px rgba(0,0,0,.18);max-height:260px;overflow:auto}
+.ac-list[hidden]{display:none}
+.ac-list div{padding:5px 8px;font-size:12px;display:flex;gap:8px;cursor:pointer}.ac-list div.hl,.ac-list div:hover{background:#E5EEFC}.ac-list em{font-style:normal;color:var(--muted);margin-left:auto}
+.warnfloat{position:fixed;z-index:60;max-width:400px;background:#fff;color:#B3261E;border:1px solid #E6B2AD;border-radius:6px;box-shadow:0 8px 24px rgba(40,20,20,.28);padding:8px 12px;font-size:12px;font-weight:700;line-height:1.45;white-space:normal}
+.warnfloat[hidden]{display:none}
+#chaseNote.warnfloat{display:block}
+.en-qty{gap:6px;flex-wrap:nowrap}.en-qty>*{flex:none}.en-qty .qgrp+.qgrp{margin-left:10px}
+
+.en-acct{display:inline-flex;align-items:center;gap:6px;margin-right:10px}.en-acct[hidden]{display:none}.en-acct .inp{width:130px}
+
+/* 진입 종목 입력은 설정란 맨 위 종목 줄에서 한다(2026-12-05 사용자 제안): 진입을 켜면 그 줄이 자동완성 입력 칸으로 바뀐다 */
+#fName .ac{flex:1 1 auto;min-width:0}#fName .ac .inp{height:24px;font-weight:400;padding:2px 8px}#fName #enBadges{display:inline-flex}
+/* 현물 설정란 가로폭: 진입 박스를 펴도 접어도 대주 화면과 같은 463px(2026-12-05) */
+body.side-spot .ss-form{min-width:463px}
+.en-acct{display:inline-flex;align-items:center;margin-left:8px;margin-right:0}.en-acct .inp{width:104px}.en-credit{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}.box.en>.row:first-child{flex-wrap:nowrap}.box.en>.row:first-child .en-sum{min-width:0}

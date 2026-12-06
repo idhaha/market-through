@@ -101,14 +101,15 @@ function adjustUntil(value, { today, maturity, openDate, label = '대주 만기�
 function addMonth(day) { const d = new Date(day + 'T00:00:00Z'); const m = d.getUTCMonth(); d.setUTCMonth(m + 1); if (d.getUTCMonth() !== (m + 1) % 12) d.setUTCDate(0); return d.toISOString().slice(0, 10); }
 
 // realtime: VI 모니터의 공용 키움 웹소켓(vi-monitor-service sharedRealtime). 있으면 0B(체결)로 바로 판정하고 조회는 5초 간격 보조로 줄인다.
-function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}, enabled = () => false, openDate = () => null, now = Date.now, log = () => {}, wait = ms => new Promise(r => setTimeout(r, ms)), tickMs = 1000, balanceMs = 30000, realtime = null, testCodes = () => [], realtimeLogMs = 30000, rtGroups = { quote: '3', account: '4' }, side = 'short' }) {
+function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}, enabled = () => false, openDate = () => null, now = Date.now, log = () => {}, wait = ms => new Promise(r => setTimeout(r, ms)), tickMs = 1000, balanceMs = 30000, realtime = null, testCodes = () => [], realtimeLogMs = 30000, rtGroups = { quote: '3', account: '4' }, side = 'short', entryEnabled = () => false }) {
     fs.mkdirSync(directory, { recursive: true });
     const spot = side === 'spot', NAME = spot ? '현물 StopLoss' : '대주 StopLoss', ACT = spot ? '매도' : '대주상환';
     // 발동 판정: 대주는 손절 ≥ · 목표가 ≤, 현물은 손절 ≤ · 목표가 ≥
     const stopHit = (w, p) => spot ? p <= w.trigger : p >= w.trigger, targetHit = (w, p) => spot ? p >= w.target : p <= w.target;
     const file = path.join(directory, 'state.json');
-    let state = { watches: [], halted: false, haltedReason: '', haltedAt: 0 };
+    let state = { watches: [], entries: [], halted: false, haltedReason: '', haltedAt: 0 };
     try { const saved = JSON.parse(fs.readFileSync(file, 'utf8')); if (Array.isArray(saved.watches)) state = { ...state, ...saved }; } catch {}
+    if (!Array.isArray(state.entries)) state.entries = [];
     let account = null, lots = [], lotsAt = 0, lotsError = '', viewedAt = 0, timer = null, ticking = false, uncl = 0;
     const nxtCache = new Map(), running = new Set();
     // ---- 공용 실시간(0B 체결 · 00 주문체결 · 04 잔고) ----
@@ -155,7 +156,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         if (e.status === '체결') { const q = abs(v['915']) || abs(v['911']); const p = abs(v['914']) || abs(v['910']); if (q) { e.filled += q; if (p) e.prices.push(p); } }
         ordEvents.set(ordNo, e);
         if (ordEvents.size > 500) ordEvents.delete(ordEvents.keys().next().value);
-        for (const w of state.watches) if ((w.orders || []).some(o => (o.ordNos || []).includes(ordNo))) { const wake = wakers.get(w.id); if (wake) { wakers.delete(w.id); wake(); } }
+        for (const w of [...state.watches, ...state.entries]) if ((w.orders || []).some(o => (o.ordNos || []).includes(ordNo))) { const wake = wakers.get(w.id); if (wake) { wakers.delete(w.id); wake(); } }
     }
     // 정해진 시간을 기다리되, 그 감시 건의 00 이벤트가 오면 바로 깬다.
     function waitFor(w, ms) { return Promise.race([wait(ms), new Promise(resolve => wakers.set(w.id, resolve))]).finally(() => wakers.delete(w.id)); }
@@ -308,7 +309,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         viewedAt = now();
         const seg = segmentAt(now(), openDate);
         return { side, uncl, enabled: !!enabled(), realtime: realtime ? { connected: !!realtime.connected(), state: realtime.state?.() || '' } : null, account, segment: seg, halted: state.halted, haltedReason: state.haltedReason, haltedAt: state.haltedAt,
-            lots, lotsAt, lotsError, watches: state.watches.map(publicWatch), now: now() };
+            lots, lotsAt, lotsError, watches: [...state.watches.map(publicWatch), ...state.entries.map(publicEntry)], entryEnabled: !!entryEnabled(), now: now() };
     }
 
     // 할당(2026-11-24): 같은 대출일 묶음에 감시 건을 여러 개 둘 수 있다. 주문 전(감시중 · 중지) 건의 수량은 그 묶음에 할당된 것으로 보고
@@ -384,7 +385,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         return { ...exit, ticks, upperLimit: !!input.upperLimit, fix: input.fix !== false, chasePct, qtyMode, qtyValue,
             allLots: !!input.allLots, cancelPending: input.cancelPending !== false, until: until.value, untilNote: until.note, ...alloc };
     }
-    async function create(input) {
+    async function createWatch(input) {
         if (!lotsAt) await loadLots();
         const lot = lots.find(l => l.key === input.lotKey);
         if (!lot) throw Object.assign(Error(`${spot ? '현물' : '대주'} 잔고에서 그 행을 찾지 못했습니다`), { status: 404 });
@@ -404,7 +405,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             trailActive(w) && `트레일링 ${w.trailMin}분 ${w.trailMa}이평`].filter(Boolean).join(' · ');
     }
     function find(id) { const w = state.watches.find(x => x.id === id); if (!w) throw Object.assign(Error('감시 건을 찾지 못했습니다'), { status: 404 }); return w; }
-    function update(id, input) {
+    function updateWatch(id, input) {
         const w = find(id);
         if (ACTIVE.has(w.status) || running.has(w.id)) throw Object.assign(Error('주문 처리 중에는 고칠 수 없습니다'), { status: 409 });
         if (['체결완료', '부분체결', '잔고없음'].includes(w.status)) throw Object.assign(Error('끝난 건은 고칠 수 없습니다'), { status: 409 });
@@ -414,18 +415,25 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         event(w, '수정', `${exitLabel(w)} · ${spot ? '-' : '+'}${w.ticks}틱 · ~${w.until}`);
         save(); return publicWatch(w);
     }
-    function setEnabled(id, on) {
+    function setWatchEnabled(id, on) {
         const w = find(id);
         if (ACTIVE.has(w.status) || ENDED.has(w.status) && w.status !== '만료') throw Object.assign(Error('이 건은 감시를 켜고 끌 수 없습니다'), { status: 409 });
         if (w.status === '만료') throw Object.assign(Error('만료된 건은 유효기간을 연장한 뒤 켜세요'), { status: 409 });
         w.enabled = !!on; w.status = on ? '감시중' : '중지'; if (on) { w.trailFrom = now(); w.trailLast = 0; } event(w, on ? '감시' : '중지', on ? '감시를 켰습니다' : '감시를 껐습니다'); save();
         return publicWatch(w);
     }
-    function setAll(on) { for (const w of state.watches) if (['감시중', '중지'].includes(w.status)) { if (on && w.status === '중지') { w.trailFrom = now(); w.trailLast = 0; } w.enabled = !!on; w.status = on ? '감시중' : '중지'; } save(); return snapshot(); }
-    function remove(id) { const w = find(id); if (ACTIVE.has(w.status) || running.has(w.id)) throw Object.assign(Error('주문 처리 중에는 지울 수 없습니다'), { status: 409 }); state.watches = state.watches.filter(x => x !== w); save(); }
-    function history(id) { const w = find(id); return { watch: publicWatch(w), log: w.log || [] }; }
+    function setAllWatches(on) { for (const e of state.entries) if (['진입 대기', '중지'].includes(e.status)) { if (on && e.status === '중지' && e.until < today()) continue; e.enabled = !!on; e.status = on ? '진입 대기' : '중지'; } for (const w of state.watches) if (['감시중', '중지'].includes(w.status)) { if (on && w.status === '중지') { w.trailFrom = now(); w.trailLast = 0; } w.enabled = !!on; w.status = on ? '감시중' : '중지'; } save(); return snapshot(); }
+    function removeWatch(id) { const w = find(id); if (ACTIVE.has(w.status) || running.has(w.id)) throw Object.assign(Error('주문 처리 중에는 지울 수 없습니다'), { status: 409 }); state.watches = state.watches.filter(x => x !== w); save(); }
+    function historyOf(id) { const w = find(id); return { watch: publicWatch(w), log: w.log || [] }; }
+    const isEntry = id => state.entries.some(e => e.id === id);
+    const create = input => input?.entry ? createEntry(input) : createWatch(input);
+    const update = (id, input) => isEntry(id) ? updateEntry(id, input) : updateWatch(id, input);
+    const setEnabled = (id, on) => isEntry(id) ? setEntryEnabled(id, on) : setWatchEnabled(id, on);
+    const setAll = on => setAllWatches(on);
+    function remove(id) { if (isEntry(id)) { const e = findEntry(id); if (e.status === '진입 중' || running.has(e.id)) throw Object.assign(Error('주문 처리 중에는 지울 수 없습니다'), { status: 409 }); state.entries = state.entries.filter(x => x !== e); save(); return; } removeWatch(id); }
+    function history(id) { if (isEntry(id)) { const e = findEntry(id); return { watch: publicEntry(e), log: e.log || [] }; } return historyOf(id); }
     function resume() { state.halted = false; state.haltedReason = ''; save(); return snapshot(); }
-    function halt(reason) { state.halted = true; state.haltedReason = reason; state.haltedAt = now(); for (const w of state.watches) if (w.status === '감시중') { w.status = '중지'; w.enabled = false; } save(); log(NAME + ' 전체 중지: ' + reason); }
+    function halt(reason) { state.halted = true; state.haltedReason = reason; state.haltedAt = now(); for (const w of state.watches) if (w.status === '감시중') { w.status = '중지'; w.enabled = false; } for (const e of state.entries) if (e.status === '진입 대기') { e.status = '중지'; e.enabled = false; } save(); log(NAME + ' 전체 중지: ' + reason); }
 
     // ---- 시세 · 주문 ----
     // 단일가 예상체결가(2026-12-02 측정 · 사용자 결정): ka10001 exp_cntr_pric는 15:20~15:31 내내 빈 값이라
@@ -438,7 +446,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
     }
     async function quote(code, ex) {
         const r = await call('stkinfo', 'ka10001', { stk_cd: ex === 'NXT' ? code + '_NX' : code });
-        return { cur: abs(r.cur_prc), exp: abs(r.exp_cntr_pric), volume: abs(r.trde_qty), open: abs(r.open_pric), upper: abs(r.upl_pric), lower: abs(r.lst_pric), base: abs(r.base_pric), ok: r.return_code === 0 };
+        return { name: String(r.stk_nm || '').trim(), cur: abs(r.cur_prc), exp: abs(r.exp_cntr_pric), volume: abs(r.trde_qty), open: abs(r.open_pric), upper: abs(r.upl_pric), lower: abs(r.lst_pric), base: abs(r.base_pric), ok: r.return_code === 0 };
     }
     // 정정 기준 호가: 대주상환(매수)은 매도1호가, 현물 매도는 매수1호가
     async function bestAsk(code, ex) { const r = await call('mrkcond', 'ka10004', { stk_cd: ex === 'NXT' ? code + '_NX' : code }); return abs(spot ? r.buy_fpr_bid : r.sel_fpr_bid); }
@@ -446,10 +454,10 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
     // SOR 대주상환은 11/20 실계좌로 접수 · 취소 · 체결을 확인했다(outputs/kiwoom-short-cover-20261120). 단일가 · NXT 시간대는 그대로.
     // 16:00~20:00 애프터마켓도 같은 규칙(2026-11-24 SOR 접수 확인, 실제로 간 거래소는 체결 전이라 미확인)
     const orderExFor = (seg, w) => seg.dual && w.nxt ? 'SOR' : seg.ex;
-    async function orderState(code, ex, ordNos) {
+    async function orderState(code, ex, ordNos, buy = false) {
         // 미체결 조회 거래소: KRX 1 · NXT 2 · 전체 0(SOR 주문은 전체로 봐야 보인다, 11/20 시험)
-        const oso = await call('acnt', 'ka10075', { all_stk_tp: '1', trde_tp: spot ? '1' : '2', stk_cd: code, stex_tp: ex === 'NXT' ? '2' : ex === 'SOR' ? '0' : '1' });
-        const prst = await call('acnt', 'kt00009', { ord_dt: '', stk_bond_tp: '0', mrkt_tp: '0', sell_tp: spot ? '1' : '2', qry_tp: '0', stk_cd: code, fr_ord_no: '', dmst_stex_tp: '%' });
+        const oso = await call('acnt', 'ka10075', { all_stk_tp: '1', trde_tp: buy ? '2' : spot ? '1' : '2', stk_cd: code, stex_tp: ex === 'NXT' ? '2' : ex === 'SOR' ? '0' : '1' });
+        const prst = await call('acnt', 'kt00009', { ord_dt: '', stk_bond_tp: '0', mrkt_tp: '0', sell_tp: buy ? '2' : spot ? '1' : '2', qry_tp: '0', stk_cd: code, fr_ord_no: '', dmst_stex_tp: '%' });
         const set = new Set(ordNos), open = (oso.oso || []).filter(r => set.has(r.ord_no));
         const rows = (prst.acnt_ord_cntr_prst_array || []).filter(r => set.has(r.ord_no));
         return { open: open.reduce((s, r) => s + abs(r.oso_qty), 0), filled: rows.reduce((s, r) => s + abs(r.cntr_qty), 0),
@@ -462,15 +470,19 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
     const ioOk = (io, crd) => spot ? /매도/.test(io) && !/대주/.test(io) : /상환대주/.test(io) && crd === '77';
     const stateOk = x => spot ? /매도/.test(x) && !/대주/.test(x) : /상환대주|대주매수상환/.test(x);
     // 대주상환 확인 장치: 접수 후 3초 안에 미체결 "+상환대주" 또는 체결현황 "대주매수상환"이 보여야 한다.
-    async function verify(code, ex, ordNo, w) {
+    // 매수(진입) 접수 확인: "매수"이고 대주상환 · 신용 · 융자가 아닌 것(2026-12-05)
+    // 현금 매수는 신용 · 융자가 아니어야 하고, 신용 매수(2026-12-05 사용자 요청)는 신용 · 융자여야 한다. 둘 다 대주상환 · 대주는 아니어야 한다
+    const buyOk = x => /매수/.test(x) && !/상환|대주|신용|융자/.test(x), creditBuyOk = x => /매수/.test(x) && !/상환|대주/.test(x) && /신용|융자/.test(x);
+    async function verify(code, ex, ordNo, w, buy = false) {
+        const okState = buy ? (buy === 'credit' ? creditBuyOk : buyOk) : stateOk, okIo = buy ? ((io, crd) => okState(io + '/' + (crd || ''))) : ioOk;
         for (let i = 0; i < 3; i++) {
             const seen = ordEvents.get(ordNo);
-            if (seen && seen.io) return ioOk(seen.io, seen.crd) ? { ok: true, via: '실시간', state: { io: [seen.io] } } : { ok: false, via: '실시간', state: { io: [seen.io + '/' + seen.crd] } };
+            if (seen && seen.io) return okIo(seen.io, seen.crd) ? { ok: true, via: '실시간', state: { io: [seen.io] } } : { ok: false, via: '실시간', state: { io: [seen.io + '/' + seen.crd] } };
             await (w ? waitFor(w, 1000) : wait(1000));
             const again = ordEvents.get(ordNo);
-            if (again && again.io) return ioOk(again.io, again.crd) ? { ok: true, via: '실시간', state: { io: [again.io] } } : { ok: false, via: '실시간', state: { io: [again.io + '/' + again.crd] } };
-            const s = await orderState(code, ex, [ordNo]);
-            if (s.io.some(stateOk)) return { ok: true, state: s };
+            if (again && again.io) return okIo(again.io, again.crd) ? { ok: true, via: '실시간', state: { io: [again.io] } } : { ok: false, via: '실시간', state: { io: [again.io + '/' + again.crd] } };
+            const s = await orderState(code, ex, [ordNo], buy);
+            if (s.io.some(okState)) return { ok: true, state: s };
             if (s.io.length) return { ok: false, state: s };
         }
         return { ok: false, state: null };
@@ -647,10 +659,12 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
                 if (['감시중', '중지'].includes(w.status) && (day > w.until || day === w.until && minutes >= 1200)) { w.status = '만료'; w.enabled = false; event(w, '만료', `유효기간(${w.until}) 종료`); dirty = true; }
             }
             if (dirty) save();
+            expireEntries(t);
             if ((now() - lotsAt > balanceMs) && (now() - viewedAt < 60000 || state.watches.some(w => w.status === '감시중'))) await loadLots().catch(e => { lotsError = String(e.message || e); });
             syncRealtime(); realtimeLog();
             if (!enabled() || state.halted) return;
             const seg = segmentAt(t, openDate);
+            await entryStep(t, seg);
             const watching = state.watches.filter(w => w.status === '감시중' && w.enabled && !running.has(w.id));
             await trailStep(t, seg, watching);
             if (!seg || !seg.ex) { for (const w of watching) if (stopActive(w) || targetActive(w)) w.lastCheck = { at: t, text: seg ? seg.label + ' · 판정 안 함' : '장 시작 전' }; return; }
@@ -749,8 +763,244 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         if (bars.length < ma) return { min, ma, bar: 0 };
         return { min, ma, bar: last.t, end: last.t + min * 60000, close: last.close, maPrice: Math.round(bars.slice(-ma).reduce((a, b) => a + b.close, 0) / ma * 100) / 100, at: hit.at };
     }
+    // ======================= 조건 진입(2026-12-05, docs/KIWOOM_ENTRY_ORDER_POLICY.md) — 현물 전용 =======================
+    // 진입 건은 잔고 행이 없어 state.watches(잔고 행 기준 감시)와 따로 state.entries에 둔다. 진입이 체결되면 그 종목 현금 행으로 청산 감시 건(watch)을 새로 만든다.
+    // 매수 주문(kt10000)은 자동 주문 스위치(SPOT_STOPLOSS)와 별개로 ENTRY_ORDER=on인 서버에서만 낸다(entryEnabled, 기본 꺼짐).
+    const ENTRY_OPS = { le: ['≦', '이하'], lt: ['<', '미만'], ge: ['≧', '이상'], gt: ['>', '초과'] };
+    const entryBad = m => { throw Object.assign(Error(m), { status: 400 }); };
+    // 비교에 쓰는 호가 값: ≦ 내림 · ≧ 올림 · < 올림 값 미만 · > 내림 값 초과(호가 위의 가격끼리 비교하면 원 값 비교와 같다)
+    function entryThreshold(e, prev) {
+        const raw = e.cmp === 'price' ? e.refPrice : prev * (1 + e.pct / 100);
+        return e.op === 'le' || e.op === 'gt' ? floorTick(raw) : ceilTick(raw);
+    }
+    const entryHit = (op, price, thr) => op === 'le' ? price <= thr : op === 'lt' ? price < thr : op === 'ge' ? price >= thr : price > thr;
+    const entryText = e => `${e.base === 'open' ? 'KRX 시가' : '현재가'} ${ENTRY_OPS[e.op][0]} ${e.cmp === 'price' ? won(e.refPrice) + '원' : '전일종가 ' + (e.pct >= 0 ? '+' : '') + e.pct.toFixed(1) + '%'}`;
+    const publicEntry = e => { const { log: _log, seen: _seen, ...rest } = e; return { ...rest, lotKey: '', loanDt: '', kind: e.credit ? 'loan' : 'cash', entry: true }; };
+    // 진입 박스 입력 읽기. 청산 입력은 기존 validate()로 한 번 시험해(예상 진입가를 매입단가로) 오류를 등록 때 알린다
+    async function readEntry(input, prev = null) {
+        const code = String(input.code || '').replace(/^A/, '').trim();
+        if (!/^[0-9A-Z]{6}$/.test(code)) entryBad('종목을 고르세요');
+        const q = await quote(code, 'KRX');
+        if (!q.ok || !q.base) entryBad('종목 시세를 읽지 못했습니다. 종목코드를 확인하세요');
+        const base = input.entryBase === 'price' ? 'price' : 'open', op = ENTRY_OPS[input.entryOp] ? input.entryOp : 'le', cmp = input.entryCmp === 'price' ? 'price' : 'prev';
+        const pct = Math.round((parseFloat(String(input.entryPct ?? '3').normalize('NFKC').replace(/[^0-9.+-]/g, '')) || 0) * 10) / 10, refPrice = Math.round(num(input.entryPrice));
+        if (cmp === 'prev' && !(Math.abs(pct) >= 0 && Math.abs(pct) <= 50)) entryBad('진입 %는 -50~+50%입니다');
+        if (cmp === 'price' && !(refPrice > 0)) entryBad('진입 기준 가격을 입력하세요');
+        const e = { base, op, cmp, pct: cmp === 'prev' ? pct : 0, refPrice: cmp === 'price' ? refPrice : 0 };
+        const thr = entryThreshold(e, q.base);
+        if (q.upper && thr > q.upper) entryBad(`환산가 ${won(thr)}원이 상한가 ${won(q.upper)}원보다 높습니다`);
+        if (q.lower && thr < q.lower) entryBad(`환산가 ${won(thr)}원이 하한가 ${won(q.lower)}원보다 낮습니다`);
+        const qtyMode = input.entryQtyMode === 'shares' ? 'shares' : 'amount', qtyValue = Math.round(num(input.entryQtyValue));
+        if (!(qtyValue >= 1)) entryBad(qtyMode === 'amount' ? '진입 금액을 입력하세요' : '진입 주 수를 입력하세요');
+        const ticks = Math.round(num(input.entryTicks ?? 10)) || 10;
+        if (!(ticks >= 1 && ticks <= 10)) entryBad('진입 틱은 1~10입니다');
+        const t = today(), { minutes } = kstParts(now());
+        const until = adjustUntil(String(input.entryUntil || t), { today: t, openDate, label: '' });
+        if (until.value === t) {
+            if (minutes >= 1200) entryBad('오늘 장은 이미 끝났습니다. 진입 유효기간을 다음 거래일 이후로 정하세요');
+            if (base === 'open' && q.open > 0) entryBad('오늘은 이미 시가가 지났습니다. 시가 조건은 장 시작 전에만 오늘로 등록할 수 있습니다');
+        }
+        const est = base === 'open' ? thr : (q.cur || thr);
+        let plan = null;
+        if (input.stopOn || input.profitOn) {
+            const exitInput = { ...input, lotKey: undefined };
+            plan = validate(exitInput, { maturity: '', key: 'plan', qty: 1e9, able: 1e9, sellPrice: est, price: q.cur || est }, null, { avgPrice: est, regPrice: q.cur || est });
+        }
+        return { code, name: q.name || prev?.name || code, nxt: await nxtEligible(code), credit: !!input.entryCredit, base, op, cmp, pct: e.pct, refPrice: e.refPrice, qtyMode, qtyValue, ticks, upperLimit: !!input.entryUpper,
+            until: until.value, untilNote: until.note, exitInput: plan ? Object.fromEntries(['stopOn', 'stopMode', 'stopPct', 'stopBasis', 'trigger', 'profitOn', 'targetOn', 'targetMode', 'targetPct', 'targetBasis', 'target', 'trailOn', 'trailMin', 'trailMa', 'ticks', 'upperLimit', 'fix', 'chasePct', 'qtyMode', 'qtyValue', 'allLots', 'cancelPending', 'until'].map(k => [k, input[k]])) : null,
+            plan: plan ? { stopOn: plan.stopOn, trigger: plan.trigger, stopMode: plan.stopMode, stopPct: plan.stopPct, profitOn: plan.profitOn, targetOn: plan.targetOn, target: plan.target, targetMode: plan.targetMode, targetPct: plan.targetPct, trailOn: plan.trailOn, trailMin: plan.trailMin, trailMa: plan.trailMa, estEntry: est } : null,
+            threshold: thr, prevClose: q.base };
+    }
+    async function createEntry(input) {
+        if (!spot) entryBad('진입은 현물에서만 쓸 수 있습니다');
+        const r = await readEntry(input);
+        const e = { id: crypto.randomBytes(6).toString('hex'), ...r, enabled: input.enabled !== false, status: '진입 대기', createdAt: now(), lastCheck: null, note: '', orders: [], log: [], seen: {} };
+        if (!e.enabled) e.status = '중지';
+        event(e, '등록', `${e.credit ? '신용 ' : '현금 '}진입 ${entryText(e)} · ${e.qtyMode === 'amount' ? won(e.qtyValue) + '원' : e.qtyValue + '주'} · ${e.upperLimit ? '상한가' : '+' + e.ticks + '틱'} 지정가 · ~${e.until}${e.plan ? ' · 청산 ' + [e.plan.stopOn && '손절 ≤ ' + won(e.plan.trigger), e.plan.targetOn && e.plan.profitOn && '목표 ≥ ' + won(e.plan.target), e.plan.trailOn && e.plan.profitOn && '트레일링 ' + e.plan.trailMin + '분 ' + e.plan.trailMa + '이평'].filter(Boolean).join(' · ') + '(예상)' : ' · 청산 조건 없음'}`);
+        state.entries.push(e); save();
+        return publicEntry(e);
+    }
+    async function updateEntry(id, input) {
+        const e = findEntry(id);
+        if (['진입 중', '체결완료'].includes(e.status) || running.has(e.id)) throw Object.assign(Error('주문 처리 중이거나 끝난 진입 건은 고칠 수 없습니다'), { status: 409 });
+        const r = await readEntry({ ...input, code: e.code }, e);
+        Object.assign(e, r, { seen: {}, lastCheck: null }); if (e.status === '만료' || e.status === '실패') e.status = e.enabled ? '진입 대기' : '중지';
+        event(e, '수정', `진입 ${entryText(e)} · ~${e.until}`); save(); return publicEntry(e);
+    }
+    function findEntry(id) { const e = state.entries.find(x => x.id === id); if (!e) throw Object.assign(Error('감시 건을 찾지 못했습니다'), { status: 404 }); return e; }
+    // 다시 감시 체크(2026-12-05 사용자 결정): 만료된 진입 건은 그 날 하루 동안 새로 유효하다(20:00 뒤면 다음 거래일)
+    function setEntryEnabled(id, on) {
+        const e = findEntry(id);
+        if (['진입 중', '체결완료', '실패', '확인 필요'].includes(e.status) || running.has(e.id)) throw Object.assign(Error('이 건은 감시를 켜고 끌 수 없습니다'), { status: 409 });
+        if (on && e.status === '만료') {
+            let d = today(); const { minutes } = kstParts(now());
+            if (minutes >= 1200) { const x = new Date(d + 'T00:00:00Z'); do { x.setUTCDate(x.getUTCDate() + 1); } while ([0, 6].includes(x.getUTCDay()) || (openDate && openDate(x.toISOString().slice(0, 10)) === false)); d = x.toISOString().slice(0, 10); }
+            e.until = d; e.seen = {}; event(e, '다시 켬', `진입 유효기간을 ${d} 하루로 다시 정했습니다`);
+        }
+        e.enabled = !!on; e.status = on ? '진입 대기' : '중지'; event(e, on ? '감시' : '중지', on ? '감시를 켰습니다' : '감시를 껐습니다'); save();
+        return publicEntry(e);
+    }
+    // 종목 시세 미리보기(진입 박스): 이름 · 전일종가 · 현재가 · 상하한가 · 오늘 시가 · NXT 여부
+    async function entryQuote(code) {
+        code = String(code || '').replace(/^A/, '').trim();
+        if (!/^[0-9A-Z]{6}$/.test(code)) entryBad('종목코드가 잘못됐습니다');
+        const q = await quote(code, 'KRX');
+        if (!q.ok) throw Object.assign(new Error('종목 시세를 읽지 못했습니다'), { status: 404 });
+        return { code, name: q.name, prev: q.base, price: q.cur, upper: q.upper, lower: q.lower, open: q.open, nxt: await nxtEligible(code), now: now() };
+    }
+    async function sendBuy(e, o, price) {
+        // 현금 매수 kt10000, 신용 매수 kt10006(공식 명세에 신용구분 · 대출일 칸이 없다. 실계좌 시험 전에는 켜지 않는다)
+        const [endpoint, api] = e.credit ? ['crdordr', 'kt10006'] : ['ordr', 'kt10000'];
+        const r = await call(endpoint, api, { dmst_stex_tp: o.ex, stk_cd: e.code, ord_qty: String(o.qty), ord_uv: String(price), trde_tp: '0', cond_uv: '' }, { order: true });
+        event(e, '주문', `${o.ex} ${e.credit ? '신용 매수' : '매수'} ${o.qty}주 · ${price.toLocaleString('ko-KR')} 지정가 → ${r.ord_no ? '주문번호 ' + r.ord_no : '거부'} ${r.return_msg || r.error || ''}`.trim());
+        if (!r.ord_no) { e.note = r.return_msg || r.error || '주문 거부'; return null; }
+        o.ordNos.push(r.ord_no); o.price = price; save();
+        const v = await verify(e.code, o.ex, r.ord_no, e, e.credit ? 'credit' : 'cash');
+        if (!v.ok) {
+            const c = await cancelOrder(e.code, o.ex, r.ord_no, !!e.credit);
+            event(e, '확인 장치', `매수 접수를 확인하지 못했습니다(${v.state ? v.state.io.join(', ') : '응답 없음'}). 즉시 취소: ${c.return_msg || c.error || ''}`);
+            o.state = '실패'; halt(`${e.name} 주문이 매수로 확인되지 않았습니다. 영웅문에서 주문을 확인하세요.`);
+            return null;
+        }
+        event(e, '확인 장치', `"${e.credit ? '신용 매수' : '매수'}" 접수 확인${v.via ? ' · ' + v.via : ' · 조회'}`);
+        return r.ord_no;
+    }
+    async function fireEntry(e, ref, seg, srcEx, via, expected, why) {
+        running.add(e.id);
+        try {
+            const orderEx = orderExFor(seg, e);
+            e.status = '진입 중'; e.enabled = false; e.firedAt = now(); e.firePrice = ref; e.fireEx = orderEx;
+            event(e, '발동', `${why || `${srcEx} ${expected ? '예상체결가' : '체결가'} ${won(ref)}`} · ${via} 판정 · 주문 거래소 ${orderEx}`);
+            save();
+            const q = await quote(e.code, seg.ex), upper = q.upper || 0;
+            const price = e.upperLimit && upper ? upper : Math.min(addTicks(ref, e.ticks), upper || Infinity);
+            const qty = e.qtyMode === 'amount' ? Math.floor(e.qtyValue / price) : e.qtyValue;
+            if (!(qty >= 1)) { e.status = '실패'; e.note = `금액 ${won(e.qtyValue)}원으로는 1주(${won(price)}원)도 살 수 없습니다`; event(e, '결과', e.note); save(); return; }
+            await loadLots(); e.qtyBefore = entryHolding(e);
+            const o = { ex: orderEx, qty, ordNos: [], price: 0, filled: 0, state: '주문', seg: seg.id }; e.orders = [o];
+            event(e, '잔고 확인', `보유 ${e.qtyBefore}주 · 매수 ${qty}주(${e.qtyMode === 'amount' ? won(e.qtyValue) + '원 ÷ ' + won(price) : '주 수'})`);
+            if (!await sendBuy(e, o, price)) { e.status = state.halted ? '확인 필요' : '실패'; if (!e.note) e.note = '주문 실패'; save(); return; }
+            save(); await trackEntry(e);
+        } catch (error) {
+            e.status = '확인 필요'; event(e, '오류', String(error.message || error)); save(); log(NAME + ' 진입 오류: ' + (error.stack || error));
+        } finally { running.delete(e.id); }
+    }
+    // 진입 주문 추적: 정정 · 추격은 하지 않는다. 진입 유효기간이 끝나면 남은 수량을 취소하고, 체결된 수량으로 청산 감시를 만든다.
+    async function trackEntry(e) {
+        const deadline = now() + 6 * 3600000;
+        while (now() < deadline) {
+            await waitFor(e, 3000);
+            let pending = false;
+            for (const o of e.orders) {
+                if (['체결', '실패', '끝'].includes(o.state) || !o.ordNos.length) continue;
+                const ev = o.ordNos.map(n => ordEvents.get(n)).filter(Boolean), evFilled = ev.reduce((a, x) => a + x.filled, 0);
+                if (evFilled > o.filled) { const prices = ev.flatMap(x => x.prices); event(e, '체결', `${o.ex} ${evFilled}/${o.qty}주 체결${prices.length ? ' · ' + prices.map(p => p.toLocaleString('ko-KR')).join(', ') : ''} · 실시간`); o.filled = evFilled; o.fillPrices = prices; }
+                if (o.filled >= o.qty) { o.state = '체결'; continue; }
+                const s = await orderState(e.code, o.ex, o.ordNos, true);
+                if (!s.ok) { pending = true; continue; }
+                if (s.filled > o.filled) { event(e, '체결', `${o.ex} ${s.filled}/${o.qty}주 체결${s.prices.length ? ' · ' + s.prices.map(p => p.toLocaleString('ko-KR')).join(', ') : ''} · 조회`); o.filled = s.filled; o.fillPrices = s.prices; }
+                if (o.filled >= o.qty) { o.state = '체결'; continue; }
+                if (s.open === 0) { o.state = '끝'; event(e, '결과', `${o.ex} 미체결 수량이 없어졌습니다(체결 ${o.filled}/${o.qty}주). 거래소 마감 · 거부 · 직접 취소 여부를 확인하세요.`); continue; }
+                const { day, minutes } = kstParts(now());
+                if (day > e.until || day === e.until && minutes >= 1200) {
+                    const c = await cancelOrder(e.code, o.ex, o.ordNos[o.ordNos.length - 1], !!e.credit).catch(x => ({ error: String(x.message || x) }));
+                    event(e, '취소', `진입 유효기간(${e.until}) 종료 · 남은 ${o.qty - o.filled}주 취소: ${c.return_msg || c.error || ''}`); o.state = '끝'; continue;
+                }
+                pending = true;
+            }
+            save();
+            if (!pending) break;
+        }
+        const total = e.orders.reduce((s, o) => s + o.qty, 0), filled = e.orders.reduce((s, o) => s + o.filled, 0);
+        e.filled = filled; const prices = e.orders.flatMap(o => o.fillPrices || []);
+        e.avgFill = prices.length ? Math.round(prices.reduce((a, b) => a + b, 0) / prices.length) : e.firePrice;
+        if (!filled) { e.status = '실패'; e.note = '체결 없음'; event(e, '결과', e.note); save(); return; }
+        e.note = `${filled}/${total}주 체결${prices.length ? ' · ' + [...new Set(prices)].map(p => p.toLocaleString('ko-KR')).join(', ') : ''}`;
+        event(e, '결과', e.note); save();
+        await handoff(e);
+    }
+    // 진입이 체결되면 그 종목 현금 행에 청산 감시 건을 만든다. 같은 현금 행의 기존 % 감시 건은 늘어난 보유(진입 체결분)를 따로 더하지 않게 기준 수량을 올린다
+    // (청산 % 수량은 같은 계좌의 그 종목 보유를 합쳐 계산 — 사용자 결정 2026-12-05).
+    // 진입으로 늘어난 잔고 행: 현금은 그 종목 현금 행, 신용은 그 종목 융자 행 중 대출일이 가장 늦은 것(새로 생긴 것)
+    const entryLot = e => e.credit ? lots.filter(l => l.code === e.code && l.kind === 'loan').sort((a, b) => String(b.loanDt).localeCompare(String(a.loanDt)))[0] : lots.find(l => l.key === e.code + ':cash');
+    const entryHolding = e => lots.filter(l => l.code === e.code && (e.credit ? l.kind === 'loan' : l.kind === 'cash')).reduce((a, l) => a + l.qty, 0);
+    async function handoff(e) {
+        e.status = '체결완료'; save();
+        if (!e.exitInput) { event(e, '청산', '청산 조건이 없어 진입만 하고 끝났습니다'); save(); return; }
+        let lot = null;
+        for (let i = 0; i < 6; i++) {
+            await loadLots().catch(() => {}); lot = entryLot(e);
+            if (lot && entryHolding(e) >= (e.qtyBefore || 0) + e.filled) break;
+            await wait(2000);
+        }
+        if (!lot) { e.note += ' · 청산 감시를 만들지 못했습니다(잔고에 아직 없음). 직접 등록하세요'; event(e, '청산', '체결된 잔고를 찾지 못해 청산 감시를 만들지 못했습니다'); save(); return; }
+        const key = lot.key;
+        for (const w of state.watches) if (w.lotKey === key && w.qtyMode === 'pct' && w.baseQty > 0 && ALLOC.has(w.status)) w.baseQty += e.filled;
+        try {
+            const planLot = { ...lot, sellPrice: e.avgFill || lot.sellPrice };
+            const w = { id: crypto.randomBytes(6).toString('hex'), lotKey: lot.key, code: lot.code, name: lot.name, kind: lot.kind, loanDt: lot.loanDt, loanRaw: lot.loanRaw, maturity: lot.maturity, nxt: lot.nxt,
+                ...validate({ ...e.exitInput, until: e.exitInput.until || addMonth(today()) }, planLot, remainingFor(lot)), enabled: true, status: '감시중', createdAt: now(), trailFrom: now(), trailLast: 0, lastCheck: null, note: '', orders: [], log: [], fromEntry: e.id };
+            event(w, '등록', `진입 체결(${e.filled}주 · 평균 ${won(e.avgFill)})로 자동 등록 · ${exitLabel(w)} · ${w.qtyMode === 'pct' ? pctLabel(w.qtyValue) : w.qtyValue + '주'} · ~${w.until}`);
+            state.watches.push(w); e.handoffId = w.id; event(e, '청산', `청산 감시 건을 만들었습니다(${exitLabel(w)})`); save();
+        } catch (error) { e.note += ' · 청산 감시를 만들지 못했습니다: ' + error.message; event(e, '청산', '청산 감시를 만들지 못했습니다: ' + error.message); save(); }
+    }
+    // 판정(step에서 매 틱): 시가 기준은 시가가 정해지는 순간 그날 한 번, 현재가 기준은 조건이 처음 맞는 순간 한 번
+    async function entryStep(t, seg) {
+        const { day, minutes } = kstParts(t);
+        for (const e of state.entries) {
+            if (e.status !== '진입 대기' || !e.enabled || running.has(e.id)) continue;
+            if (!entryEnabled()) { e.lastCheck = { at: t, text: '진입 주문 off · 판정 안 함' }; continue; }
+            if (!seg || (e.base !== 'open' && (!seg.ex || seg.id === 'HOLD'))) { e.lastCheck = { at: t, text: seg ? seg.label + ' · 판정 안 함' : '장 시작 전' }; continue; }
+            if (e.base === 'open') {
+                if (e.seen?.day !== day) e.seen = { day, pre: false, judged: false };
+                if (e.seen.judged || minutes < 535) { if (!e.seen.judged) e.lastCheck = { at: t, text: `시가 대기 · ${day} 09:00 판정` }; continue; }
+                const q = await quote(e.code, 'KRX'); if (!q.ok) continue;
+                if (!(q.open > 0)) {
+                    if (minutes >= 630) { e.seen.judged = true; event(e, '시가 없음', '10:30까지 시가가 정해지지 않아 오늘은 판정하지 않습니다'); e.lastCheck = { at: t, text: '시가 없음(거래정지 · VI 등)' }; await entryDayEnd(e, day); continue; }
+                    e.seen.pre = true; e.lastCheck = { at: t, text: `시가 대기 · ${day} 09:00 판정` }; continue;
+                }
+                e.seen.judged = true;
+                const thr = entryThreshold(e, q.base);
+                if (!e.seen.pre) { event(e, '시가 놓침', `시가 ${won(q.open)}이 정해진 뒤에 감시를 시작해 오늘은 판정하지 않습니다(놓치면 그날 종료)`); e.lastCheck = { at: t, text: '시가 놓침 · 오늘은 판정 안 함' }; await entryDayEnd(e, day); continue; }
+                const atLimit = !!(q.upper && q.open >= q.upper || q.lower && q.open <= q.lower);
+                e.lastCheck = { at: t, ex: 'KRX', price: q.open, text: `KRX 시가 ${won(q.open)} ${ENTRY_OPS[e.op][0]} ${won(thr)} ${entryHit(e.op, q.open, thr) ? '→ 조건 맞음' : '→ 조건 밖'}` };
+                event(e, '판정', e.lastCheck.text);
+                if (atLimit) { event(e, '판정', `시가가 상한가 · 하한가라 진입하지 않습니다`); await entryDayEnd(e, day); continue; }
+                if (entryHit(e.op, q.open, thr)) void fireEntry(e, q.open, seg, 'KRX', '조회', false, `KRX 시가 ${won(q.open)} ${ENTRY_OPS[e.op][0]} ${won(thr)}`);
+                else await entryDayEnd(e, day);
+                continue;
+            }
+            // 현재가 기준: 3초 간격(실시간 구독은 하지 않음 — 청산 감시의 호출 간격을 밀어내지 않게)
+            if (t - (e.polledAt || 0) < 3000) continue; e.polledAt = t;
+            if (seg.ex === 'NXT' && !e.nxt) { e.lastCheck = { at: t, text: `NXT 비대상 · ${seg.id === 'NXT_PRE' ? '09:00' : '16:00'} KRX 대기` }; continue; }
+            const randomEnd = seg.id === 'KRX' && openingRandomEnd(t), sources = [seg.ex]; if (seg.dual && !randomEnd && e.nxt) sources.push('NXT');
+            const seen = []; let prevClose = 0, noExp = '';
+            for (const ex of sources) {
+                if (seg.auction) { const x = await expectedPrice(e.code, ex); if (x.ok && x.exp) { seen.push({ ex, price: x.exp, expected: true }); if (!prevClose) prevClose = (await quote(e.code, 'KRX')).base; continue; } noExp = `${ex} 예상체결가 기준 · 아직 예상체결가 없음`; if (seg.id === 'KRX_CLOSE') continue; }
+                const q = await quote(e.code, ex);
+                if (randomEnd && !(q.ok && q.open > 0)) { noExp = 'KRX 시가 단일가 · 시가 결정 뒤 판정'; continue; }
+                if (q.ok && q.cur && q.volume) seen.push({ ex, price: q.cur }); if (q.base && ex === 'KRX') prevClose = q.base;
+            }
+            if (!prevClose) prevClose = (await quote(e.code, 'KRX')).base;
+            if (!seen.length || !prevClose) { e.lastCheck = { at: t, text: noExp || `${seg.ex} 오늘 체결 없음` }; continue; }
+            const thr = entryThreshold(e, prevClose), pick = (e.op === 'le' || e.op === 'lt') ? seen.reduce((a, b) => b.price < a.price ? b : a) : seen.reduce((a, b) => b.price > a.price ? b : a);
+            e.lastCheck = { at: t, ex: pick.ex, price: pick.price, text: seen.map(s => `${s.ex} ${won(s.price)}`).join(' · ') + ` ${ENTRY_OPS[e.op][0]} ${won(thr)} ${entryHit(e.op, pick.price, thr) ? '→ 조건 맞음' : ''}`.trim() };
+            if (!state.halted && entryHit(e.op, pick.price, thr)) void fireEntry(e, pick.price, seg, pick.ex, '조회', !!pick.expected, `${pick.ex} ${pick.expected ? '예상체결가' : '체결가'} ${won(pick.price)} ${ENTRY_OPS[e.op][0]} ${won(thr)}`);
+        }
+    }
+    // 시가 건이 그날 조건 밖이면: 유효기간이 남았으면 다음 거래일에 다시, 마지막 날이면 만료
+    async function entryDayEnd(e, day) { if (day >= e.until) { e.status = '만료'; e.enabled = false; e.note = e.lastCheck?.text || ''; event(e, '만료', `진입 유효기간(${e.until}) 종료 · ${e.note}`); } save(); }
+    function expireEntries(t) {
+        const { day, minutes } = kstParts(t); let dirty = false;
+        for (const e of state.entries) if (['진입 대기', '중지'].includes(e.status) && (day > e.until || day === e.until && minutes >= 1200)) { e.status = '만료'; e.enabled = false; event(e, '만료', `진입 유효기간(${e.until}) 종료`); dirty = true; }
+        if (dirty) save();
+    }
+    // 서버 재시작: 주문 전 "진입 중"에서 멈춘 건은 다시 발동하지 않고 확인 필요로, 주문이 나간 건은 추적을 이어 간다
+    for (const e of state.entries) if (e.status === '진입 중' && !(e.orders || []).some(o => o.ordNos?.length)) { e.status = '확인 필요'; e.enabled = false; event(e, '재시작', '주문 전에 서버가 멈췄습니다. 영웅문에서 주문 여부를 확인하세요.'); }
+    function resumeEntries() { for (const e of state.entries) if (e.status === '진입 중' && !running.has(e.id)) { running.add(e.id); event(e, '재시작', '서버 재시작 뒤 체결 추적을 이어 갑니다'); trackEntry(e).catch(x => log(NAME + ' 진입 추적 오류: ' + x)).finally(() => running.delete(e.id)); } }
+
     function resumeTracking() { for (const w of state.watches) if (ACTIVE.has(w.status) && w.status !== '발동' && !running.has(w.id)) { running.add(w.id); event(w, '재시작', '서버 재시작 뒤 체결 추적을 이어 갑니다'); track(w).catch(e => log(NAME + ' 추적 오류: ' + e)).finally(() => running.delete(w.id)); } }
-    function start() { if (timer) return; resumeTracking(); loadAccount().catch(() => {}); timer = setInterval(() => void step(), tickMs); timer.unref?.(); }
+    function start() { if (timer) return; resumeTracking(); resumeEntries(); loadAccount().catch(() => {}); timer = setInterval(() => void step(), tickMs); timer.unref?.(); }
     function stop() { clearInterval(timer); timer = null; }
 
     function mount(app, { allowed }) {
@@ -768,11 +1018,12 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         app.get(base + '/watches/:id/log', guard, (req, res) => send(res, () => history(req.params.id)));
         app.post(base + '/watch-all', guard, (req, res) => send(res, () => setAll(!!req.body?.enabled)));
         app.post(base + '/resume', guard, (req, res) => send(res, () => resume()));
+        if (spot) app.get(base + '/entry-quote', guard, (req, res) => send(res, () => entryQuote(req.query.code)));
         app.get(base + '/trail-preview', guard, (req, res) => send(res, () => trailPreview(String(req.query.code || ''), req.query.min, req.query.ma)));
         app.post(base + '/adjust-until', guard, (req, res) => send(res, () => adjustUntil(String(req.body?.until || ''), { today: today(), maturity: String(req.body?.maturity || ''), openDate, label: spot ? '융자 만기일' : '대주 만기일' })));
     }
     async function ensure() { await loadAccount().catch(() => {}); if (!lotsAt) await loadLots(); }
-    return { start, stop, step, mount, ensure, snapshot, create, update, setEnabled, setAll, remove, history, resume, loadLots, trailPreview, _state: () => state };
+    return { start, stop, step, mount, ensure, snapshot, create, update, setEnabled, setAll, remove, history, resume, loadLots, trailPreview, entryQuote, _state: () => state };
 }
 
 module.exports = { createShortStopLoss, tick, addTicks, subTicks, floorTick, ceilTick, minuteBars, chaseCap, chaseFloor, repriceFor, repriceDown, segmentAt, openingRandomEnd, adjustUntil, addMonth };

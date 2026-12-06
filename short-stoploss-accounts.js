@@ -5,7 +5,7 @@
 const SEP = '|';
 
 // 현물(2026-11-29): 같은 묶음을 base '/api/short-stoploss/spot'으로 하나 더 둔다(주문창 현물 탭)
-function createShortStopLossAccounts(accounts, { base = '/api/short-stoploss', name = '대주 StopLoss' } = {}) {
+function createShortStopLossAccounts(accounts, { base = '/api/short-stoploss', name = '대주 StopLoss', searchStocks = null } = {}) {
     const byId = new Map(accounts.map(a => [a.id, a]));
     const split = value => {
         const s = String(value || ''), i = s.indexOf(SEP);
@@ -31,8 +31,10 @@ function createShortStopLossAccounts(accounts, { base = '/api/short-stoploss', n
             // 자동 주문 켜짐(2026-11-26 사용자 지적): 계좌를 합친 상태에 enabled가 빠져 오라클(SHORT_STOPLOSS=on)에서도 늘 '자동 주문 꺼짐'이었고
             // 감시 건 판정 칸도 '자동 주문 꺼짐 · 판정 안 함'으로 보였다(11/21 추가 계좌부터, 실제 판정은 돌고 있었음). 한 계좌라도 켜져 있으면 켜짐, 계좌별 값은 accounts[].enabled.
             enabled: snaps.some(([, s]) => s.enabled), segment: first.segment, now: first.now,
+            // 진입 주문(ENTRY_ORDER, 현물, 2026-12-05): 자동 주문 스위치와 따로 켠다
+            entryEnabled: snaps.some(([, s]) => s.entryEnabled),
             // uncl: 계좌 현금미수금(현물만, 2026-11-29)
-            accounts: snaps.map(([a, s]) => ({ id: a.id, account: tag(a, s), enabled: !!s.enabled, lotsAt: s.lotsAt, lotsError: s.lotsError, halted: s.halted, realtime: s.realtime, uncl: s.uncl || 0 })),
+            accounts: snaps.map(([a, s]) => ({ id: a.id, account: tag(a, s), enabled: !!s.enabled, entryEnabled: !!s.entryEnabled, lotsAt: s.lotsAt, lotsError: s.lotsError, halted: s.halted, realtime: s.realtime, uncl: s.uncl || 0 })),
             account: snaps.map(([a, s]) => tag(a, s)).join(' · '),
             halted: halted.length > 0, haltedReason: halted.map(([a, s]) => (snaps.length > 1 ? tag(a, s) + ': ' : '') + s.haltedReason).join(' / '), haltedAt: Math.max(0, ...halted.map(([, s]) => s.haltedAt || 0)),
             lotsAt: Math.min(...snaps.map(([, s]) => s.lotsAt || 0)) || 0,
@@ -50,7 +52,12 @@ function createShortStopLossAccounts(accounts, { base = '/api/short-stoploss', n
         const one = (id, fn) => { const [a, rest] = split(id); return Promise.resolve(fn(a.svc, rest)).then(w => w && w.id ? watchOut(a, w, accountOf(a)) : w); };
         app.get(base + '/state', guard, (req, res) => send(res, state));
         app.post(base + '/refresh', guard, (req, res) => send(res, async () => { for (const a of accounts) await a.svc.loadLots(); return state(); }));
-        app.post(base + '/watches', guard, (req, res) => send(res, () => one(req.body?.lotKey, (svc, lotKey) => svc.create({ ...req.body, lotKey }))));
+        // 진입 건(entry)은 잔고 행이 없어 고른 계좌(acct)로 만든다. 계좌를 안 골랐고 계좌가 하나뿐이면 그 계좌
+        const acctOf = id => { const a = byId.get(String(id || '')) || (accounts.length === 1 ? accounts[0] : null); if (!a) throw Object.assign(Error('계좌를 고르세요'), { status: 400 }); return a; };
+        app.post(base + '/watches', guard, (req, res) => send(res, () => req.body?.entry ? one(acctOf(req.body.acct).id + SEP + 'new', svc => svc.create({ ...req.body })) : one(req.body?.lotKey, (svc, lotKey) => svc.create({ ...req.body, lotKey }))));
+        // 진입 박스: 종목 시세 미리보기 · 종목명 자동완성(2026-12-05). 주문창은 창 토큰으로 부르므로 이 경로 아래에 둔다
+        app.get(base + '/entry-quote', guard, (req, res) => send(res, () => (byId.get(String(req.query.acct || '')) || accounts[0]).svc.entryQuote(req.query.code))); // 시세는 계좌와 상관없어 계좌를 안 골라도 첫 계좌로 읽는다
+        app.get(base + '/stock-search', guard, (req, res) => send(res, async () => ({ stocks: searchStocks ? (await searchStocks(String(req.query.q || ''))).slice(0, 8) : [] })));
         app.put(base + '/watches/:id', guard, (req, res) => send(res, () => one(req.params.id, (svc, id) => svc.update(id, req.body || {}))));
         app.post(base + '/watches/:id/enabled', guard, (req, res) => send(res, () => one(req.params.id, (svc, id) => svc.setEnabled(id, !!req.body?.enabled))));
         app.delete(base + '/watches/:id', guard, (req, res) => send(res, () => one(req.params.id, (svc, id) => { svc.remove(id); return { ok: true }; })));
