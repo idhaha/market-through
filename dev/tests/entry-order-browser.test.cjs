@@ -74,9 +74,21 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         await page.waitForFunction(() => document.getElementById('enSearch').value && window.__ssEntry().target); await page.evaluate(() => window.__ssEntry()); // 시세 새로 읽기
         await page.click('#enSearch'); await page.fill('#enSearch', '삼성SDI'); await page.keyboard.press('Enter'); await page.waitForFunction(() => window.__ssEntry().target?.open === 73000);
         const w1 = await page.evaluate(() => { const w = document.getElementById('enWarn'), f = document.getElementById('formCard').getBoundingClientRect(), b = w.getBoundingClientRect(), c = getComputedStyle(w); return { hidden: w.hidden, text: w.textContent, pos: c.position, bg: c.backgroundColor, color: c.color, left: b.right <= f.left, add: document.getElementById('addBtn').disabled }; });
-        assert.deepEqual(w1, { hidden: false, text: '오늘은 이미 시가가 지났습니다. 시가 조건은 장 시작 전에만 오늘로 등록할 수 있습니다', pos: 'fixed', bg: 'rgb(255, 255, 255)', color: 'rgb(179, 38, 30)', left: true, add: true });
+        assert.equal(await page.inputValue('#enUntil'), '2026-12-08', '오늘 시가가 지났으면 유효기간 기본값은 다음 거래일(2026-12-08)'); assert.equal(w1.hidden, true, '다음 거래일이 기본이라 경고 없음'); await page.fill('#enUntil', '2026-12-07');
+        const w2 = await page.evaluate(() => { const w = document.getElementById('enWarn'), f = document.getElementById('formCard').getBoundingClientRect(), b = w.getBoundingClientRect(), c = getComputedStyle(w); return { hidden: w.hidden, text: w.textContent, pos: c.position, bg: c.backgroundColor, color: c.color, left: b.right <= f.left, add: document.getElementById('addBtn').disabled }; });
+        assert.deepEqual(w2, { hidden: false, text: '오늘은 이미 시가가 지났습니다. 진입 유효기간을 다음 거래일로 하면 그날 시가부터 판정합니다', pos: 'fixed', bg: 'rgb(255, 255, 255)', color: 'rgb(179, 38, 30)', left: true, add: true });
         assert.deepEqual(await geo(), g1, '경고가 떠도 설정란 크기 불변');
         await page.fill('#enUntil', '2026-12-08'); assert.equal(await page.isHidden('#enWarn'), true, '내일 이후로 두면 경고 사라짐'); assert.equal(await page.isDisabled('#addBtn'), false);
+        // 6-1) 자동완성: Enter로 고르면 목록이 닫히고, 한글 조합 중 Enter(조합 확정 input이 뒤따름)여도 다시 열리지 않는다
+        await page.fill('#enSearch', '삼성'); await page.waitForFunction(() => document.getElementById('enList') && !document.getElementById('enList').hidden);
+        await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+        assert.equal(await page.evaluate(() => document.getElementById('enList').hidden), true, 'Enter로 고르면 목록이 닫힘');
+        await page.fill('#enSearch', '삼성'); await page.waitForFunction(() => !document.getElementById('enList').hidden);
+        await page.evaluate(() => { const i = document.getElementById('enSearch'); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true })); i.value = '삼성'; i.dispatchEvent(new Event('compositionend', { bubbles: true })); i.dispatchEvent(new Event('input', { bubbles: true })); });
+        await page.waitForTimeout(500);
+        assert.equal(await page.evaluate(() => document.getElementById('enList').hidden), true, '조합 중 Enter 뒤에도 목록이 다시 열리지 않음');
+        assert.match(await page.inputValue('#enSearch'), /[0-9]{6}$/, '조합 중 Enter로도 종목이 골라짐');
+        await page.fill('#enSearch', '삼성SDI'); await page.waitForFunction(() => !document.getElementById('enList').hidden); await page.keyboard.press('Enter'); await page.waitForFunction(() => /006400/.test(document.getElementById('enSearch').value) && window.__ssEntry().target?.open === 73000); // 원래 종목으로 되돌림
         // 7) 등록: 청산은 손절만(기본 % 매입단가 3%) → 진입 대기 건이 감시 목록에, 예정 청산 꼬리표는 점선
         await page.check('input[name="enCredit"][value="credit"]'); await page.fill('#enAmt', '3000000'); await page.click('#addBtn');
         await page.waitForFunction(() => document.querySelectorAll('#watchTable tbody tr.pick').length === 1);
@@ -99,6 +111,25 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.match(await page.textContent('#logTitle'), /삼성SDI/); assert.match(await page.textContent('#logList'), /등록/); await page.keyboard.press('Escape');
         await page.locator('#watchTable tbody tr.pick button', { hasText: '삭제' }).click(); await page.waitForFunction(() => !document.querySelector('#watchTable tbody tr.pick'));
         assert.equal(spotSvc._state().entries.length, 0);
+        // 11) 보유 종목(삼성전자)을 골라 진입을 켜고 다른 종목으로 바꾸기(2026-12-06 사용자 지적): 갱신(폴링)이 와도 종목 칸이 입력 칸으로 그대로 있고, 다른 종목을 고를 수 있다
+        await page.reload(); await page.waitForSelector('#lotsTable tbody tr.pick');
+        await page.locator('#lotsTable tbody tr.pick').first().click(); await page.waitForTimeout(200);
+        await page.click('#addBtn'); await page.waitForFunction(() => document.querySelector('#watchTable tbody tr.pick')); // 예전 청산 기록 하나(삼성전자)
+        await page.locator('#lotsTable tbody tr.pick').first().click();
+        if (!(await page.isChecked('#enOn'))) await page.check('#enOn');
+        await page.waitForFunction(() => document.getElementById('enSearch').value.includes('삼성전자'));
+        const inField = () => page.evaluate(() => document.getElementById('enAcWrap').parentNode === document.getElementById('fName'));
+        for (let i = 0; i < 3; i++) { await page.evaluate(() => document.querySelector('#refreshBtn').click()); await page.waitForTimeout(300); assert.equal(await inField(), true, '갱신 뒤에도 종목 칸이 입력 칸'); }
+        await page.fill('#enSearch', '삼성SDI'); await page.waitForFunction(() => !document.getElementById('enList').hidden);
+        await page.evaluate(() => document.querySelector('#refreshBtn').click()); await page.waitForTimeout(400);
+        assert.equal(await page.inputValue('#enSearch'), '삼성SDI', '입력 중 갱신이 와도 입력한 글자가 그대로'); assert.equal(await inField(), true);
+        await page.keyboard.press('Enter'); await page.waitForFunction(() => document.getElementById('enSearch').value.includes('006400'));
+        for (let i = 0; i < 2; i++) { await page.evaluate(() => document.querySelector('#refreshBtn').click()); await page.waitForTimeout(300); assert.equal(await inField(), true); assert.match(await page.inputValue('#enSearch'), /006400/, '고른 종목이 갱신에도 유지'); }
+        // 12) 위 상태에서 감시 목록의 예전 기록(삼성전자)을 골라 진입을 켜면 그 기록의 종목(삼성전자)이 진입 종목이 된다
+        await page.locator('#watchTable tbody tr.pick').first().click(); await page.waitForTimeout(200);
+        assert.equal(await page.isChecked('#enOn'), false, '청산 기록을 고르면 진입 체크는 꺼짐');
+        await page.check('#enOn'); await page.waitForFunction(() => document.getElementById('enSearch').value.includes('005930'));
+        for (let i = 0; i < 2; i++) { await page.evaluate(() => document.querySelector('#refreshBtn').click()); await page.waitForTimeout(300); assert.match(await page.inputValue('#enSearch'), /005930/, '갱신이 와도 기록의 종목이 유지'); assert.equal(await inField(), true); }
         assert.deepEqual(errors, []);
     } catch (error) { throw error; } finally { await browser.close(); server.close(); }
     console.log('entry-order-browser: 모든 확인 통과');

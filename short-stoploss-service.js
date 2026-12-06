@@ -798,7 +798,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         const until = adjustUntil(String(input.entryUntil || t), { today: t, openDate, label: '' });
         if (until.value === t) {
             if (minutes >= 1200) entryBad('오늘 장은 이미 끝났습니다. 진입 유효기간을 다음 거래일 이후로 정하세요');
-            if (base === 'open' && q.open > 0) entryBad('오늘은 이미 시가가 지났습니다. 시가 조건은 장 시작 전에만 오늘로 등록할 수 있습니다');
+            if (base === 'open' && q.open > 0) entryBad('오늘은 이미 시가가 지났습니다. 진입 유효기간을 다음 거래일로 하면 그날 시가부터 판정합니다');
         }
         const est = base === 'open' ? thr : (q.cur || thr);
         let plan = null;

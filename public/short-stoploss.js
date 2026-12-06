@@ -350,6 +350,7 @@
     // ---- 설정란 ----
     function currentLot() { if (entryActive() && enTarget) return entryLot(); const w = state?.watches.find(x => x.id === selectedWatch); return state?.lots.find(l => l.key === (w ? w.lotKey : selectedLot)) || (w ? { key: w.lotKey, rawKey: w.rawLotKey, side: w.side, code: w.code, name: w.name, kind: w.kind, loanDt: w.loanDt, maturity: w.maturity, nxt: w.nxt, acct: w.acct, account: w.account, able: 0 } : null); }
     function fillLotInfo(lot) {
+        if (lot !== null && entryActive()) return; // 진입 모드: 종목 줄은 입력 칸(fillEntryInfo)이 맡는다. 폴링마다 읽기 전용 글자로 되돌리면 입력 중에 칸이 계속 바뀐다(2026-12-06 사용자 지적)
         const name = $('fName'); if ($('enAcWrap')?.parentNode === name) $('enHolder').append($('enAcWrap')); // 진입 종목 입력 칸은 지우기 전에 보관함으로
         name.textContent = '';
         if (!lot) { name.textContent = '-'; $('fLot').textContent = '-'; $('fAcct').textContent = '-'; return; }
@@ -459,7 +460,7 @@
             document.querySelector(`input[name="enQtyMode"][value="${w.qtyMode}"]`).checked = true; if (w.qtyMode === 'amount') $('enAmt').value = fmt(w.qtyValue); else $('enShares').value = String(w.qtyValue);
             $('enTicks').value = String(w.ticks); $('enUpper').checked = !!w.upperLimit; $('enUntil').value = w.until; $('enSearch').value = `${w.name} ${w.code}`;
             enTarget = { code: w.code, name: w.name, nxt: w.nxt, prev: w.prevClose || 0, price: 0, upper: 0, lower: 0, open: 0 }; loadEntryTarget(w.code, true);
-        } else $('enOn').checked = false;
+        } else { $('enOn').checked = false; enTarget = null; }
         fillLotInfo(w.entry ? null : currentLot());
         $('trigger').value = src.trigger ? fmt(src.trigger) : ''; setExit(src); fillTarget(currentLot()); $('ticks').value = src.ticks; $('upperLimit').checked = !!src.upperLimit; $('fix').checked = src.fix !== false; $('chasePct').value = src.chasePct || 10;
         document.querySelector(`input[name="qtyMode"][value="${src.qtyMode}"]`).checked = true;
@@ -878,6 +879,15 @@
         return { entry: true, code: enTarget?.code || '', acct: entryAcct(), entryCredit: entryCredit(), entryBase: $('enBase').value, entryOp: $('enOp').value, entryCmp: $('enCmp').value, entryPct: cmpPrice ? '' : enPct, entryPrice: cmpPrice ? enPrice : 0,
             entryQtyMode: amount ? 'amount' : 'shares', entryQtyValue: amount ? num($('enAmt').value) : num($('enShares').value), entryTicks: +$('enTicks').value, entryUpper: $('enUpper').checked, entryUntil: $('enUntil').value };
     }
+    // 진입 유효기간 기본값: 오늘. 오늘 20:00 뒤이거나 시가 기준인데 오늘 시가가 이미 지났으면 다음 거래일(주말만 건너뜀, 공휴일은 서버가 조정)
+    function entryDefaultUntil() {
+        const now = serverNow(), today = kstDay(now), k = new Date(now + 9 * 3600000), minutes = k.getUTCHours() * 60 + k.getUTCMinutes();
+        const weekend = k.getUTCDay() === 0 || k.getUTCDay() === 6, passed = minutes >= 1200 || (entryBaseIsOpen() && enTarget?.open > 0 && minutes >= 535);
+        if (!(passed || weekend)) return today;
+        const d = new Date(today + 'T00:00:00Z'); do d.setUTCDate(d.getUTCDate() + 1); while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
+        return d.toISOString().slice(0, 10);
+    }
+    const entryBaseIsOpen = () => $('enBase').value === 'open';
     // 입력 경고(설정란 크기를 바꾸지 않는 겹침 말풍선으로 보인다): 첫 번째 것만
     function entryWarn() {
         if (!entryActive() || !enTarget) return null;
@@ -887,7 +897,7 @@
         if (until && !/^\d{4}-\d{2}-\d{2}$/.test(until)) return { anchor: 'enValid', text: '진입 유효기간은 2026-12-08 같은 날짜로 입력하세요' };
         if (until && until < today) return { anchor: 'enValid', text: '진입 유효기간이 오늘보다 이전입니다' };
         if ((!until || until === today) && minutes >= 1200) return { anchor: 'enValid', text: '오늘 장은 이미 끝났습니다. 진입 유효기간을 다음 거래일 이후로 정하세요' };
-        if ($('enBase').value === 'open' && (!until || until === today) && t.open > 0) return { anchor: 'enValid', text: '오늘은 이미 시가가 지났습니다. 시가 조건은 장 시작 전에만 오늘로 등록할 수 있습니다' };
+        if ($('enBase').value === 'open' && (!until || until === today) && t.open > 0) return { anchor: 'enValid', text: '오늘은 이미 시가가 지났습니다. 진입 유효기간을 다음 거래일로 하면 그날 시가부터 판정합니다' };
         if (thr && t.upper && thr > t.upper) return { anchor: 'enVal', text: `환산가 ${fmt(thr)}원이 상한가 ${fmt(t.upper)}원보다 높습니다` };
         if (thr && t.lower && thr < t.lower) return { anchor: 'enVal', text: `환산가 ${fmt(thr)}원이 하한가 ${fmt(t.lower)}원보다 낮습니다` };
         return null;
@@ -927,7 +937,7 @@
           if (sel.dataset.sig !== sig) { const keep = sel.value; sel.textContent = ''; sel.append(el('option', { value: '' }, '계좌 선택'), ...list.map(a => el('option', { value: a.id }, a.account))); sel.dataset.sig = sig; sel.value = list.some(a => a.id === keep) ? keep : (acctFilter || ''); }
           if (!sel.value && acctFilter && list.some(a => a.id === acctFilter) && !sel.dataset.touched) sel.value = acctFilter; }
         $('enFrom').textContent = kstDay(serverNow()) + ' ~';
-        if (!$('enUntil').value && !selectedWatch) $('enUntil').value = kstDay(serverNow()); // 진입 유효기간 기본값: 오늘 하루
+        { const u = $('enUntil'); if (!selectedWatch && (!u.value || u.dataset.auto === '1')) { u.value = entryDefaultUntil(); u.dataset.auto = '1'; } } // 진입 유효기간 기본값: 오늘 하루. 오늘 장이 끝났거나 시가 기준인데 오늘 시가가 이미 지났으면 다음 거래일(손으로 고치면 그 값을 둔다)
         const amount = document.querySelector('input[name="enQtyMode"]:checked').value === 'amount';
         $('enAmt').disabled = !amount; $('enShares').disabled = amount;
         const p = enOrderPrice(), n = amount && p ? Math.floor(num($('enAmt').value) / p) : 0; $('enQtyCalc').textContent = amount && n >= 1 ? `약 ${fmt(n)}주` : '';
@@ -950,7 +960,7 @@
         $('fAcct').textContent = acct8(accounts().find(a => a.id === entryAcct())?.account) || '-';
     }
     async function loadEntryTarget(code, quiet = false) {
-        const seq = ++enQuoteSeq;
+        const seq = ++enQuoteSeq; if (!quiet) $('enUntil').dataset.auto = '1';
         try {
             const q = await api('GET', `/entry-quote?code=${encodeURIComponent(code)}&acct=${encodeURIComponent(entryAcct())}`, undefined, 'spot');
             if (seq !== enQuoteSeq) return; enQuoteAt = Date.now(); enTarget = q;
@@ -962,8 +972,9 @@
         $('enOn').checked = on;
         if (on) {
             $('enBox').classList.remove('fold'); $('enFold').textContent = '▴'; $('enFold').setAttribute('aria-expanded', 'true'); saveEnFold(false);
-            const lot = state?.lots.find(l => l.key === selectedLot && l.side === 'spot' && l.kind === 'cash');
-            if (lot && !enTarget) loadEntryTarget(lot.code);
+            const lot = state?.lots.find(l => l.key === selectedLot && l.side === 'spot' && (l.kind === 'cash' || l.kind === 'loan')), sw = state?.watches.find(x => x.id === selectedWatch && !x.entry && x.side === 'spot');
+            const code = lot?.code || sw?.code || '', kind = lot?.kind || sw?.kind;
+            if (code && enTarget?.code !== code) { enTarget = null; if (kind === 'cash' || kind === 'loan') { const r = document.querySelector(`input[name="enCredit"][value="${kind === 'loan' ? 'credit' : 'cash'}"]`); if (r) r.checked = true; } loadEntryTarget(code); }
             if (!selectedWatch) { const r = document.querySelector('input[name="stopMode"][value="pct"]'); if (r) r.checked = true; }
             $('formMode').textContent = '새 진입 조건';
         } else if (!selectedWatch) $('formMode').textContent = selectedLot ? '새 조건' : '잔고에서 행을 고르세요';
@@ -987,6 +998,7 @@
     $('enVal').addEventListener('blur', () => { $('enVal').value = $('enCmp').value === 'price' ? (enPrice ? fmt(enPrice) : '') : enPct; });
     $('enAcct').addEventListener('change', () => { $('enAcct').dataset.touched = '1'; if (enTarget) loadEntryTarget(enTarget.code, true); updateForm(); });
     for (const r of document.querySelectorAll('input[name="enCredit"]')) r.addEventListener('change', updateForm);
+    $('enUntil').addEventListener('input', () => { $('enUntil').dataset.auto = '0'; });
     for (const id of ['enBase', 'enOp', 'enTicks', 'enUpper', 'enAmt', 'enShares', 'enUntil']) { $(id).addEventListener('input', updateForm); $(id).addEventListener('change', updateForm); }
     for (const r of document.querySelectorAll('input[name="enQtyMode"]')) r.addEventListener('change', updateForm);
     $('enAmt').addEventListener('blur', () => { const n = num($('enAmt').value); if (n) $('enAmt').value = fmt(n); });
@@ -999,19 +1011,25 @@
         enList.hidden = !enHits.length;
         if (enHits.length) { const r = $('enSearch').getBoundingClientRect(); enList.style.left = Math.round(r.left) + 'px'; enList.style.top = Math.round(r.bottom + 2) + 'px'; enList.style.width = Math.round(Math.max(r.width, 240)) + 'px'; }
     }
-    function pickEnStock(h) { enHits = []; enHl = -1; renderEnList(); selectedLot = ''; selectedWatch = ''; $('enSearch').value = `${h.name} ${h.code}`; renderAll(); loadEntryTarget(h.code); }
+    function pickEnStock(h) { clearTimeout(enSearchTimer); enSearchSeq++; enHits = []; enHl = -1; renderEnList(); selectedLot = ''; selectedWatch = ''; $('enSearch').value = `${h.name} ${h.code}`; renderAll(); loadEntryTarget(h.code); }
     $('enSearch').addEventListener('input', () => {
+        if (enEnterPending) return;
         clearTimeout(enSearchTimer); const q = $('enSearch').value.trim();
         if (q.length < 2 && !/^\d{3,}$/.test(q)) { enHits = []; renderEnList(); return; }
         const seq = ++enSearchSeq;
         enSearchTimer = setTimeout(async () => { try { const d = await api('GET', `/stock-search?q=${encodeURIComponent(q)}`, undefined, 'spot'); if (seq !== enSearchSeq) return; enHits = d.stocks || []; enHl = enHits.length ? 0 : -1; renderEnList(); } catch { enHits = []; renderEnList(); } }, 150);
     });
+    // 한글 조합 중 Enter는 조합 확정 뒤 input이 한 번 더 와서 목록을 다시 띄우므로, 조합이 끝난 다음에 고른다
+    let enEnterPending = false;
+    $('enSearch').addEventListener('compositionend', () => { if (!enEnterPending) return; enEnterPending = false; setTimeout(() => { clearTimeout(enSearchTimer); enSearchSeq++; if (enHits[enHl]) pickEnStock(enHits[enHl]); else { enHits = []; renderEnList(); } }, 0); });
     $('enSearch').addEventListener('keydown', e => {
         if (!enHits.length) return;
+        if (e.key === 'Enter' && (e.isComposing || e.keyCode === 229)) { enEnterPending = true; setTimeout(() => { enEnterPending = false; }, 400); return; }
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); enHl = (enHl + (e.key === 'ArrowDown' ? 1 : -1) + enHits.length) % enHits.length; renderEnList(); }
         else if (e.key === 'Enter') { e.preventDefault(); if (enHits[enHl]) pickEnStock(enHits[enHl]); }
         else if (e.key === 'Escape') { enHits = []; renderEnList(); }
     });
+    $('enSearch').addEventListener('focus', () => { try { $('enSearch').select(); } catch {} }); // 고른 종목 글자를 바로 덮어써 다른 종목을 찾을 수 있게
     $('enSearch').addEventListener('blur', () => setTimeout(() => { enHits = []; renderEnList(); }, 120));
     window.__ssEntry = () => ({ active: entryActive(), target: enTarget, value: entryValue(), warn: entryWarn(), thr: enThr() }); // 화면 시험용
     async function addEntry() {
@@ -1048,7 +1066,7 @@
         offset = ok.now - Date.now(); state = s;
         if (selectedWatch && !s.watches.some(w => w.id === selectedWatch)) selectedWatch = '';
         renderAll(); updateForm();
-        if (selectedLot) fillLotInfo(currentLot());
+        if (selectedLot && !entryActive()) fillLotInfo(currentLot());
         autoUntil(); autoTrigger(); refreshTrail();
         if (entryActive() && enTarget && Date.now() - enQuoteAt > 10000) loadEntryTarget(enTarget.code, true);
         followScale();
