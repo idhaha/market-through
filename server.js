@@ -1,4 +1,6 @@
 require('dotenv').config();
+// 한투 계좌 나누기(2026-12-07): 기존 계좌 EFRIEND_*_98, 종목수급 전용 계좌 EFRIEND_*_46. 키는 kis-accounts.js로만 읽는다.
+const kisAccounts = require('./kis-accounts');
 // 증권사 호출 스위치(2026-11-21): 로컬 PC는 기본으로 증권사 호출을 막는다(오라클과 같은 앱키라 오라클 한도를 깎지 않게). broker-calls.js 참고.
 // axios · ws가 쓰는 http(s).request와 fetch를 감싸므로, 증권사 모듈을 불러오기 전에 둔다.
 const brokerCalls = require('./broker-calls').createBrokerCalls({ log: message => fileLog(message) }).install();
@@ -16,6 +18,9 @@ setInterval(() => {
     for (const g of kiwoomGates.stats()) if (g.waited || g.limited) fileLog(`[키움 관문] ${g.key} 앱키 · 보냄 ${g.sent} · 기다림 ${g.waited}(평균 ${Math.round(g.waitMs / Math.max(1, g.waited))}ms) · 한도 초과 ${g.limited} · ` + Object.entries(g.byApi).filter(([, v]) => v.waited || v.limited).map(([id, v]) => `${id} 기다림 ${v.waited} 초과 ${v.limited}`).join(', '));
 }, 10 * 60000).unref();
 const kisHttp = require('./kis-http').createKisHttp({ http: axios });
+// 종목수급 전용 계좌(_46)가 있으면 한투 REST 큐도 따로 둔다(앱키마다 호출 한도가 따로라 큐를 나눠야 서로 밀어내지 않는다). 없으면 기존 큐를 그대로 쓴다.
+const kisSupplyAccount = kisAccounts.supplyAccount(process.env);
+const kisSupplyHttp = kisSupplyAccount.separate ? require('./kis-http').createKisHttp({ http: axios }) : kisHttp;
 const indexHttp = require('./shared-index-http').createSharedIndexHttp({ http: axios });
 const path = require('path');
 const cors = require('cors');
@@ -33,7 +38,10 @@ const { createVolatilityService } = require('./risk-volatility');
 const { createLendableService, createLendableViewCache } = require('./lendable-stocks');
 const { fillLendablePrices } = require('./lendable-prices');
 const getLendableView = createLendableViewCache({ log: message => fileLog(message) });
-const lendableService = createLendableService({ http: kisHttp, log: message => fileLog(message) });
+// 대주 건별 스캔(CTSC2702R, 후보마다 1건)은 LENDABLE_SCAN=on인 서버에서만 돈다. 기본 꺼짐(2026-12-07): 한투 조회 줄(분당 약 109건)을
+// 종목수급 순환 수집에 쓰기 위해서다. 꺼져 있으면 일괄 100건만 5분마다 받는다.
+const lendableScanOn = () => /^(on|true|1)$/i.test(String(process.env.LENDABLE_SCAN || '').trim());
+const lendableService = createLendableService({ http: kisHttp, log: message => fileLog(message), scanEnabled: lendableScanOn });
 const volatilityService = createVolatilityService();
 const { createBreadthService } = require('./breadth-service');
 const sentimentService = createVolatilityService({ kind: 'sentiment' });
@@ -118,7 +126,7 @@ const PORT = process.env.PORT || 3001;
 const tradingSession = require('./trading-session').createTradingSession({
     directory:path.join(__dirname,'data','trading-session'),
     loadCalendar:async date=>{
-        const domain=(process.env.EFRIEND_DOMAIN || '').trim(),appKey=(process.env.EFRIEND_APPKEY || '').trim(),secretKey=(process.env.EFRIEND_SECRETKEY || '').trim();
+        const domain=(process.env.EFRIEND_DOMAIN || '').trim(),appKey=kisAccounts.mainAccount(process.env).appKey,secretKey=kisAccounts.mainAccount(process.env).secretKey;
         if(!domain || !appKey || !secretKey)throw Error('Market calendar credentials unavailable');
         const response=await kisHttp.get(domain+'/uapi/domestic-stock/v1/quotations/chk-holiday',{
             params:{BASS_DT:date,CTX_AREA_FK:'',CTX_AREA_NK:''},
@@ -270,9 +278,10 @@ createRankIndependentRelay({
         if (url.pathname === '/api/concentration-stock') return { success: true, stock: await concentrationChartService.resolveStock(url.searchParams.get('q')) };
         if (url.pathname === '/api/concentration-stocks') return { success: true, stocks: await concentrationChartService.searchStocksReady(url.searchParams.get('q')) };
         if (url.pathname === '/api/supply/watchlist') return command.method === 'PUT'
-            ? supplyService.configure(command.body?.codes, command.body?.revision) : supplyService.summary();
+            ? supplyService.configure(command.body?.codes, command.body?.revision, command.body?.keep, command.body?.themes) : supplyService.summary();
         if (url.pathname === '/api/supply/chart') return supplyService.query(Object.fromEntries(url.searchParams));
         if (url.pathname === '/api/supply/candles') return supplyService.candles(Object.fromEntries(url.searchParams));
+        if (url.pathname === '/api/strength/chart') return strengthService.query(Object.fromEntries(url.searchParams));
         if (url.pathname === '/api/day-ma') return dayMaService.query(Object.fromEntries(url.searchParams));
         if (url.pathname === '/api/chart-revisions') return { success: true, revisions: chartRevisions.check() };
         throw new Error('지원하지 않는 요청입니다.');
@@ -284,7 +293,8 @@ const kiwoomMinuteStore = require('./kiwoom-minute-store').createKiwoomMinuteSto
 const minuteStoreOptions = { minuteStore: kiwoomMinuteStore, keepStock: code => { try { return supplyService.store.config().archive.some(stock => stock.code === code); } catch { return false; } } };
 // 지난날 키움 일봉(ka10081 종목 · ka20006 지수) 저장(2026-11-22, kiwoom-daily-store.js): 다 받은 구간은 파일에서 답한다.
 const kiwoomDailyHttp = require('./kiwoom-daily-store').createKiwoomDailyStore({ directory: path.join(__dirname, 'data', 'kiwoom-daily'), log: fileLog }).wrap(indexHttp);
-const concentrationChartService = createConcentrationChartService({ axios: kiwoomDailyHttp, getAccessToken, marketCache, ...minuteStoreOptions });
+const concentrationChartService = createConcentrationChartService({ axios: kiwoomDailyHttp, getAccessToken, marketCache, ...minuteStoreOptions,
+    directoryFile: path.join(__dirname, 'data', 'stock-directory.json') });
 const supplyService = createSupplyService({
     directory: path.join(__dirname, 'data', 'supply'), http: kiwoomDailyHttp, minuteStore: kiwoomMinuteStore,
     historyDirectory: path.join(__dirname, 'data', 'daily-history', 'kiwoom-stock-flow'), // 끝난 날 일별 수급(2026-11-22)
@@ -327,8 +337,8 @@ const chartReferenceService = require('./chart-reference-service').createChartRe
 const marketSupplyService = require('./market-supply-service').createMarketSupplyService({
     futuresDaytimeOnly: true, collectSpot: false, // 현물 분봉 수급은 키움 한 곳(2026-11-22)
     directory: path.join(__dirname, 'data', 'market-supply'), http: kisHttp,
-    credentials: () => ({ domain: (process.env.EFRIEND_DOMAIN || '').trim(), appKey: (process.env.EFRIEND_APPKEY || '').trim(), secretKey: (process.env.EFRIEND_SECRETKEY || '').trim() }),
-    getToken: () => getEfriendAccessToken((process.env.EFRIEND_DOMAIN || '').trim(), (process.env.EFRIEND_APPKEY || '').trim(), (process.env.EFRIEND_SECRETKEY || '').trim()),
+    credentials: () => ({ domain: (process.env.EFRIEND_DOMAIN || '').trim(), appKey: kisAccounts.mainAccount(process.env).appKey, secretKey: kisAccounts.mainAccount(process.env).secretKey }),
+    getToken: () => getEfriendAccessToken((process.env.EFRIEND_DOMAIN || '').trim(), kisAccounts.mainAccount(process.env).appKey, kisAccounts.mainAccount(process.env).secretKey),
     reference: chartReferenceService, supply: supplyService
 });
 const lsMarketSupplyProvider = require('./ls-market-supply').createLsMarketSupply({
@@ -350,7 +360,7 @@ const lsMarketSupplyProvider = require('./ls-market-supply').createLsMarketSuppl
     const kisTokenRejected = data => ['EGW00121', 'EGW00123'].includes(String(data?.msg_cd || ''));
     const check = response => {
         if (isLs(response?.config) && lsTokenRejected(response.status, response.data) && lsMarketSupplyProvider.invalidateToken()) console.warn('[LS] 토큰 거절 · 다음 조회에서 다시 발급');
-        if (isKis(response?.config) && kisTokenRejected(response.data) && invalidateKisToken()) console.warn('[KIS] 토큰 거절 · 다음 조회에서 다시 발급');
+        if (isKis(response?.config) && kisTokenRejected(response.data) && invalidateKisToken(response.config.headers?.appkey || response.config.headers?.get?.('appkey'))) console.warn('[KIS] 토큰 거절 · 다음 조회에서 다시 발급');
     };
     axios.interceptors.response.use(response => { check(response); return response; }, error => { check(error.response); throw error; });
 }
@@ -370,7 +380,7 @@ const viQuoteFeed = require('./nh-quote-feed').createNhQuoteFeed({
 });
 // 주식선물 1분봉(한투 FHKIF03020200, 시장 JF): 종목 선물 수급 카드와 VI 창(해제 때 선물 가격 확인)이 같이 쓴다.
 async function kisFuturesMinute({ code, date, hour }) {
-    const domain = (process.env.EFRIEND_DOMAIN || '').trim(), appKey = (process.env.EFRIEND_APPKEY || '').trim(), secretKey = (process.env.EFRIEND_SECRETKEY || '').trim();
+    const domain = (process.env.EFRIEND_DOMAIN || '').trim(), appKey = kisAccounts.mainAccount(process.env).appKey, secretKey = kisAccounts.mainAccount(process.env).secretKey;
     if (!domain || !appKey || !secretKey) throw Error('한투 키 없음');
     const response = await kisHttp.get(domain + '/uapi/domestic-futureoption/v1/quotations/inquire-time-fuopchartprice', {
         params: { FID_COND_MRKT_DIV_CODE: 'JF', FID_INPUT_ISCD: code, FID_HOUR_CLS_CODE: '60', FID_PW_DATA_INCU_YN: 'Y', FID_FAKE_TICK_INCU_YN: 'N', FID_INPUT_DATE_1: date, FID_INPUT_HOUR_1: hour },
@@ -387,14 +397,14 @@ const viMonitorService = require('./vi-monitor-service').createViMonitor({
     quoteFeed: viQuoteFeed, log: fileLog,
     // NXT 행 매수 10호가 평균: 한투 NX 호가 조회(kis-nxt-book.js), NXT 발동 행이 켜져 있는 동안만 5초마다.
     nxtBook: require('./kis-nxt-book').createKisNxtBook({
-        credentials: () => ({ domain: (process.env.EFRIEND_DOMAIN || '').trim(), appKey: (process.env.EFRIEND_APPKEY || '').trim(), secretKey: (process.env.EFRIEND_SECRETKEY || '').trim() }),
-        getToken: () => getEfriendAccessToken((process.env.EFRIEND_DOMAIN || '').trim(), (process.env.EFRIEND_APPKEY || '').trim(), (process.env.EFRIEND_SECRETKEY || '').trim()),
+        credentials: () => ({ domain: (process.env.EFRIEND_DOMAIN || '').trim(), appKey: kisAccounts.mainAccount(process.env).appKey, secretKey: kisAccounts.mainAccount(process.env).secretKey }),
+        getToken: () => getEfriendAccessToken((process.env.EFRIEND_DOMAIN || '').trim(), kisAccounts.mainAccount(process.env).appKey, kisAccounts.mainAccount(process.env).secretKey),
         http: axios, onQuote: quote => viQuoteHandler(quote), log: fileLog
     }),
     futuresEventsState: () => lsFuturesEvents?.state().state || '', futuresMinute: kisFuturesMinute,
     // 체결강도(2026-11-14): 발동 때 한 번, 한투 FHKST01010300(주식현재가 체결) tday_rltv. KRX 행은 시장 J, NXT 행은 NX.
     strength: async ({ exchange, code }) => {
-        const domain = (process.env.EFRIEND_DOMAIN || '').trim(), appKey = (process.env.EFRIEND_APPKEY || '').trim(), secretKey = (process.env.EFRIEND_SECRETKEY || '').trim();
+        const domain = (process.env.EFRIEND_DOMAIN || '').trim(), appKey = kisAccounts.mainAccount(process.env).appKey, secretKey = kisAccounts.mainAccount(process.env).secretKey;
         if (!domain || !appKey || !secretKey) return null;
         const r = await axios.get(domain + '/uapi/domestic-stock/v1/quotations/inquire-ccnl', { params: { FID_COND_MRKT_DIV_CODE: exchange === 'NXT' ? 'NX' : 'J', FID_INPUT_ISCD: code },
             headers: { authorization: 'Bearer ' + await getEfriendAccessToken(domain, appKey, secretKey), appkey: appKey, appsecret: secretKey, tr_id: 'FHKST01010300', custtype: 'P' }, timeout: 8000 });
@@ -403,7 +413,7 @@ const viMonitorService = require('./vi-monitor-service').createViMonitor({
     },
     // 행 분석 차트(2026-11-14): 한투 FHPST01060000(주식현재가 당일시간대별체결) — hour(HHMMSS) 이전 30건, 시장 J(KRX) · NX(NXT).
     stockTrades: async ({ market, code, hour }) => {
-        const domain = (process.env.EFRIEND_DOMAIN || '').trim(), appKey = (process.env.EFRIEND_APPKEY || '').trim(), secretKey = (process.env.EFRIEND_SECRETKEY || '').trim();
+        const domain = (process.env.EFRIEND_DOMAIN || '').trim(), appKey = kisAccounts.mainAccount(process.env).appKey, secretKey = kisAccounts.mainAccount(process.env).secretKey;
         if (!domain || !appKey || !secretKey) throw Error('한투 키 없음');
         const r = await axios.get(domain + '/uapi/domestic-stock/v1/quotations/inquire-time-itemconclusion', { params: { FID_COND_MRKT_DIV_CODE: market, FID_INPUT_ISCD: code, FID_INPUT_HOUR_1: hour },
             headers: { authorization: 'Bearer ' + await getEfriendAccessToken(domain, appKey, secretKey), appkey: appKey, appsecret: secretKey, tr_id: 'FHPST01060000', custtype: 'P' }, timeout: 8000 });
@@ -527,9 +537,12 @@ app.get('/api/kiwoom-market-supply/chart', async (req, res) => {
 });
 const { createBrokerStockSupply } = require('./broker-stock-supply');
 const kisStockSupplyService = createBrokerStockSupply({
-    broker: 'kis', directory: path.join(__dirname, 'data', 'kis-supply'), http: kisHttp, supply: supplyService, log: message => fileLog(message),
-    credentials: () => ({ domain: (process.env.EFRIEND_DOMAIN || '').trim(), appKey: (process.env.EFRIEND_APPKEY || '').trim(), secretKey: (process.env.EFRIEND_SECRETKEY || '').trim() }),
-    getToken: () => getEfriendAccessToken((process.env.EFRIEND_DOMAIN || '').trim(), (process.env.EFRIEND_APPKEY || '').trim(), (process.env.EFRIEND_SECRETKEY || '').trim())
+    broker: 'kis', directory: path.join(__dirname, 'data', 'kis-supply'), http: kisSupplyHttp, supply: supplyService, log: message => fileLog(message),
+    // 종목수급은 전용 계좌(_46)로 호출 · 토큰 · 실시간을 모두 받는다(없으면 기존 계좌).
+    credentials: () => { const c = kisAccounts.supplyAccount(process.env); return { domain: c.domain, appKey: c.appKey, secretKey: c.secretKey }; },
+    getToken: () => { const c = kisAccounts.supplyAccount(process.env); return getEfriendAccessToken(c.domain, c.appKey, c.secretKey); },
+    // 실시간 구독은 계좌마다 연결 하나(41종목)라 계좌 목록만큼 연결을 열어 종목을 나눠 받는다.
+    realtimeAccounts: () => kisAccounts.realtimeAccounts(process.env)
 });
 const { createBrokerTurnoverData } = require('./broker-turnover-data');
 // LS 거래대금: 지난날은 LS REST로 받아 ls-turnover에 저장한다. 비교 수집(LS 종목 수급 · 한투 거래대금 · 한투 업종 분봉)은
@@ -563,7 +576,9 @@ const lsStockFuturesService = require('./ls-stock-futures').createLsStockFutures
 const lsHistoryPrefetch = require('./ls-history-prefetch').createLsHistoryPrefetch({
     turnover: (instrument, mode, dates) => lsTurnoverData.amounts(instrument, mode, dates),
     futuresCandles: input => lsStockFuturesService.candles(input),
-    stocks: () => (supplyService.summary().stocks || []).map(stock => stock.code),
+    stocks: () => supplyService.summary().stocks || [],
+    // 7일 저장 종목은 보관 기간 첫 날부터만 미리 받는다(supply-prune.js와 같은 계산).
+    since: () => require('./supply-prune').retentionStart({ today: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10), openDate: day => tradingSession.openDate(day) }),
     openDate: date => tradingSession.openDate(date), log: message => fileLog(message)
 });
 app.get('/api/ls-stock-futures/chart', async (req, res) => {
@@ -602,7 +617,7 @@ app.get('/api/supply/watchlist', (req, res) => {
     catch (error) { res.status(error.status || 500).json({ success: false, error: error.message }); }
 });
 app.put('/api/supply/watchlist', async (req, res) => {
-    try { res.json(await supplyService.configure(req.body.codes, req.body.revision)); }
+    try { res.json(await supplyService.configure(req.body.codes, req.body.revision, req.body.keep, req.body.themes)); }
     catch (error) { res.status(error.status || 502).json({ success: false, error: error.message }); }
 });
 app.get('/api/supply/chart', async (req, res) => {
@@ -611,6 +626,17 @@ app.get('/api/supply/chart', async (req, res) => {
 });
 app.get('/api/supply/candles', async (req, res) => {
     try { res.set('Cache-Control', 'no-store').json(await supplyService.candles(req.query)); }
+    catch (error) { res.status(error.status || 502).json({ success: false, error: error.message }); }
+});
+// 체결강도 카드(2026-12-07, docs/STRENGTH_CHART.md): 키움만 쓴다(기본 앱키). 일봉 ka10047 · 분봉 ka10046 · 장중 등록 종목 ka10095. 분봉 파일은 오라클에서만 저장한다(로컬은 STRENGTH_STORE=on일 때만).
+// http는 axios 기본 인스턴스라 키움 관문(앱키 · api-id별 한도)을 지난다.
+const strengthService = require('./strength-service').createStrengthService({ http: axios, getToken: () => getAccessToken(),
+    directory: path.join(__dirname, 'data', 'kiwoom-strength'), log: message => fileLog(message),
+    openDate: date => tradingSession.openDate(date),
+    store: process.platform !== 'win32' || /^(on|true|1)$/i.test(String(process.env.STRENGTH_STORE || '').trim()),
+    keepForever: code => { try { const config = supplyService.store.config(); return [...config.stocks, ...config.archive].some(stock => stock.code === code && stock.keep); } catch { return true; } } });
+app.get('/api/strength/chart', async (req, res) => {
+    try { res.set('Cache-Control', 'no-store').json(await strengthService.query(req.query)); }
     catch (error) { res.status(error.status || 502).json({ success: false, error: error.message }); }
 });
 app.get('/api/concentration-stocks', async (req, res) => {
@@ -685,8 +711,8 @@ app.get('/api/stock', async (req, res) => {
     // 환경변수에서 다시 가져오기 (매 요청마다 최신값 확인용)
     const appKey = (process.env.KIWOOM_APPKEY || "").trim();
     const secretKey = (process.env.KIWOOM_SECRETKEY || "").trim();
-    const efriendAppKey = (process.env.EFRIEND_APPKEY || "").trim();
-    const efriendSecretKey = (process.env.EFRIEND_SECRETKEY || "").trim();
+    const efriendAppKey = kisAccounts.mainAccount(process.env).appKey;
+    const efriendSecretKey = kisAccounts.mainAccount(process.env).secretKey;
     const efriendDomain = (process.env.EFRIEND_DOMAIN || "").trim();
 
     try {
@@ -3106,46 +3132,65 @@ async function getAccessToken() {
 }
 
 // eFriend 토큰 캐싱을 위한 전역 변수
-let efriendCachedToken = null;
-let efriendTokenExpiryTime = 0;
-let efriendTokenRequest = null;
-// KIS token on disk (data/kis-token): a restart reuses it instead of issuing again (KIS limits reissuing).
-// Tied to the domain and app key; read once at startup so a token rejected later is never read back.
-const kisTokenFile = path.join(__dirname, 'data', 'kis-token', 'token.json');
+// 한투 토큰은 앱키(계좌)마다 따로다(2026-12-07: 종목수급 전용 계좌 추가). 앱키별로 { token, expires, issuedAt, request, fileRead }를 둔다.
+// KIS token on disk (data/kis-token/token-<소유자>.json): a restart reuses it instead of issuing again (KIS limits reissuing).
+// Tied to the domain and app key; read once per key at startup so a token rejected later is never read back.
+// 기존 계좌(_98)는 예전 token.json을 그대로 쓰고, 다른 계좌는 소유자가 맞을 때만 그 파일을 읽는다.
+const kisTokenDirectory = path.join(__dirname, 'data', 'kis-token');
+const kisLegacyTokenFile = path.join(kisTokenDirectory, 'token.json');
 const kisTokenOwner = (domain, appKey) => crypto.createHash('sha256').update(String(domain) + '|' + String(appKey)).digest('hex').slice(0, 16);
-let kisTokenFileRead = false, efriendTokenIssuedAt = 0;
+// 기존 계좌(_98)는 예전과 같은 token.json에 저장한다(예약 작업 · dev 스크립트가 서버와 같은 파일을 읽는다). 다른 계좌는 token-<소유자>.json.
+// (시험에서 이 구간만 떼어 돌릴 때는 kisAccounts가 없어 모두 소유자별 파일이다.)
+const kisMainAppKey = () => typeof kisAccounts === 'undefined' ? '' : kisAccounts.mainAccount(process.env).appKey;
+const kisTokenFile = (domain, appKey) => appKey && appKey === kisMainAppKey() ? kisLegacyTokenFile : path.join(kisTokenDirectory, 'token-' + kisTokenOwner(domain, appKey) + '.json');
+const kisTokens = new Map();
+function kisTokenEntry(domain, appKey) {
+    const key = String(appKey);
+    if (!kisTokens.has(key)) kisTokens.set(key, { domain, token: null, expires: 0, issuedAt: 0, request: null, fileRead: false });
+    return kisTokens.get(key);
+}
 // KIS rejected the cached token (EGW00121 invalid, EGW00123 expired): drop it so the next call issues a new one.
 // A token issued within the last minute is kept, so two servers sharing the app key cannot loop.
-function invalidateKisToken() {
-    if (!efriendCachedToken || Date.now() - efriendTokenIssuedAt < 60000) return false;
-    try { if (JSON.parse(fs.readFileSync(kisTokenFile, 'utf8')).token === efriendCachedToken) fs.rmSync(kisTokenFile, { force: true }); } catch {}
-    efriendCachedToken = null; efriendTokenExpiryTime = 0; return true;
+// appKey를 주면 그 계좌 토큰만, 안 주면 모두 대상이다.
+function invalidateKisToken(appKey) {
+    let dropped = false;
+    for (const [key, entry] of kisTokens) {
+        if (appKey && String(appKey) !== key) continue;
+        if (!entry.token || Date.now() - entry.issuedAt < 60000) continue;
+        for (const file of [kisTokenFile(entry.domain, key), kisLegacyTokenFile]) {
+            try { if (JSON.parse(fs.readFileSync(file, 'utf8')).token === entry.token) fs.rmSync(file, { force: true }); } catch {}
+        }
+        entry.token = null; entry.expires = 0; dropped = true;
+    }
+    return dropped;
 }
-
 function getEfriendAccessToken(domain, appKey, secretKey) {
-    if (efriendCachedToken && Date.now() < efriendTokenExpiryTime - 300000) return Promise.resolve(efriendCachedToken);
-    if (!kisTokenFileRead) {
-        kisTokenFileRead = true;
-        try {
-            const saved = JSON.parse(fs.readFileSync(kisTokenFile, 'utf8'));
-            if (saved.owner === kisTokenOwner(domain, appKey) && typeof saved.token === 'string' && saved.token && saved.expires > Date.now() + 300000) {
-                efriendCachedToken = saved.token; efriendTokenExpiryTime = saved.expires; efriendTokenIssuedAt = Number(saved.issuedAt) || 0;
-                return Promise.resolve(efriendCachedToken);
-            }
-        } catch {}
+    const entry = kisTokenEntry(domain, appKey);
+    if (entry.token && Date.now() < entry.expires - 300000) return Promise.resolve(entry.token);
+    if (!entry.fileRead) {
+        entry.fileRead = true;
+        for (const file of [kisTokenFile(domain, appKey), kisLegacyTokenFile]) {
+            try {
+                const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+                if (saved.owner === kisTokenOwner(domain, appKey) && typeof saved.token === 'string' && saved.token && saved.expires > Date.now() + 300000) {
+                    entry.token = saved.token; entry.expires = saved.expires; entry.issuedAt = Number(saved.issuedAt) || 0;
+                    return Promise.resolve(entry.token);
+                }
+            } catch {}
+        }
     }
     // Background collectors and browser queries may authenticate at the same startup instant.
-    if (!efriendTokenRequest) efriendTokenRequest = requestEfriendAccessToken(domain, appKey, secretKey)
-        .finally(() => { efriendTokenRequest = null; });
-    return efriendTokenRequest;
+    if (!entry.request) entry.request = requestEfriendAccessToken(domain, appKey, secretKey, entry)
+        .finally(() => { entry.request = null; });
+    return entry.request;
 }
 
 /**
  * 한국투자증권(eFriend) Access Token 발급
  */
-async function requestEfriendAccessToken(domain, appKey, secretKey) {
-    if (efriendCachedToken && Date.now() < (efriendTokenExpiryTime - 300000)) {
-        return efriendCachedToken;
+async function requestEfriendAccessToken(domain, appKey, secretKey, entry) {
+    if (entry.token && Date.now() < (entry.expires - 300000)) {
+        return entry.token;
     }
 
     fileLog("eFriend 새로운 Access Token 발급 시도...");
@@ -3168,13 +3213,14 @@ async function requestEfriendAccessToken(domain, appKey, secretKey) {
         const token = response.data.access_token;
         if (token) {
             const expiresIn = response.data.expires_in || 86400; // 초 단위
-            efriendCachedToken = token;
-            efriendTokenExpiryTime = Date.now() + (expiresIn * 1000);
-            efriendTokenIssuedAt = Date.now();
+            entry.token = token;
+            entry.expires = Date.now() + (expiresIn * 1000);
+            entry.issuedAt = Date.now();
             try {
-                fs.mkdirSync(path.dirname(kisTokenFile), { recursive: true });
-                fs.writeFileSync(kisTokenFile + '.tmp', JSON.stringify({ owner: kisTokenOwner(domain, appKey), token, expires: efriendTokenExpiryTime, issuedAt: efriendTokenIssuedAt }), { mode: 0o600 });
-                fs.renameSync(kisTokenFile + '.tmp', kisTokenFile);
+                const file = kisTokenFile(domain, appKey);
+                fs.mkdirSync(path.dirname(file), { recursive: true });
+                fs.writeFileSync(file + '.tmp', JSON.stringify({ owner: kisTokenOwner(domain, appKey), token, expires: entry.expires, issuedAt: entry.issuedAt }), { mode: 0o600 });
+                fs.renameSync(file + '.tmp', file);
             } catch {}
             fileLog(`eFriend 토큰 발급 완료`);
             return token;
@@ -3191,6 +3237,7 @@ async function requestEfriendAccessToken(domain, appKey, secretKey) {
 
 app.listen(PORT, async () => {
     fileLog(brokerCalls.startupLine());
+    for (const line of kisAccounts.accountLines(process.env)) fileLog(line);
     tradingSession.start();await tradingSession.refresh();
     // VI 모니터 · 장운영 알림: 켜진 서버(기본 오라클)만 연결한다. 시작할 때 어느 쪽인지 server_debug에 남긴다.
     for (const line of viAlertsStartupLines()) fileLog(line);
@@ -3213,11 +3260,32 @@ app.listen(PORT, async () => {
     backgroundRefreshService.start();
     concentrationChartService.startStockDirectorySchedule();
     lsHistoryPrefetch.start();
+    // 등록 종목(최대 80)의 쏠림율 원본 1분봉(새벽) · 체결강도 분봉(밤)을 화면을 열지 않아도 저장한다(supply-collect.js).
+    // 장중에는 등록 종목의 체결강도를 ka10095 한 번으로 매분 받는다(strength-service.js tick).
+    setInterval(() => void strengthService.tick(() => supplyService.store.config().stocks.map(stock => stock.code)), 2000).unref();
+    const supplyCollector = require('./supply-collect').createSupplyCollector({ stocks: () => supplyService.store.config().stocks,
+        strength: strengthService, candles: (code, day) => concentrationChartService.collectMinuteDay(code, day),
+        openDate: day => tradingSession.openDate(day), log: message => fileLog(message) });
+    const collectSupplyFiles = () => supplyCollector.tick().catch(error => fileLog('[등록 종목 수집] 실패: ' + error.message));
+    collectSupplyFiles(); setInterval(collectSupplyFiles, 60000).unref();
     }
     // Keep the daily archive current even when no chart is open.
     const refreshVolatilityArchive = () => Promise.allSettled([volatilityService.query('all'), sentimentService.query('all')]).then(results => results.forEach(result => { if (result.status === 'rejected') console.warn('[Risk] Archive refresh failed:', result.reason.message); }));
     refreshVolatilityArchive();
     setInterval(refreshVolatilityArchive, 60 * 60 * 1000).unref();
+    // 종목수급 · 종목선물수급 · 쏠림율 원본(키움 분봉 · LS 거래대금) · 체결강도 7거래일 순환 정리(2026-12-07, supply-prune.js): 파일을 지우는 일이라 ERASE_DATA_AFTER_7DAYS=on인 서버에서만 한다(기본 꺼짐).
+    // 07:00 뒤 하루 한 번, 오늘 포함 7거래일 밖의 분 파일을 지운다(계속 저장 종목 제외). 지운 뒤에는 차트 변경 번호를 바로 갱신한다.
+    if (/^(on|true|1)$/i.test(String(process.env.ERASE_DATA_AFTER_7DAYS || '').trim())) {
+        const { pruneSupplyFiles, createSupplyPruner } = require('./supply-prune');
+        const pruneCheck = createSupplyPruner({ markerFile: path.join(__dirname, 'data', 'supply', 'prune-marker.json'), log: message => fileLog(message), run: () => {
+            const config = supplyService.store.config();
+            const result = pruneSupplyFiles({ dataDirectory: path.join(__dirname, 'data'), stocks: [...config.stocks, ...config.archive],
+                openDate: day => tradingSession.openDate(day), log: message => fileLog(message) });
+            if (result.removed.length) try { chartRevisions.forget(result.removed.filter(file => /^(kiwoom-minute|ls-turnover)\//.test(file))); chartRevisions.check(); } catch {}
+            return result;
+        } });
+        pruneCheck(); setInterval(pruneCheck, 60000).unref();
+    }
     console.log("\n" + "=".repeat(50));
     console.log(`🚀 서버 구동 완료! (VERSION: SET EXTREMES)`);
     console.log(`링크: http://localhost:${PORT}`);

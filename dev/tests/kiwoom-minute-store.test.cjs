@@ -178,3 +178,14 @@ test('쏠림율 1분봉 이어 보기 커서는 날짜라, 같은 커서로 다�
     const restarted = await make().query({ code: '005930', mode: 'minute', interval: 1, cursor: first.cursor }, 'other-owner');
     assert.deepEqual(days(restarted), days(second), '서버를 다시 켜도 같은 쪽(만료 410 없음)');
 });
+
+test('야간 수집: 화면을 열지 않아도 종목과 업종 지수의 끝난 하루를 저장하고, 있으면 키움을 부르지 않으며, 행이 없으면 저장하지 않는다', async t => {
+    const dir = tempDir(t), store = createKiwoomMinuteStore({ directory: dir }), calls = [];
+    const api = concentration(store, calls);
+    assert.equal(await api.collectMinuteDay('005930', '20261006'), 'saved');
+    assert.deepEqual(files(dir), ['001/2026-10-06.json.gz', '005930_AL/2026-10-06.json.gz']);
+    assert.equal(calls.length, 2);
+    assert.equal(await api.collectMinuteDay('005930', '20261006'), 'exists');
+    assert.equal(calls.length, 2);
+    assert.equal(await api.collectMinuteDay('005930', '20260930'), 'empty');
+});

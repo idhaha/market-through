@@ -63,7 +63,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         await page.goto(`http://127.0.0.1:${port}/short-stoploss.html`);
         await page.waitForSelector('#lotsTable tbody tr.pick');
         assert.equal(await page.locator('#lotsTable tbody tr.pick').count(), 2);
-        assert.equal(await page.textContent('#acct'), '3699-5772-11', '계좌 문구에 앱키 등록 없음 · 상품코드까지');
+        assert.equal(await page.textContent('#acct'), '3699-5772', '계좌 문구는 앞 8자리(2026-12-06)');
         assert.ok((await page.$$eval('.acct-tag', t => t.map(x => x.textContent))).every(x => x === '3699-5772'), '계좌가 하나여도 계좌 앞 8자리 표시(2026-11-24)');
         assert.equal(await page.locator('#lotsTable tbody tr').nth(1).locator('.pill.none').count(), 1, '흥아해운 NXT 비대상 표시');
         assert.deepEqual(await page.$$eval('#ticks option', o => [o[0].textContent, o.at(-1).textContent]), ['+10틱', '+1틱']);

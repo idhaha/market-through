@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
+const { MAX_STOCKS, MAX_KEEP } = require('../../supply-limits');
 
 (async () => {
     const browser = await chromium.launch({ headless: true, channel: 'msedge' });
@@ -18,7 +19,7 @@ const { chromium } = require('playwright');
                 return fillRect.apply(this, args);
             };
         });
-        const errors = [], calls = [];
+        const errors = [], calls = [], puts = [];
         page.on('pageerror', error => errors.push(error.message));
         const names = { '005930': '삼성전자', '000660': 'SK하이닉스', '035420': 'NAVER테스트종목', '035720': '카카오', '005380': '현대차', '051910': 'LG화학' };
         let config = { success: true, revision: 1, collecting: true, stocks: ['005930', '000660'].map(code => ({ code, name: names[code], added_at: 1 })),
@@ -33,11 +34,11 @@ const { chromium } = require('playwright');
             if (url.pathname === '/style.css') return route.fulfill({ contentType: 'text/css', body: fs.readFileSync('public/style.css', 'utf8') });
             if (url.pathname === '/api/supply/watchlist') {
                 if (route.request().method() === 'PUT') {
-                    const data = route.request().postDataJSON(); assert.equal(data.revision, config.revision); assert.ok(data.codes.length <= 5);
-                    config = { ...config, revision: config.revision + 1, stocks: data.codes.map(code => ({ code, name: names[code], added_at: 1 })) };
+                    const data = route.request().postDataJSON(); assert.equal(data.revision, config.revision); assert.ok(data.codes.length <= MAX_STOCKS); assert.ok(data.keep.length <= MAX_KEEP && data.keep.every(code => data.codes.includes(code)), '계속 저장은 등록 종목 안에서 5개까지'); puts.push(data);
+                    config = { ...config, revision: config.revision + 1, stocks: data.codes.map(code => ({ code, name: names[code], added_at: 1, keep: data.keep.includes(code), theme: data.themes && code in data.themes ? data.themes[code] : config.stocks.find(s => s.code === code)?.theme })) };
                     config.archive = [...new Map([...config.archive, ...config.stocks].map(s => [s.code, s])).values()];
                 }
-                return route.fulfill({ json: config });
+                return route.fulfill({ json: { ...config, limits: { max_stocks: MAX_STOCKS, max_keep: MAX_KEEP } } });
             }
             if (url.pathname === '/api/concentration-stock') {
                 const code = url.searchParams.get('q');
@@ -68,6 +69,7 @@ const { chromium } = require('playwright');
         await page.addScriptTag({path:'public/rank-chart-axis.js'});
         await page.addScriptTag({path:'public/rank-connection-status.js'});
         await page.evaluate(() => { window.supplyTimers = []; }); // Ignore the shared connection-status refresh timer.
+        await page.addScriptTag({ path: 'public/rank-table-sort.js' });
         await page.addScriptTag({ content: fs.readFileSync('public/rank-supply-chart.js', 'utf8') });
         const panel = page.locator('#rankCombinedSupplyChartPanel');
         await page.waitForFunction(() => document.querySelector('#rankCombinedSupplyChartPanel .rank-adr-status').textContent.includes('일별 순매수'));
@@ -161,8 +163,8 @@ const { chromium } = require('playwright');
         assert.equal(await picker.evaluate(el => el.open && el.matches(':modal')), true);
         // The picker is a roomy dialog in the middle of the window, above every card.
         const over = await picker.evaluate(el => { const p = el.getBoundingClientRect(); return { center: Math.round(p.left + p.width / 2 - innerWidth / 2), middle: Math.abs(p.top + p.height / 2 - innerHeight / 2) < 2, width: Math.round(p.width) }; });
-        assert.deepEqual(over, { center: 0, middle: true, width: 640 }, JSON.stringify(over));
-        const add = async code => { await picker.locator('input').fill(code); await picker.locator('form').getByRole('button', { name: '추가', exact: true }).click(); };
+        assert.deepEqual(over, { center: 0, middle: true, width: 880 }, JSON.stringify(over)); // 80종목을 다루려고 640 → 880(2026-12-07)
+        const add = async code => { await picker.locator('input[role="combobox"]').fill(code); await picker.locator('form').getByRole('button', { name: '추가', exact: true }).click(); };
         await add('005930'); await page.waitForFunction(() => document.querySelector('.supply-stock-dialog [role="status"]').textContent.includes('이미 지정'));
         const search = picker.getByRole('combobox'); await search.fill('검색');
         await picker.getByRole('option').last().waitFor();
@@ -184,7 +186,7 @@ const { chromium } = require('playwright');
         await page.waitForFunction(() => document.querySelector('.supply-stock-dialog [role="status"]').textContent.includes('추가했습니다'));
         assert.equal(config.stocks.at(-1).code, '035420', 'Enter adds the highlighted suggestion');
         // 고른 뒤에도 창은 열려 있고 검색칸 · 자동완성은 비워진다(2026-11-25).
-        assert.deepEqual(await picker.evaluate(el => ({ open: el.open, value: el.querySelector('input').value, list: el.querySelector('[role="listbox"]').hidden, focused: document.activeElement === el.querySelector('input') })),
+        assert.deepEqual(await picker.evaluate(el => ({ open: el.open, value: el.querySelector('input[role="combobox"]').value, list: el.querySelector('[role="listbox"]').hidden, focused: document.activeElement === el.querySelector('input[role="combobox"]') })),
             { open: true, value: '', list: true, focused: true }, 'Adding from the suggestions keeps the picker open');
         assert.ok(await picker.locator('.supply-picker-stocks').textContent().then(text => text.includes('035420')), 'The added stock shows in the picker list');
         assert.equal(calls.filter(c => c.path === '/api/concentration-stock' && c.params.get('q') === '검색').length, 0);
@@ -193,8 +195,73 @@ const { chromium } = require('playwright');
         await page.waitForFunction(() => document.querySelector('.supply-stock-dialog [role="status"]').textContent.includes('카카오 추가했습니다'));
         assert.equal(await picker.evaluate(el => el.open), true, 'A mouse click on a suggestion keeps the picker open');
         assert.equal(config.stocks.length, 4, 'Each add saves immediately without a separate save step');
-        await add('005380'); await page.waitForFunction(() => document.querySelector('.supply-stock-dialog [role="status"]').textContent.includes('최대 5종목'));
-        assert.equal(config.stocks.length, 5);
+        assert.equal(await picker.locator('form input[type="checkbox"]').count(), 0, '추가 칸에는 저장 기간 선택이 없다');
+        await add('005380'); await page.waitForFunction(text => document.querySelector('.supply-picker-count').textContent.includes(text), '등록 5/' + MAX_STOCKS);
+        assert.deepEqual(puts.at(-1).keep, [], '새로 넣는 종목은 7일 저장이다');
+        await picker.getByLabel(/현대차 계속 저장/).check(); await page.waitForFunction(() => document.querySelector('.supply-picker-count').textContent.includes('계속 저장 1/'));
+        assert.ok((await picker.locator('.supply-picker-stocks tr', { hasText: '005380' }).locator('.supply-picker-kind').textContent()).includes('계속 저장'));
+        assert.ok((await picker.locator('.supply-picker-stocks tr', { hasText: '005930' }).locator('.supply-picker-kind').textContent()).includes('7일 저장'));
+        assert.equal(config.stocks.length, 5, '등록 상한이 5보다 커서 5종목째도 들어간다(2026-12-07)');
+        assert.ok((await picker.locator('.supply-picker-count').textContent()).includes('등록 5/' + MAX_STOCKS + ' · 계속 저장 1/' + MAX_KEEP + ' · 7일 저장 4'));
+        // 계속 저장: 체크하면 keep에 실려 저장되고 카운터가 바뀐다. 해제는 확인을 묻고, 거절하면 그대로다.
+        await picker.getByLabel('삼성전자 계속 저장').check(); await page.waitForFunction(text => document.querySelector('.supply-picker-count').textContent.includes(text), '계속 저장 2/' + MAX_KEEP);
+        assert.deepEqual(puts.at(-1).keep, ['005380', '005930']); assert.equal(config.stocks.find(s => s.code === '005930').keep, true);
+        const putsBefore = puts.length; page.once('dialog', dialog => { assert.match(dialog.message(), /계속 저장에서 해제/); dialog.dismiss(); });
+        await picker.getByLabel('삼성전자 계속 저장').click(); await page.waitForTimeout(200);
+        assert.equal(puts.length, putsBefore, '해제 확인을 거절하면 저장하지 않는다'); assert.equal(await picker.getByLabel('삼성전자 계속 저장').isChecked(), true);
+        page.once('dialog', dialog => dialog.accept());
+        await picker.getByLabel('삼성전자 계속 저장').uncheck(); await page.waitForFunction(text => document.querySelector('.supply-picker-count').textContent.includes(text), '계속 저장 1/' + MAX_KEEP);
+        assert.deepEqual(puts.at(-1).keep, ['005380']);
+        // 거르기로 목록이 비어도 열 폭은 그대로다(2026-12-07).
+        const widths = () => picker.evaluate(el => [...el.querySelectorAll('.supply-picker-table th')].map(th => Math.round(th.getBoundingClientRect().width)));
+        const full = await widths();
+        await picker.locator('.supply-picker-filter').fill('없는종목'); assert.deepEqual(await widths(), full, '빈 목록에서도 열 폭 유지'); await picker.locator('.supply-picker-filter').fill('');
+        // 테마 입력: 저장되고 다음 칸 입력 중 목록이 다시 그려지지 않는다.
+        await picker.getByLabel('삼성전자 테마').fill('반도체'); await picker.getByLabel('삼성전자 테마').press('Enter');
+        await page.waitForFunction(() => document.querySelector('.supply-stock-dialog [role="status"]').textContent.includes('테마를 저장했습니다'));
+        assert.deepEqual(puts.at(-1).themes, { '005930': '반도체' });
+        await picker.getByLabel('현대차 테마').fill('자동차'); await page.evaluate(() => window.refreshRankCombinedSupplyChart());
+        assert.equal(await picker.getByLabel('현대차 테마').inputValue(), '자동차', '자동 갱신이 와도 입력 중인 글자가 남는다');
+        await picker.getByLabel('현대차 테마').press('Enter'); await page.waitForFunction(() => document.querySelector('.supply-stock-dialog [role="status"]').textContent.includes('현대차 테마'));
+        // 열 정렬: 내림차순 → 오름차순 → 등록 순서(거래대금 순위와 같음). 테마가 빈 종목은 뒤로.
+        const order = () => picker.evaluate(el => [...el.querySelectorAll('.supply-picker-stocks .code')].map(td => td.textContent));
+        const registered = await order(), codeHead = picker.locator('th.code button');
+        await codeHead.click(); assert.deepEqual(await order(), [...registered].sort().reverse());
+        await codeHead.click(); assert.deepEqual(await order(), [...registered].sort());
+        await codeHead.click(); assert.deepEqual(await order(), registered);
+        await picker.locator('th.theme button').click(); assert.deepEqual((await order()).slice(0, 2), ['005380', '005930'], '자동차 · 반도체 순(내림차순)');
+        await picker.locator('th.theme button').click(); await picker.locator('th.theme button').click();
+        assert.equal(await picker.locator('th.num button, th.act button').count(), 0);
+        // 순서 바꾸기: ▲▼와 끌기는 저장되고 카드 선택 목록에도 반영된다. 정렬 · 거르기 중에는 막는다.
+        const saved = () => config.stocks.map(stock => stock.code);
+        const dialog = 'dialog[aria-labelledby="rankCombinedSupplyChartPanelPickerTitle"] ';
+        const settled = codes => page.waitForFunction(({ text, dialog }) => [...document.querySelectorAll(dialog + '.supply-picker-stocks .code')].map(td => td.textContent).join() === text
+            && !document.querySelector(dialog + '[data-move="down"]').disabled, { text: codes.join(), dialog });
+        const start = saved(), swapped = [start[1], start[0], ...start.slice(2)];
+        await picker.locator('tr[data-code="' + start[1] + '"] [data-move="up"]').click(); await settled(swapped);
+        assert.deepEqual(saved(), swapped);
+        assert.equal(await picker.locator('tr[data-code="' + start[1] + '"] [data-move="up"]').isDisabled(), true, '맨 위는 ▲를 끈다');
+        await picker.locator('tr[data-code="' + start[1] + '"] [data-move="down"]').click(); await settled(start);
+        const last = start.at(-1), dragged = [last, ...start.slice(0, -1)];
+        await picker.locator('tr[data-code="' + last + '"] .supply-picker-handle').dragTo(picker.locator('tr[data-code="' + start[0] + '"]'), { targetPosition: { x: 200, y: 4 } });
+        await settled(dragged); assert.deepEqual(saved(), dragged, '끌어서 맨 위로');
+        assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#rankCombinedSupplyChartPanel .supply-stock-select option')].map(o => o.value).filter(Boolean).slice(0, 5)), dragged.slice(0, 5));
+        await picker.locator('tr[data-code="' + dragged[0] + '"] .supply-picker-handle').dragTo(picker.locator('tr[data-code="' + dragged.at(-1) + '"]'), { targetPosition: { x: 200, y: 30 } });
+        await settled(start); assert.deepEqual(saved(), start, '끌어서 맨 아래로');
+        await picker.locator('th.code button').click();
+        assert.equal(await picker.locator('.supply-picker-stocks [data-move]:not(:disabled)').count(), 0, '정렬 중에는 못 바꾼다');
+        await picker.locator('th.code button').click(); await picker.locator('th.code button').click();
+        assert.ok(await picker.locator('.supply-picker-stocks [data-move]:not(:disabled)').count() > 0);
+        await picker.locator('.supply-picker-filter').fill('삼성');
+        assert.equal(await picker.locator('.supply-picker-stocks [data-move]:not(:disabled)').count(), 0, '거르기 중에는 못 바꾼다');
+        await picker.locator('.supply-picker-filter').fill('');
+        // 저장 기간으로 거르기
+        await picker.getByRole('button', { name: '계속 저장', exact: true }).click();
+        assert.equal(await picker.locator('.supply-picker-stocks tr').count(), 1, '계속 저장만 보면 1종목'); assert.equal(await picker.getByRole('button', { name: '계속 저장', exact: true }).getAttribute('aria-pressed'), 'true');
+        await picker.getByRole('button', { name: '7일 저장', exact: true }).click();
+        assert.equal(await picker.locator('.supply-picker-stocks tr').count(), 4, '7일 저장만 보면 나머지 4종목');
+        await picker.getByRole('button', { name: '전체', exact: true }).click();
+        assert.equal(await picker.locator('.supply-picker-stocks tr').count(), 5);
         await picker.getByRole('button', { name: '닫기', exact: true }).click();
         assert.equal(await picker.evaluate(el => el.open), false);
         const longButton = panel.locator('.supply-stock-select option[value="035420"]');
@@ -202,7 +269,7 @@ const { chromium } = require('playwright');
         assert.ok((await longButton.getAttribute('title')).includes(names['035420']));
         assert.equal(await panel.locator('.supply-stock-select option[value]:not([value=""])').count(), 5);
         await panel.getByRole('button', { name: '+ 종목 추가', exact: true }).click();
-        assert.equal(await picker.locator('button[type="submit"]').isDisabled(), true);
+        assert.equal(await picker.locator('button[type="submit"]').isDisabled(), false, '5종목이어도 추가 버튼은 켜져 있다(상한 MAX_STOCKS)');
         await picker.getByRole('button', { name: '닫기', exact: true }).click();
         await panel.getByRole('button', { name: '+ 종목 추가', exact: true }).click();
         await picker.getByRole('button', { name: '삼성전자 수집 제외', exact: true }).click();
@@ -227,6 +294,24 @@ const { chromium } = require('playwright');
         await picker.screenshot({ path: path.join(output, 'rank-supply-popup.png') });
         await picker.press('Escape');
         assert.equal(await picker.evaluate(el => el.open), false);
+        // 80종목(상한)을 등록한 모습: 창이 화면 안에 들어오고 목록만 스크롤되며 머리줄이 보인다.
+        const saved80 = config;
+        config = { ...config, stocks: Array.from({ length: MAX_STOCKS }, (_, i) => ({ code: String(100000 + i), name: '시험종목' + (i + 1), added_at: 1, keep: i < MAX_KEEP })) };
+        config.archive = [...new Map([...saved80.archive, ...config.stocks].map(stock => [stock.code, stock])).values()]; // 보관 목록의 삼성전자(선택 중)는 그대로 둔다
+        await page.evaluate(() => document.dispatchEvent(new Event('rank-supply-watchlist')));
+        await page.waitForFunction(count => document.querySelectorAll('#rankCombinedSupplyChartPanel .supply-stock-select option[value]:not([value=""])').length >= count, MAX_STOCKS);
+        await panel.getByRole('button', { name: '+ 종목 추가', exact: true }).click();
+        const fit = await picker.evaluate(el => { const box = el.getBoundingClientRect(), list = el.querySelector('.supply-picker-scroll'), head = el.querySelector('.supply-picker-table th').getBoundingClientRect(); list.scrollTop = list.scrollHeight; const headAfter = el.querySelector('.supply-picker-table th').getBoundingClientRect();
+            return { inside: box.top >= 0 && box.bottom <= innerHeight, scrolls: list.scrollHeight > list.clientHeight, rows: el.querySelectorAll('.supply-picker-stocks tr').length, headStays: Math.abs(headAfter.top - head.top) < 1 }; });
+        assert.deepEqual(fit, { inside: true, scrolls: true, rows: MAX_STOCKS, headStays: true }, JSON.stringify(fit));
+        assert.ok((await picker.locator('.supply-picker-count').textContent()).includes('등록 ' + MAX_STOCKS + '/' + MAX_STOCKS + ' · 계속 저장 ' + MAX_KEEP + '/' + MAX_KEEP));
+        assert.equal(await picker.locator('button[type="submit"]').isDisabled(), true, '등록이 가득 차면 추가할 수 없다');
+        await picker.locator('.supply-picker-filter').fill('시험종목7'); assert.equal(await picker.locator('.supply-picker-stocks tr').count(), 11, '이름으로 거르면 시험종목7, 70~79');
+        await picker.screenshot({ path: path.join(path.resolve('dev/output'), 'rank-supply-popup-max.png') });
+        await picker.press('Escape');
+        config = saved80;
+        await page.evaluate(() => document.dispatchEvent(new Event('rank-supply-watchlist')));
+        await page.waitForFunction(() => document.querySelectorAll('#rankCombinedSupplyChartPanel .supply-stock-select option[value]:not([value=""])').length < 10); // 복원: 80종목 목록이 사라질 때까지
         emptyFlow = true;
         await panel.getByRole('button', { name: '캔들차트', exact: true }).click(); // Preserve this folded state even without flow records.
         await page.evaluate(() => { window.priceCandles = 0; });
@@ -235,7 +320,8 @@ const { chromium } = require('playwright');
         assert.equal(await panel.locator('.rank-adr-candle-area').isVisible(), false);
         // No re-read of the status here: the shared history mode starts loading the older session right after this render
         // (catchUpVisibleHistory), so the text may already be '과거 수급 조회 중…'. The wait above saw the message.
-        assert.ok((await panel.locator('[data-series="foreign"] output').textContent()).includes('미제공'));
+        // 같은 이유로 한 번 읽지 않고 기다린다(과거 조회 중에는 값 칸이 잠깐 '—'다, 2026-12-07 재현).
+        await page.waitForFunction(() => document.querySelector('#rankCombinedSupplyChartPanel [data-series="foreign"] output').textContent.includes('미제공'));
         // Minute history was already opened earlier, so the shared history mode reads the older session (prices only) by itself.
         await page.waitForFunction(() => document.querySelector('#rankCombinedSupplyChartPanel [data-action="more"]').disabled
             && !document.querySelector('#rankCombinedSupplyChartPanel .rank-adr-status').textContent.includes('조회 중'));

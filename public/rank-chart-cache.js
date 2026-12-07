@@ -229,7 +229,7 @@
     window.RankChartCache={fetch:request,invalidateIdentity,ttl:TTL};
     const refreshers={
         '/api/concentration-chart':'refreshConcentrationChart','/api/ls-concentration-chart':'refreshLsConcentrationChart',
-        '/api/turnover/chart':'refreshRankTurnoverChart','/api/ls-turnover/chart':'refreshRankLsTurnoverChart',
+        '/api/turnover/chart':'refreshRankTurnoverChart','/api/strength/chart':'refreshRankStrengthChart','/api/ls-turnover/chart':'refreshRankLsTurnoverChart',
         '/api/supply/chart':'refreshRankSupplyChart','/api/kis-supply/chart':'refreshRankKisSupplyChart','/api/ls-stock-futures/chart':'refreshRankFuturesSupplyChart',
         // 시장 수급 카드(위 · 아래 두 장)는 현물 키움 · 선물 한투/LS · 일봉 LS를 섞어 쓴다. 어느 경로가 바뀌어도 두 장을 다시 받는다(2026-11-22:
         // 예전엔 없어진 단독 · 통합 카드 함수로 연결돼 있어, 서버 과거 자료가 바뀌어도 지금 카드가 새로 받지 않았다).

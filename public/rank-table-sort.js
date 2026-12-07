@@ -8,7 +8,7 @@
     const tableIds = ['transactionTable', 'stockTable', 'efriendStockTable'];
     // Numbers such as "+2.35%", "-1.20%", "1,234" and "38%" sort as numbers; '-' and empty cells go last.
     function cellValue(row, index) {
-        const text = (row.cells[index]?.textContent || '').trim();
+        const cell = row.cells[index], text = (cell?.dataset.sortValue ?? cell?.textContent ?? '').trim();
         if (!text || text === '-' || text === '—') return null;
         const compact = text.replace(/[\s,%원개]/g, '');
         return /^[-+]?\d+(\.\d+)?$/.test(compact) ? Number(compact) : text;
@@ -20,7 +20,7 @@
         let sort = null, applying = false;
         const buttons = [];
         [...head.cells].forEach((th, index) => {
-            if (index === 0) return;
+            if (index === 0 || th.dataset.noSort !== undefined) return;
             const button = document.createElement('button');
             button.type = 'button'; button.className = 'rank-sort-button';
             button.append(...th.childNodes);
@@ -62,6 +62,6 @@
         paint(); apply();
     }
     function initialize() { for (const id of tableIds) { const table = document.getElementById(id); if (table) setup(table); } }
-    window.RankTableSort = { initialize };
+    window.RankTableSort = { initialize, setup };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialize, { once: true }); else initialize();
 })();

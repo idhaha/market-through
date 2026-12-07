@@ -3,7 +3,7 @@
     const cardSources = [
         ['#rankTestMarketSupplyChartPanel','LS(선물 수급·가격)·한투(주간 보완)'], ['#rankTestMarketSupplySecondaryChartPanel','LS(선물 수급·가격)·한투(주간 보완)'],
         ['#rankCombinedSupplyChartPanel','일봉 키움·분봉 한투(수급)·키움(가격)'], ['#rankCombinedTurnoverChartPanel','일봉 키움·분봉 LS(거래대금)·키움(가격)'], ['#combinedConcentrationChartPanel','일봉 키움·분봉 LS(거래대금)·키움(가격)'],
-        ['#rankFuturesSupplyChartPanel', 'LS(수급·연결선물 가격)'],
+        ['#rankFuturesSupplyChartPanel', 'LS(수급·연결선물 가격)'], ['#rankStrengthChartPanel','키움(체결강도·가격)'],
         ['#transactionTable', '키움'], ['#stockTable', '키움'],
         ['#efriendStockTable', '한투'], ['#watchlistTable', '키움'],
         ['#concentrationChartPanel', '키움'],

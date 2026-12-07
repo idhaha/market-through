@@ -152,11 +152,15 @@ function createLsStockFutures({ http, getToken, directory, supply, now = Date.no
         const open = policy()?.openDate?.(dayKey(t));
         return open !== false && ![0, 6].includes(clock.getUTCDay()) && minute >= 525 && minute <= 980;
     }
+    let lastStart = 0;
     async function collect() {
         if (running) return running;
         running = (async () => {
             if (!collectingAt(now())) return;
-            const started = now(), stocks = supply.summary().stocks || [], map = await contracts(), today = dayKey(started), results = [];
+            // 등록이 많으면 한 바퀴가 1분을 넘으므로(시작이 종목마다 1.1초 간격) 계속 저장 종목을 앞에 둔다(2026-12-07). 선물이 있는지는 하루 한 번
+            // 받은 t2522 목록 한 번 조회(map.get)로 판단하며(만기 뒤 낡은 목록은 contracts()가 30분마다 다시 받는다), 없는 종목은 호출하지 않는다.
+            const started = now(), stocks = [...(supply.summary().stocks || [])].sort((a, b) => Number(Boolean(b.keep)) - Number(Boolean(a.keep))), map = await contracts(), today = dayKey(started), results = [];
+            lastStart = started;
             // Stocks overlap (starts spaced by rest()), so five stocks take about 15 s instead of about 55 s.
             await Promise.all(stocks.map(async stock => {
                 const item = map.get(stock.code);
@@ -170,7 +174,7 @@ function createLsStockFutures({ http, getToken, directory, supply, now = Date.no
         return running;
     }
     // collects(): false on servers that leave the 1-minute collection to Oracle (vi-alerts-host.js stockFuturesCollect, 2026-11-12).
-    function start() { if (timer || !collects()) return; timer = setInterval(() => void collect(), 60000); timer.unref?.(); void collect(); }
+    function start() { if (timer || !collects()) return; timer = setInterval(() => { if (now() - lastStart >= 60000) void collect(); }, 10000); timer.unref?.(); void collect(); }
     function stop() { clearInterval(timer); timer = null; }
 
     // ---- minute query: a stored day, today on demand, the previous session on demand (t8463 bgubun 1)

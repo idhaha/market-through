@@ -61,7 +61,8 @@ async function loadStockCodes(http) {
 
 function createLendableService({ http, log = () => {}, now = Date.now,
     sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
-    loadCodes = () => loadStockCodes(http), ttl = 0 } = {}) {
+    loadCodes = () => loadStockCodes(http), ttl = 0, scanEnabled = () => true } = {}) {
+    const SEED_ONLY_INTERVAL_MS = 300000;
     let identity = '';
     let state;
     function reset() {
@@ -172,7 +173,21 @@ function createLendableService({ http, log = () => {}, now = Date.now,
                     } catch (error) { log(`[eFriend] Initial lookup failed: ${error.message}`); }
                 }
             })();
-            current.task = current.seed.then(() => scan(config, current)).finally(() => { current.task = null; });
+            if (scanEnabled()) {
+                current.task = current.seed.then(() => scan(config, current)).finally(() => { current.task = null; });
+            } else {
+                // 건별 스캔을 끈 상태(2026-12-07, 종목수급 순환 수집이 한투 조회 줄을 쓰도록): 일괄 100건만 받아 보이고,
+                // 그 일괄 조회도 SEED_ONLY_INTERVAL_MS(5분)에 한 번만 한다. 건별 조회에서만 보이던 수량 없는 종목은 빠진다.
+                current.task = current.seed.then(() => {
+                    if (current.batchSeed.size) {
+                        current.items = new Map(current.batchSeed);
+                        current.completedAt = now();
+                        current.total = current.checked = current.items.size;
+                        current.errors = 0;
+                        current.retryAt = now() + SEED_ONLY_INTERVAL_MS;
+                    } else current.retryAt = now() + 60000;
+                }).finally(() => { current.task = null; });
+            }
             // Initial display uses the ordinary 100-row query without waiting
             // for thousands of individual lookups.
         }
@@ -180,7 +195,7 @@ function createLendableService({ http, log = () => {}, now = Date.now,
         return [...current.items.values()].map(item => ({ ...item }));
     }
     return { getStocks, query, getStatus: () => ({ total: state.total, checked: state.checked, errors: state.errors,
-        count: state.items.size, running: !!state.task, completedAt: state.completedAt }), waitForIdle: () => state.task };
+        count: state.items.size, running: !!state.task, completedAt: state.completedAt, disabled: !scanEnabled() }), waitForIdle: () => state.task };
 }
 
 // Current price / change rate for the 대주 table (one KIS quote per stock). All KIS REST calls share one queue at

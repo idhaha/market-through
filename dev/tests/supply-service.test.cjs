@@ -335,3 +335,24 @@ test('지난날 분봉 캔들은 base_dt로 그날 끝부터 한 쪽만 받는�
     assert.equal(price.date, '2026-10-16'); assert.deepEqual(price.points.map(p => p.close), [110, 120]);
     assert.equal(price.cursor, '20261015');
 });
+
+test('등록은 MAX_STOCKS종목까지, 계속 저장은 MAX_KEEP종목까지이고 keep을 생략하면 이전 값을 유지한다(2026-12-07)', async t => {
+    const f = fixture(t, async () => ({ data: {}, headers: {} }));
+    const { MAX_STOCKS, MAX_KEEP } = require('../../supply-limits');
+    const codes = Array.from({ length: MAX_STOCKS }, (_, i) => String(i + 1).padStart(6, '0'));
+    let result = await f.service.configure(codes, 0, codes.slice(0, MAX_KEEP));
+    assert.equal(result.stocks.length, MAX_STOCKS);
+    assert.deepEqual(result.limits, { max_stocks: MAX_STOCKS, max_keep: MAX_KEEP }, '화면이 쓰도록 상한을 응답에 싣는다');
+    assert.deepEqual(result.stocks.filter(stock => stock.keep).map(stock => stock.code), codes.slice(0, MAX_KEEP));
+    await assert.rejects(f.service.configure([...codes, '999999'], result.revision), new RegExp('최대 ' + MAX_STOCKS + '종목'));
+    await assert.rejects(f.service.configure(codes, result.revision, codes.slice(0, MAX_KEEP + 1)), new RegExp('계속 저장은 최대 ' + MAX_KEEP + '종목'));
+    await assert.rejects(f.service.configure(codes.slice(0, 3), result.revision, ['999999']), /등록한 종목 안에서/);
+    // keep을 생략하면 이전 계속 저장 표시를 그대로 둔다.
+    result = await f.service.configure(codes.slice(0, 50), result.revision);
+    assert.deepEqual(result.stocks.filter(stock => stock.keep).map(stock => stock.code), codes.slice(0, MAX_KEEP));
+    // 등록에서 뺀 계속 저장 종목은 보관 목록에 keep 표시와 함께 남는다(정리에서 계속 제외하는 근거).
+    result = await f.service.configure(codes.slice(10, 20), result.revision, []);
+    const removed = result.archive.find(stock => stock.code === codes[0]);
+    assert.equal(removed.keep, true, '빼기 전에 계속 저장이던 종목은 보관 목록에서도 계속 저장으로 남는다');
+    assert.equal(result.stocks.some(stock => stock.keep), false);
+});

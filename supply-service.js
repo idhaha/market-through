@@ -1,4 +1,5 @@
 const { createSupplyStore, dayKey, validCode, failure } = require('./supply-store');
+const { MAX_STOCKS, MAX_KEEP } = require('./supply-limits');
 
 function quantity(value) {
     const text = String(value ?? '').replaceAll(',', '').trim();
@@ -83,15 +84,27 @@ function createSupplyService({ directory, http, getToken, resolveStock, now = Da
     }
     function summary() {
         const config = store.config();
-        return { success: true, ...config, market_confirmed: marketConfirmed() };
+        return { success: true, ...config, limits: { max_stocks: MAX_STOCKS, max_keep: MAX_KEEP }, market_confirmed: marketConfirmed() };
     }
-    async function configure(codes, revision) {
-        if (!Array.isArray(codes) || codes.length > 5 || codes.some(code => typeof code !== 'string' || !validCode(code))
-            || new Set(codes).size !== codes.length) throw failure('중복 없이 최대 5종목까지 지정할 수 있습니다.');
+    // keep: 계속 저장할 종목코드 배열(생략하면 이전 값 유지). 이미 등록했던 종목은 이름 조회를 다시 하지 않는다(100종목 일괄 저장이 느려지지 않게).
+    // themes: { 종목코드: 테마 글자 } 바꿀 것만(빈 글자는 지움).
+    async function configure(codes, revision, keep, themes) {
+        if (!Array.isArray(codes) || codes.length > MAX_STOCKS || codes.some(code => typeof code !== 'string' || !validCode(code))
+            || new Set(codes).size !== codes.length) throw failure(`중복 없이 최대 ${MAX_STOCKS}종목까지 지정할 수 있습니다.`);
+        if (keep !== undefined && (!Array.isArray(keep) || keep.some(code => !codes.includes(code)))) throw failure('계속 저장 종목은 등록한 종목 안에서 골라야 합니다.');
+        if (themes !== undefined && (!themes || typeof themes !== 'object' || Array.isArray(themes)
+            || Object.entries(themes).some(([code, theme]) => !codes.includes(code) || typeof theme !== 'string' || theme.length > 60))) throw failure('테마는 등록한 종목에 60자까지 적을 수 있습니다.');
+        const known = new Map(store.config().archive.map(stock => [stock.code, stock]));
         const stocks = [];
-        for (const code of codes) stocks.push(await resolveStock(code));
+        for (const code of codes) {
+            const saved = known.get(code);
+            const stock = saved?.name ? { code, name: saved.name } : await resolveStock(code);
+            stocks.push({ ...stock, ...(keep === undefined ? {} : { keep: keep.includes(code) }),
+                ...(themes && Object.hasOwn(themes, code) ? { theme: themes[code].trim() } : {}) });
+        }
+        const before = store.config().stocks.map(stock => stock.code).sort().join();
         store.configure(stocks, revision);
-        cache.clear();
+        if (before !== [...codes].sort().join()) cache.clear(); // 순서 · 테마 · 저장 기간만 바꾼 저장은 차트 캐시를 비우지 않는다
         return summary();
     }
     // 종목 분봉 수급은 한투 자료(data/kis-supply, broker-stock-supply.js) 한 곳에만 둔다(2026-11-22, 소스는 한 곳).

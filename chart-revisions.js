@@ -28,6 +28,8 @@ const ROUTES = {
     // kiwoom-daily: 지난날 키움 일봉 저장(2026-11-22). 평소엔 지난날 파일이 추가만 되고(.json.gz라 세지 않음), 수정주가로
     // 저장본을 버릴 때만 resets.json이 바뀌어 이 경로들의 브라우저 저장분이 한 번 버려진다.
     '/api/supply/candles': ['kiwoom-minute', 'kiwoom-daily'],
+    // 체결강도 카드(2026-12-07): 지난 거래일 분봉 파일(kiwoom-strength/<종목>/<날짜>.json.gz). 일봉은 저장하지 않고 키움에서 받는다.
+    '/api/strength/chart': ['kiwoom-strength'],
     '/api/risk/volatility': ['volatility'],
     '/api/risk/sentiment': ['volatility'],
     '/api/concentration-chart': ['kiwoom-minute', 'kiwoom-daily'],
@@ -145,7 +147,16 @@ function createChartRevisions({ dataDirectory, directory, now = Date.now, routes
         current = Object.fromEntries(Object.entries(routes).map(([route, list]) => [route, sha(state.id + '|' + list.map(f => `${f}:${state.folders[f]?.n || 0}`).join('|') + (BASIS[route] ? `|${BASIS[route]}` : ''))]));
         return current;
     }
+    // 저장 기한이 지나 지운 파일 가운데 증권사에서 같은 값을 다시 받을 수 있는 것(키움 분봉)은 "지난 자료가 바뀜"으로 세지 않는다.
+    // 이게 없으면 매일 정리 때마다 키움 분봉을 읽는 모든 카드의 브라우저 저장분이 버려진다.
+    function forget(files) {
+        if (!files.length) return;
+        load();
+        for (const file of files) { const [folder, ...rest] = file.split('/'); delete state.folders[folder]?.days?.[rest.join('/')]; }
+        try { save(); } catch (error) { log(`[ChartRevisions] save: ${error.message}`); }
+    }
     return {
+        forget,
         check,
         routeOf: pathname => Object.hasOwn(routes, pathname) ? pathname : null,
         revisionOf: pathname => Object.hasOwn(routes, pathname) ? check()[pathname] : null

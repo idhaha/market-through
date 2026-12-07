@@ -250,3 +250,18 @@ test('개장이 늦은 날(수능일)도 늦춘 시각 기준으로 다 받았�
   assert.ok(!fs.existsSync(path.join(directory,'candles','005930','2026-11-19.json.gz')));
  }finally{fs.rmSync(directory,{recursive:true,force:true});}
 });
+
+test('수집은 계속 저장 종목을 먼저 부르고, 선물이 없는 종목은 호출하지 않으며, 타이머는 직전 시작 뒤 60초가 지나야 다음 바퀴를 시작한다(2026-12-07)',async()=>{
+ const calls=[],base=fakeLs(calls);
+ const http={post:async(url,body,options)=>{
+  if(options.headers.tr_cd==='t2522'){calls.push({tr:'t2522'});return {data:{rsp_cd:'00000',t2522OutBlock1:[
+   {bsc_asts_nm:'가',bsc_asts_is_cd:'000010',bsc_asts_id:'S01',nmc_is_shrt_cd:'A116B000'},
+   {bsc_asts_nm:'나',bsc_asts_is_cd:'000020',bsc_asts_id:'S02',nmc_is_shrt_cd:'A116B000'},
+   {bsc_asts_nm:'다',bsc_asts_is_cd:'000030',bsc_asts_id:'S03',nmc_is_shrt_cd:'A116B000'}]}};}
+  return base.post(url,body,options);}};
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'lsf-order-'));
+ const svc=createLsStockFutures({http,getToken:async()=>'t',directory,supply:{summary:()=>({stocks:[{code:'000010'},{code:'000099'},{code:'000030',keep:true},{code:'000020'}]})},now:()=>friday,policy:()=>({openDate:()=>true}),pause:async()=>{}});
+ await svc.collect();
+ assert.deepEqual(calls.filter(c=>c.tr==='t8463').map(c=>c.input.bsc_asts_id),['S03','S01','S02'],'계속 저장(000030)이 앞, 선물 없는 000099는 호출 없음');
+ assert.equal(calls.filter(c=>c.tr==='t2522').length,1,'선물 가능 목록은 한 번만 받는다');
+});

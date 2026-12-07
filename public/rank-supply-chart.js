@@ -532,7 +532,7 @@
             if (append && (loading || !nextCursor)) return;
             controller?.abort(); const current = controller = new AbortController(), id = ++revision;
 
-            if (!selected) { loading = false; clearView(); chartMessage = futures ? '종목 수급 카드의 + 종목 추가에서 최대 5종목을 지정하세요.' : '+ 종목 추가에서 최대 5종목을 지정하세요.'; setStatus(); return; }
+            if (!selected) { loading = false; clearView(); chartMessage = futures ? '종목 수급 카드의 + 종목 추가에서 종목을 지정하세요.' : '+ 종목 추가에서 종목을 지정하세요.'; setStatus(); return; }
             if(append){window.RankChartAxis.showHistory();todayOnly=false;}
             loading = true; flowLoading=true; chartMessage = append ? '과거 수급 조회 중…' : '수급 조회 중…'; setStatus(); requestDraw();
             try {
@@ -700,10 +700,10 @@
         });
         const picker = document.createElement('dialog'); picker.className = 'supply-stock-dialog'; picker.hidden = true;
         picker.setAttribute('aria-labelledby', `${panelId}PickerTitle`);
-        picker.innerHTML = `<h2 id="${panelId}PickerTitle">수급 종목 추가·삭제</h2><p>최대 5종목 · 삭제해도 저장한 기록은 유지됩니다.</p><ul class="supply-picker-stocks"></ul><form class="supply-search"><label>종목명 또는 코드 <input type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${panelId}StockSuggestions" autocomplete="off" maxlength="80" required></label><button type="submit">추가</button><button type="button" data-close>닫기</button></form><div id="${panelId}StockSuggestions" class="supply-suggestions" role="listbox" aria-label="종목 검색 결과" hidden></div><p role="status"></p><details class="supply-archive-menu"><summary>보관 기록</summary><div></div></details>`;
+        picker.innerHTML = `<header class="supply-picker-head"><h2 id="${panelId}PickerTitle">수급 종목 추가·삭제</h2><button type="button" class="supply-picker-x" data-close aria-label="창 닫기">×</button></header><section class="supply-picker-summary"><p class="supply-picker-count" aria-live="polite"></p><div class="supply-picker-meter" aria-hidden="true"><span></span></div></section><form class="supply-search"><label>종목 추가 <input type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${panelId}StockSuggestions" autocomplete="off" maxlength="80" placeholder="종목명 또는 코드" required></label><button type="submit">추가</button></form><div id="${panelId}StockSuggestions" class="supply-suggestions" role="listbox" aria-label="종목 검색 결과" hidden></div><p role="status" class="supply-picker-status"></p><section class="supply-picker-list"><div class="supply-picker-listhead"><h3>등록 종목</h3><div class="supply-picker-kinds" role="group" aria-label="저장 기간으로 거르기"><button type="button" data-kind="" aria-pressed="true">전체</button><button type="button" data-kind="keep" aria-pressed="false">계속 저장</button><button type="button" data-kind="week" aria-pressed="false">7일 저장</button></div><input type="search" class="supply-picker-filter" placeholder="등록 종목에서 찾기" aria-label="등록 종목에서 찾기" autocomplete="off"></div><div class="supply-picker-scroll"><table class="supply-picker-table"><thead><tr><th class="num" data-no-sort>#</th><th class="theme">테마</th><th class="name">종목</th><th class="code">코드</th><th class="keep">저장 기간</th><th class="act" data-no-sort>삭제</th></tr></thead><tbody class="supply-picker-stocks"></tbody></table></div></section><p class="supply-picker-help">삭제해도 기록을 바로 지우지 않습니다. 계속 저장 종목은 7거래일이 지나도 지우지 않습니다.</p><details class="supply-archive-menu"><summary>보관 기록</summary><div></div></details><footer class="supply-picker-foot"><button type="button" data-close>닫기</button></footer>`;
         document.body.append(picker);
         let searchTimer, searchRevision = 0, saving = false, searchRows = [], activeSuggestion = -1, lastSuggestionQuery = '';
-        const pickerStatus = picker.querySelector('[role="status"]'), search = picker.querySelector('input');
+        const pickerStatus = picker.querySelector('[role="status"]'), search = picker.querySelector('input[role="combobox"]');
         const suggestions = picker.querySelector('.supply-suggestions');
         function clearSuggestions() {
             searchRows = []; activeSuggestion = -1; suggestions.replaceChildren(); suggestions.hidden = true;
@@ -715,14 +715,143 @@
             const option = suggestions.children[index];
             if (option) { search.setAttribute('aria-activedescendant', option.id); option.scrollIntoView({ block: 'nearest' }); }
         }
+        // 등록 · 계속 저장 종목 수 상한(2026-12-07, docs/STOCK_SUPPLY_ROTATION_POLICY.md)은 서버가 응답의 limits로 알려 준다(supply-limits.js 한 곳).
+        // 아직 못 받았으면 상한을 모르는 것으로 보고 서버 검사에 맡긴다.
+        let knownLimits = null;
+        const limit = key => { if (config.limits) knownLimits = config.limits; const value = knownLimits && knownLimits[key]; return Number.isFinite(value) ? value : Infinity; };
+        const maxStocks = () => limit('max_stocks'), maxKeep = () => limit('max_keep');
+        const ofMax = max => Number.isFinite(max) ? '/' + max : '';
+        const keepCodes = () => config.stocks.filter(stock => stock.keep).map(stock => stock.code);
+        let kindFilter = '';
+        // 열 정렬은 거래대금 순위 표와 같은 모듈 · 동작(내림차순 → 오름차순 → 등록 순서).
+        window.RankTableSort?.setup(picker.querySelector('.supply-picker-table'));
+        // 테마 저장은 목록을 다시 그리지 않고 차례로 보낸다(다음 칸에 이어서 입력하는 중에 칸이 바뀌지 않게).
+        let themeQueue = Promise.resolve();
+        function saveTheme(code, name, value) {
+            themeQueue = themeQueue.then(async () => {
+                const stock = config.stocks.find(item => item.code === code);
+                if (!stock || (stock.theme || '') === value) return;
+                try {
+                    config = await request('/api/supply/watchlist', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ codes: config.stocks.map(item => item.code), keep: keepCodes(), themes: { [code]: value }, revision: config.revision }) });
+                    pickerStatus.textContent = name + ' 테마를 저장했습니다.'; // 테마는 차트가 쓰지 않아 카드를 다시 받지 않는다
+                } catch (error) {
+                    pickerStatus.textContent = name + ' 테마 저장 실패: ' + error.message;
+                    if (error.status === 409) try { config = await request('/api/supply/watchlist', { cache: 'no-store' }); pickerStatus.textContent = '다른 창에서 종목이 바뀌었습니다. 테마를 다시 입력하세요.'; } catch {}
+                }
+            });
+        }
+        // 순서 바꾸기(끌기 · ▲▼): 전체 목록을 등록 순서로 볼 때만. 정렬 · 거르기 중에는 놓는 위치가 등록 순서와 달라 막는다.
+        let dragCode = '';
+        const movable = () => !saving && !kindFilter && !picker.querySelector('.supply-picker-filter').value.trim()
+            && !picker.querySelector('.supply-picker-table th[aria-sort="ascending"], .supply-picker-table th[aria-sort="descending"]');
+        function paintMoveControls() {
+            const on = movable(), last = config.stocks.length - 1;
+            for (const row of picker.querySelectorAll('.supply-picker-stocks tr[data-code]')) {
+                const index = config.stocks.findIndex(stock => stock.code === row.dataset.code), handle = row.querySelector('.supply-picker-handle');
+                handle.draggable = on; handle.classList.toggle('supply-picker-handle-off', !on);
+                handle.title = on ? '끌어서 순서 바꾸기' : '정렬 · 거르기를 풀면 순서를 바꿀 수 있습니다.';
+                row.querySelector('[data-move="up"]').disabled = !on || index <= 0;
+                row.querySelector('[data-move="down"]').disabled = !on || index >= last;
+            }
+        }
+        // code를 등록 목록의 to번째 자리로 옮겨 저장한다.
+        async function moveStock(code, to) {
+            const codes = config.stocks.map(stock => stock.code), from = codes.indexOf(code);
+            if (from < 0 || to < 0 || to >= codes.length || to === from || !movable()) return;
+            const name = config.stocks[from].name;
+            codes.splice(from, 1); codes.splice(to, 0, code);
+            await saveCodes(codes, selected, name + ' 순서를 ' + (to + 1) + '번째로 바꿨습니다.');
+        }
+        const rowAt = event => event.target.closest?.('.supply-picker-stocks tr[data-code]');
+        const dropAfter = (event, row) => { const box = row.getBoundingClientRect(); return event.clientY > box.top + box.height / 2; };
+        const clearDropMarks = () => picker.querySelectorAll('.supply-picker-drop-before, .supply-picker-drop-after').forEach(row => row.classList.remove('supply-picker-drop-before', 'supply-picker-drop-after'));
+        const scroller = picker.querySelector('.supply-picker-scroll');
+        scroller.addEventListener('dragover', event => {
+            if (!dragCode) return;
+            event.preventDefault();
+            const box = scroller.getBoundingClientRect(); // 위 · 아래 끝에 가면 목록을 굴린다
+            if (event.clientY < box.top + 60) scroller.scrollTop -= 14; else if (event.clientY > box.bottom - 40) scroller.scrollTop += 14;
+            clearDropMarks();
+            const row = rowAt(event);
+            if (row && row.dataset.code !== dragCode) row.classList.add(dropAfter(event, row) ? 'supply-picker-drop-after' : 'supply-picker-drop-before');
+        });
+        scroller.addEventListener('drop', event => {
+            if (!dragCode) return;
+            event.preventDefault();
+            const code = dragCode, row = rowAt(event); dragCode = ''; clearDropMarks();
+            if (!row || row.dataset.code === code) return;
+            const codes = config.stocks.map(stock => stock.code).filter(item => item !== code);
+            void moveStock(code, codes.indexOf(row.dataset.code) + (dropAfter(event, row) ? 1 : 0));
+        });
+        picker.querySelector('thead').addEventListener('click', paintMoveControls); // 열 머리 정렬 뒤에 불린다
+        const commitTheme = () => { const field = document.activeElement; if (field?.classList.contains('supply-picker-theme') && picker.contains(field)) field.blur(); };
+        function paintCount() {
+            const keep = keepCodes().length, total = config.stocks.length;
+            const count = picker.querySelector('.supply-picker-count');
+            count.textContent = `등록 ${total}${ofMax(maxStocks())} · 계속 저장 ${keep}${ofMax(maxKeep())} · 7일 저장 ${total - keep}` + (total >= maxStocks() ? ' · 등록 한도입니다' : total >= maxStocks() - 10 ? ' · 한도에 가깝습니다' : '');
+            count.classList.toggle('supply-picker-count-warn', total >= maxStocks() - 10);
+            const meter = picker.querySelector('.supply-picker-meter');
+            meter.hidden = !Number.isFinite(maxStocks()); meter.firstElementChild.style.width = Number.isFinite(maxStocks()) ? Math.min(100, total / maxStocks() * 100) + '%' : '0';
+            meter.classList.toggle('supply-picker-meter-warn', total >= maxStocks() - 10);
+        }
         function paintArchive() {
-            picker.querySelector('.supply-picker-stocks').replaceChildren(...config.stocks.map(stock => {
-                const item = document.createElement('li'), remove = document.createElement('button');
-                item.append(document.createTextNode(stock.name + ' (' + stock.code + ') '));
+            paintCount();
+            const needle = (picker.querySelector('.supply-picker-filter')?.value || '').replace(/\s+/g, '').toLowerCase();
+            const shown = config.stocks.map((stock, index) => ({ stock, index })).filter(({ stock }) => (!needle || (stock.name + stock.code + (stock.theme || '')).replace(/\s+/g, '').toLowerCase().includes(needle)) && (!kindFilter || (kindFilter === 'keep') === Boolean(stock.keep)));
+            for (const button of picker.querySelectorAll('.supply-picker-kinds button')) button.setAttribute('aria-pressed', String(button.dataset.kind === kindFilter));
+            const body = picker.querySelector('.supply-picker-stocks');
+            // 테마를 입력하는 중에는 목록을 다시 만들지 않는다(자동 갱신이 와도 한글 입력이 끊기지 않게).
+            if (dragCode || body.contains(document.activeElement) && document.activeElement.classList.contains('supply-picker-theme')) return;
+            if (!shown.length) {
+                const empty = document.createElement('tr'), cell = document.createElement('td');
+                cell.colSpan = 6; cell.className = 'supply-picker-empty'; cell.textContent = config.stocks.length ? '조건에 맞는 등록 종목이 없습니다.' : '등록된 종목이 없습니다. 위에서 종목을 추가하세요.';
+                empty.append(cell); body.replaceChildren(empty);
+            } else body.replaceChildren(...shown.map(({ stock, index }) => {
+                const item = document.createElement('tr'), remove = document.createElement('button');
+                const cell = (className, ...nodes) => { const td = document.createElement('td'); td.className = className; td.append(...nodes); item.append(td); return td; };
+                item.dataset.code = stock.code;
+                const handle = document.createElement('span'); handle.className = 'supply-picker-handle'; handle.textContent = '⠿'; handle.setAttribute('aria-hidden', 'true');
+                handle.addEventListener('dragstart', event => { dragCode = stock.code; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', stock.code); event.dataTransfer.setDragImage(item, 12, 12); });
+                handle.addEventListener('dragend', () => { dragCode = ''; clearDropMarks(); paintArchive(); });
+                const number = document.createElement('span'); number.className = 'supply-picker-number'; number.textContent = String(index + 1);
+                const arrows = ['up', 'down'].map(direction => {
+                    const button = document.createElement('button'); button.type = 'button'; button.dataset.move = direction; button.textContent = direction === 'up' ? '▲' : '▼';
+                    button.setAttribute('aria-label', stock.name + (direction === 'up' ? ' 위로' : ' 아래로'));
+                    button.addEventListener('click', async () => {
+                        await moveStock(stock.code, config.stocks.findIndex(s => s.code === stock.code) + (direction === 'up' ? -1 : 1));
+                        // 이어서 누를 수 있게 옮겨 간 줄의 같은 화살표에 초점을 둔다(끝에 닿으면 반대 화살표).
+                        const moved = picker.querySelector('.supply-picker-stocks tr[data-code="' + stock.code + '"]');
+                        (moved?.querySelector('[data-move="' + direction + '"]:not(:disabled)') || moved?.querySelector('[data-move]:not(:disabled)'))?.focus();
+                    });
+                    return button;
+                });
+                const order = document.createElement('div'); order.className = 'supply-picker-order'; order.append(handle, number, ...arrows); cell('num', order);
+                const theme = document.createElement('input');
+                theme.type = 'text'; theme.className = 'supply-picker-theme'; theme.maxLength = 60; theme.value = stock.theme || ''; theme.placeholder = '테마 입력';
+                theme.autocomplete = 'off'; theme.disabled = saving; theme.setAttribute('aria-label', stock.name + ' 테마');
+                theme.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); theme.blur(); } });
+                const themeCell = cell('theme', theme); themeCell.dataset.sortValue = theme.value;
+                theme.addEventListener('change', () => { themeCell.dataset.sortValue = theme.value.trim(); saveTheme(stock.code, stock.name, theme.value.trim()); });
+                cell('name', stock.name).title = stock.name; cell('code', stock.code).dataset.sortValue = stock.code;
+                const keepLabel = document.createElement('label'), keepBox = document.createElement('input');
+                keepBox.type = 'checkbox'; keepBox.checked = Boolean(stock.keep); keepBox.disabled = saving || (!stock.keep && keepCodes().length >= maxKeep());
+                keepBox.title = !stock.keep && keepCodes().length >= maxKeep() ? `계속 저장은 최대 ${maxKeep()}종목입니다.` : '';
+                keepBox.setAttribute('aria-label', stock.name + ' 계속 저장');
+                keepBox.addEventListener('change', () => {
+                    if (!keepBox.checked && !window.confirm(`${stock.name}을(를) 계속 저장에서 해제하면 7거래일이 지난 기록부터 지워집니다. 해제할까요?`)) { keepBox.checked = true; return; }
+                    const keep = keepBox.checked ? [...keepCodes(), stock.code] : keepCodes().filter(code => code !== stock.code);
+                    saveCodes(config.stocks.map(s => s.code), selected, stock.name + (keepBox.checked ? ' 계속 저장으로 바꿨습니다.' : ' 계속 저장을 해제했습니다.'), keep);
+                });
+                const kind = document.createElement('span'); kind.className = 'supply-picker-kind ' + (stock.keep ? 'supply-picker-kind-keep' : 'supply-picker-kind-week'); kind.textContent = stock.keep ? '계속 저장' : '7일 저장';
+                keepLabel.append(keepBox, kind); cell('keep', keepLabel).dataset.sortValue = stock.keep ? '1' : '0';
                 remove.type = 'button'; remove.textContent = '삭제'; remove.setAttribute('aria-label', stock.name + ' 수집 제외'); remove.disabled = saving;
-                remove.addEventListener('click', () => saveCodes(config.stocks.filter(s => s.code !== stock.code).map(s => s.code), selected === stock.code ? config.stocks.find(s => s.code !== stock.code)?.code || '' : selected, stock.name + ' 수집을 제외했습니다.'));
-                item.append(remove); return item;
+                remove.addEventListener('click', () => saveCodes(config.stocks.filter(s => s.code !== stock.code).map(s => s.code), selected === stock.code ? config.stocks.find(s => s.code !== stock.code)?.code || '' : selected, stock.name + ' 수집을 제외했습니다.', keepCodes().filter(code => code !== stock.code)));
+                cell('act', remove);
+                if (stock.keep) item.classList.add('supply-picker-kept');
+                return item;
             }));
+            paintMoveControls();
             const area = picker.querySelector('.supply-archive-menu div'); area.replaceChildren();
             const archived = config.archive.filter(stock => !config.stocks.some(active => active.code === stock.code));
             picker.querySelector('.supply-archive-menu').hidden = !archived.length;
@@ -731,26 +860,30 @@
                 button.title = stock.code + ' · 보관 기록만 조회'; button.disabled = saving;
                 button.addEventListener('click', () => { closePicker(); choose(stock.code); }); area.append(button);
             });
-            picker.querySelector('button[type="submit"]').disabled = saving || config.stocks.length >= 5;
+            picker.querySelector('button[type="submit"]').disabled = saving || config.stocks.length >= maxStocks();
         }
+        const listTop = () => { picker.querySelector('.supply-picker-scroll').scrollTop = 0; };
+        picker.querySelector('.supply-picker-filter').addEventListener('input', () => { paintArchive(); listTop(); });
+        picker.querySelectorAll('.supply-picker-kinds button').forEach(button => button.addEventListener('click', () => { kindFilter = button.dataset.kind; paintArchive(); listTop(); }));
         function closePicker() {
             if (saving) return;
-            picker.close(); picker.hidden = true; ++searchRevision; clearTimeout(searchTimer); paintStocks();
+            commitTheme(); picker.close(); picker.hidden = true; ++searchRevision; clearTimeout(searchTimer); paintStocks();
         }
         function openPicker() {
             if (picker.open) return;
             picker.hidden = false;
-            pickerStatus.textContent = config.stocks.length >= 5 ? '최대 5종목입니다. 위 목록에서 삭제한 뒤 추가할 수 있습니다.' : '';
-            search.value = ''; lastSuggestionQuery = ''; clearSuggestions(); ++searchRevision; paintStocks(); picker.showModal(); search.focus();
+            pickerStatus.textContent = config.stocks.length >= maxStocks() ? `최대 ${maxStocks()}종목입니다. 위 목록에서 삭제한 뒤 추가할 수 있습니다.` : '';
+            search.value = ''; picker.querySelector('.supply-picker-filter').value = ''; kindFilter = ''; lastSuggestionQuery = ''; clearSuggestions(); ++searchRevision; paintStocks(); picker.showModal(); search.focus();
         }
         // 추가 · 삭제 뒤에도 창은 열어 둔다(2026-11-25: 자동완성에서 고르면 창이 닫혀 여러 종목을 이어 넣기 어려웠다). 닫기 · Esc로 닫는다.
-        async function saveCodes(codes, nextSelected, done = '') {
+        async function saveCodes(codes, nextSelected, done = '', keep = keepCodes()) {
             if (saving) return; saving = true; pickerStatus.textContent = '저장 중…'; paintStocks();
             try {
+                await themeQueue;
                 config = await request('/api/supply/watchlist', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ codes, revision: config.revision }) });
+                    body: JSON.stringify({ codes, keep: keep.filter(code => codes.includes(code)), revision: config.revision }) });
                 ++searchRevision; clearTimeout(searchTimer); search.value = ''; lastSuggestionQuery = ''; clearSuggestions();
-                pickerStatus.textContent = done + (config.stocks.length >= 5 ? ' 최대 5종목입니다.' : '');
+                pickerStatus.textContent = done + (config.stocks.length >= maxStocks() ? ` 최대 ${maxStocks()}종목입니다.` : '');
                 if (selected !== nextSelected) choose(nextSelected);
                 else { paintStocks(); void window[api('refreshRankSupplyChart')](); }
             } catch (error) {
@@ -763,9 +896,10 @@
         }
         async function addStock(stock) {
             if (saving) return;
-            if (config.stocks.length >= 5) { pickerStatus.textContent = '최대 5종목까지 지정할 수 있습니다.'; return; }
+            if (config.stocks.length >= maxStocks()) { pickerStatus.textContent = `최대 ${maxStocks()}종목까지 지정할 수 있습니다.`; return; }
             if (config.stocks.some(item => item.code === stock.code)) { pickerStatus.textContent = '이미 지정한 종목입니다.'; return; }
-            await saveCodes([...config.stocks.map(item => item.code), stock.code], stock.code, stock.name + ' 추가했습니다.');
+            // 새로 넣는 종목은 늘 7일 저장이다. 계속 저장은 목록의 저장 기간 칸에서 체크한다.
+            await saveCodes([...config.stocks.map(item => item.code), stock.code], stock.code, stock.name + ' 추가했습니다. (7일 저장)');
             if (picker.open) search.focus();
         }
         const suggestionQuery = () => search.value.replace(/[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\ud7b0-\ud7ff]/g, '').trim();
@@ -815,8 +949,8 @@
             try { const data = await request('/api/concentration-stock?q=' + encodeURIComponent(text)); if (id === searchRevision && !picker.hidden) await addStock(data.stock); }
             catch (error) { pickerStatus.textContent = error.message; }
         });
-        picker.querySelector('[data-close]').addEventListener('click', closePicker);
-        picker.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+        picker.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', closePicker));
+        picker.addEventListener('cancel', event => { if (saving) event.preventDefault(); else commitTheme(); });
         picker.addEventListener('close', () => { picker.hidden = true; ++searchRevision; clearTimeout(searchTimer); clearSuggestions(); paintStocks(); });
         const reference = (document.getElementById('concentrationChartPanel') || document.getElementById('combinedConcentrationChartPanel')) || breadth;
         window[api('applyRankSupplyCandleOpen')] = open => {

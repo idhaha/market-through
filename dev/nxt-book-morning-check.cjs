@@ -19,7 +19,7 @@ async function probe() {
     for (const code of ['005930', '000660']) for (const m of ['J', 'NX']) {
         try {
             const r = await axios.get(domain + '/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn', { params: { FID_COND_MRKT_DIV_CODE: m, FID_INPUT_ISCD: code }, timeout: 10000,
-                headers: { authorization: 'Bearer ' + saved.token, appkey: (e.EFRIEND_APPKEY || '').trim(), appsecret: (e.EFRIEND_SECRETKEY || '').trim(), tr_id: 'FHKST01010200', custtype: 'P' } });
+                headers: { authorization: 'Bearer ' + saved.token, appkey: (e.EFRIEND_APPKEY_98 || '').trim(), appsecret: (e.EFRIEND_SECRETKEY_98 || '').trim(), tr_id: 'FHKST01010200', custtype: 'P' } });
             const o = r.data?.output1 || {}, levels = Array.from({ length: 10 }, (_, i) => [Number(o['bidp' + (i + 1)]), Number(o['bidp_rsqn' + (i + 1)])]);
             const priced = levels.filter(([p]) => p > 0), avg = priced.length ? priced.reduce((s, [p, q]) => s + p * q, 0) / priced.length : null;
             lines.push(`- ${code} ${m === 'J' ? 'KRX' : 'NXT'}: 응답 ${r.data?.rt_cd} ${String(r.data?.msg1 || '').trim()} · 호가 시각 ${o.aspr_acpt_hour || '-'} · 가격 있는 단계 ${priced.length}/10 · 1호가 ${levels[0][0] || '-'}(${levels[0][1]}) · 평균 ${avg == null ? '-' : Math.round(avg).toLocaleString('ko-KR')}원`);

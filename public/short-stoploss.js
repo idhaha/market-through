@@ -94,7 +94,7 @@
         $('segment').textContent = state.segment ? state.segment.label : '장 시작 전';
         // 실시간 연결은 계좌마다 따로 보인다(2026-11-21): 기본 계좌는 VI 모니터와 공용 연결, 추가 계좌는 그 계좌 앱키의 연결
         const rts = (state.accounts?.length ? state.accounts : [{ account: state.account, realtime: state.realtime }]).filter(a => a.realtime), box = $('rtStates');
-        const pills = rts.map(a => { const r = a.realtime, name = multi() ? acctShort(a) + ' ' : ''; return el('span', { class: 'ss-pill ' + (r.connected ? 'on' : 'off'), title: `계좌 ${a.account || ''} 키움 웹소켓: ${r.state || ''}${r.connected ? '' : ' · 끊긴 동안은 1초 조회로 감시'}` }, name + (r.connected ? '실시간 on' : '실시간 off')); });
+        const pills = rts.map(a => { const r = a.realtime, name = multi() ? acctShort(a) + ' ' : ''; return el('span', { class: 'ss-pill ' + (r.connected ? 'on' : 'off'), title: `계좌 ${acct8(a.account) || ''} 키움 웹소켓: ${r.state || ''}${r.connected ? '' : ' · 끊긴 동안은 1초 조회로 감시'}` }, name + (r.connected ? '실시간 on' : '실시간 off')); });
         const sig = pills.map(p => p.className + p.textContent + p.title).join('|'); if (box.dataset.sig !== sig) { box.textContent = ''; box.append(...pills); box.dataset.sig = sig; }
         // 정규장(09:00~15:20) · 애프터마켓(16:00~20:00)은 NXT 거래 종목이면 SOR, 아니면 KRX(2026-11-20 · 11-24). 고른 종목이 없으면 둘 다 보여 준다
         const seg = state.segment, pick = currentLot();
@@ -114,15 +114,15 @@
     let acctFilter = ''; try { acctFilter = localStorage.getItem('short-stoploss-acct') || ''; } catch {}
     const accounts = () => state?.accounts || [];
     const multi = () => accounts().length > 1;
-    const acctShort = x => { const a = String(x?.account || x?.acct || ''); const m = a.match(/^\d{4}-(\d{4})/); return m ? m[1] : a; }; // 계좌번호 가운데 4자리(3699-5772-11 → 5772): 위쪽 실시간 표시용
+    const acctShort = x => acct8(x?.account || x?.acct || ''); // 계좌번호는 어디서나 앞 8자리(3699-5772-11 → 3699-5772, 2026-12-06 사용자 요청): 위쪽 실시간 표시도 같음
     const acct8 = a => { const d = String(a || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(0, 4) + '-' + d.slice(4, 8) : String(a || ''); }; // 앞 8자리(3699-5772-11 → 3699-5772, 2026-11-24)
     // 계좌는 표의 종목명 아래 줄, 종목 코드 오른쪽에 앞 8자리로(2026-11-24 사용자 결정, 계좌가 하나뿐이어도 보인다)
-    const acctTag = x => { const a = x.account || x.acct || state?.account; return a ? el('span', { class: 'acct-tag', title: '계좌 ' + a }, acct8(a)) : ''; };
+    const acctTag = x => { const a = x.account || x.acct || state?.account; return a ? el('span', { class: 'acct-tag', title: '계좌 ' + acct8(a) }, acct8(a)) : ''; };
     const shown = list => list.filter(x => (!acctFilter || x.acct === acctFilter) && (filter === 'all' || x.side === filter));
     function renderAccounts() {
         const sel = $('acct'), list = accounts();
         if (acctFilter && !list.some(a => a.id === acctFilter)) acctFilter = '';
-        const opts = list.length > 1 ? [['', '전체 계좌'], ...list.map(a => [a.id, a.account])] : [[list[0]?.id ?? '', list[0]?.account || state.account || '계좌 확인 중']];
+        const opts = list.length > 1 ? [['', '전체 계좌'], ...list.map(a => [a.id, acct8(a.account)])] : [[list[0]?.id ?? '', acct8(list[0]?.account || state.account) || '계좌 확인 중']];
         const sig = JSON.stringify(opts);
         if (sel.dataset.sig !== sig) { sel.textContent = ''; for (const [v, t] of opts) sel.append(el('option', { value: v }, t)); sel.dataset.sig = sig; }
         sel.value = list.length > 1 ? acctFilter : opts[0][0]; sel.disabled = list.length < 2;
@@ -934,7 +934,7 @@
         const box = $('enBox'), on = $('enOn').checked && SPOT();
         box.classList.toggle('off', !on);
         { const list = accounts(), sel = $('enAcct'), sig = JSON.stringify(list.map(a => [a.id, a.account])); $('enAcctWrap').hidden = list.length < 2;
-          if (sel.dataset.sig !== sig) { const keep = sel.value; sel.textContent = ''; sel.append(el('option', { value: '' }, '계좌 선택'), ...list.map(a => el('option', { value: a.id }, a.account))); sel.dataset.sig = sig; sel.value = list.some(a => a.id === keep) ? keep : (acctFilter || ''); }
+          if (sel.dataset.sig !== sig) { const keep = sel.value; sel.textContent = ''; sel.append(el('option', { value: '' }, '계좌 선택'), ...list.map(a => el('option', { value: a.id }, acct8(a.account)))); sel.dataset.sig = sig; sel.value = list.some(a => a.id === keep) ? keep : (acctFilter || ''); }
           if (!sel.value && acctFilter && list.some(a => a.id === acctFilter) && !sel.dataset.touched) sel.value = acctFilter; }
         $('enFrom').textContent = kstDay(serverNow()) + ' ~';
         { const u = $('enUntil'); if (!selectedWatch && (!u.value || u.dataset.auto === '1')) { u.value = entryDefaultUntil(); u.dataset.auto = '1'; } } // 진입 유효기간 기본값: 오늘 하루. 오늘 장이 끝났거나 시가 기준인데 오늘 시가가 이미 지났으면 다음 거래일(손으로 고치면 그 값을 둔다)

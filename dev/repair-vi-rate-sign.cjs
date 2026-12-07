@@ -22,7 +22,7 @@ async function prevCloses(codes) {
     const saved = JSON.parse(fs.readFileSync(path.join(root, 'data', 'kis-token', 'token.json'), 'utf8'));
     const token = saved.token || saved.access_token, exp = saved.expiresAt || saved.expiry || saved.expiryTime;
     if (!token || exp && exp < Date.now() + 300000) throw Error('저장된 한투 토큰이 없거나 만료됨(새로 발급하지 않음)');
-    const domain = process.env.EFRIEND_DOMAIN.trim(), appkey = process.env.EFRIEND_APPKEY.trim(), appsecret = process.env.EFRIEND_SECRETKEY.trim();
+    const domain = process.env.EFRIEND_DOMAIN.trim(), appkey = process.env.EFRIEND_APPKEY_98.trim(), appsecret = process.env.EFRIEND_SECRETKEY_98.trim();
     const out = new Map(), ymd = day.replaceAll('-', '');
     for (const code of codes) {
         try {

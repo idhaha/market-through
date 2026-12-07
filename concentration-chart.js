@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const fs = require('node:fs'), path = require('node:path');
 const { completeDay } = require('./kiwoom-minute-store');
 
 const MINUTE_SCOPES = [1, 3, 5, 10, 15, 30, 45, 60];
@@ -132,7 +133,7 @@ function alignedFiveBarDebug(stockRows, marketRows, now) {
 
 // minuteStore: kiwoom-minute-store(없으면 예전처럼 연속조회만). keepStock(code): 이 종목의 1분봉을 저장할지(종목수급 등록 종목만). 업종 지수는 늘 저장.
 function createConcentrationChartService({ axios, getAccessToken, marketCache, now = () => new Date(), pause = ms => new Promise(resolve => setTimeout(resolve, ms)),
-    minuteStore = null, keepStock = () => false }) {
+    minuteStore = null, keepStock = () => false, directoryFile = null }) {
     const sessions = new Map();
     let stockDirectory = null;
     let directoryPromise = null;
@@ -164,9 +165,21 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
                 if (!stocks.size) throw new Error('종목 마스터가 비어 있습니다.');
                 stockDirectory = [...stocks.values()];
                 for (const row of stockDirectory) marketCache[row.code] = { name: row.name, code: row.market === 'K' ? '0' : '10', type: row.market };
+                if (directoryFile) try { fs.mkdirSync(path.dirname(directoryFile), { recursive: true }); fs.writeFileSync(directoryFile, JSON.stringify(stockDirectory)); } catch (error) { console.warn('[StockMaster] 저장 실패:', error.message); }
             })().finally(() => { directoryPromise = null; });
             await directoryPromise;
         return stockDirectory.length;
+    }
+    // 새로 받지 못하면 지난번에 저장한 목록을 쓴다. 저장본도 없으면 원래 오류를 낸다.
+    async function ensureDirectory() {
+        if (stockDirectory) return;
+        try { await refreshStockDirectory(); }
+        catch (error) {
+            let saved;
+            try { saved = JSON.parse(fs.readFileSync(directoryFile, 'utf8')); } catch { throw error; }
+            if (!Array.isArray(saved) || !saved.length) throw error;
+            stockDirectory = saved;
+        }
     }
     const normalizeName = value => String(value).replace(/\s/g, '').toLocaleLowerCase();
     function searchStocks(input) {
@@ -180,13 +193,13 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
     async function searchStocksReady(input){
         const query=normalizeName(input || '');
         if(!query || query.length>80)return [];
-        if(!stockDirectory)await refreshStockDirectory();
+        await ensureDirectory();
         return searchStocks(input);
     }
     async function resolveStock(input) {
         const text = String(input || '').trim();
         if (!text || text.length > 80) throw Object.assign(new Error('종목명 또는 종목코드를 입력하세요.'), { status: 400 });
-        if (!stockDirectory) await refreshStockDirectory();
+        await ensureDirectory();
         const matches = stockDirectory.filter(row => row.code.toLowerCase() === text.toLowerCase() || normalizeName(row.name) === normalizeName(text));
         if (matches.length !== 1) throw Object.assign(new Error(matches.length ? '종목코드를 선택하세요.' : '종목을 찾을 수 없습니다.'), { status: 404 });
         return matches[0];
@@ -332,6 +345,17 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
             index_interval: 1
         };
     }
+    // 야간 수집(supply-collect.js): 등록 종목의 끝난 하루(YYYYMMDD) 1분봉과 업종 지수를 화면을 열지 않아도 저장한다.
+    async function collectMinuteDay(code, day) {
+        if (!minuteStore) return 'off';
+        const token = await getAccessToken((process.env.KIWOOM_APPKEY || '').trim(), (process.env.KIWOOM_SECRETKEY || '').trim());
+        const symbol = `${code}_AL`, indexCode = await marketFor(code, token) === 'K' ? '001' : '101';
+        if (minuteStore.has(symbol, day) && minuteStore.has(indexCode, day)) return 'exists';
+        const stock = await minuteDay({ apiId: 'ka10080', field: 'stk_min_pole_chart_qry', body: { stk_cd: symbol, upd_stkpc_tp: '0' }, symbol, keep: true }, day, token);
+        if (!stock.rows.length) return 'empty';
+        await minuteDay({ apiId: 'ka20005', field: 'inds_min_pole_qry', body: { inds_cd: indexCode }, symbol: indexCode, keep: true }, day, token);
+        return minuteStore.has(symbol, day) && minuteStore.has(indexCode, day) ? 'saved' : 'failed';
+    }
     async function query(input, owner) {
         cleanSessions();
         const code = String(input.code || '').replace(/_(AL|NX)$/i, '');
@@ -435,7 +459,7 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
             };
         } finally { session.busy = false; }
     }
-    return { query, resolveStock, searchStocks, searchStocksReady, refreshStockDirectory, startStockDirectorySchedule };
+    return { query, collectMinuteDay, resolveStock, searchStocks, searchStocksReady, refreshStockDirectory, startStockDirectorySchedule };
 }
 
 module.exports = { createConcentrationChartService, calculatePoints, dailyTurnover, barKey, MINUTE_SCOPES, recentCompletedFiveBars, alignedFiveBarDebug };

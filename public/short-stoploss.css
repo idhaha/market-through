@@ -293,7 +293,7 @@ body:not(.side-spot) #enBox{display:none}
 .box.en.off .en-body{opacity:.45}
 .box.en .en-lbl{width:34px}
 .en-foldbtn{margin-left:auto;font:inherit;font-size:12px;border:1px solid var(--line);background:#fff;border-radius:4px;padding:1px 8px;cursor:pointer;color:var(--accent)}
-.sel-op{width:50px}.sel-base{width:90px}.sel-cmp{width:120px}
+.sel-op{width:50px}.sel-base{width:90px}.sel-cmp{width:120px}.mode-row{flex-wrap:nowrap}
 .box.en .inp{height:26px}
 .en-unit{display:inline-block;width:16px}
 .en-sentence{flex-wrap:nowrap;height:20px;overflow:hidden;white-space:nowrap}

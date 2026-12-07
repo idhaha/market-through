@@ -1,7 +1,7 @@
 # Quickstart: Rank 탭 검증
 
 ## 사전 준비
-1. `.env`에 `KIWOOM_APPKEY`, `KIWOOM_SECRETKEY` 설정(필수). `EFRIEND_APPKEY`, `EFRIEND_SECRETKEY`, `EFRIEND_DOMAIN`은 선택(없으면 패널 3만 빈 목록).
+1. `.env`에 `KIWOOM_APPKEY`, `KIWOOM_SECRETKEY` 설정(필수). `EFRIEND_APPKEY_98`, `EFRIEND_SECRETKEY_98`(예전 이름 `EFRIEND_APPKEY`도 인정), `EFRIEND_DOMAIN`은 선택(없으면 패널 3만 빈 목록).
 2. 의존성 설치: `npm ci`
 3. 서버 실행: `npm run dev` (또는 `node server.js`)
 

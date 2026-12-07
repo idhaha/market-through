@@ -261,7 +261,7 @@ function createRunner({ day, full = false, http, env = process.env, now = Date.n
     const A = hms => kstAt(day, shiftHms(hms, shift)), H = hms => shiftHms(hms, shift);
     const raw = { day, full, shiftMin: shift, log: [], s1: { J: {}, NX: {}, books: {} }, s2: { J: {}, books: {} }, s3: { J: {}, NX: {} }, trades: {}, candidates: [], controls: [], vi: [] };
     const log = msg => { const line = `${kstClock(now())} ${msg}`; raw.log.push(line); if (dir) fs.appendFileSync(path.join(dir, 'log.txt'), line + '\n'); };
-    const domain = String(env.EFRIEND_DOMAIN || '').trim(), appkey = String(env.EFRIEND_APPKEY || '').trim(), appsecret = String(env.EFRIEND_SECRETKEY || '').trim();
+    const domain = String(env.EFRIEND_DOMAIN || '').trim(), appkey = String(env.EFRIEND_APPKEY_98 || '').trim(), appsecret = String(env.EFRIEND_SECRETKEY_98 || '').trim();
     const tokenFile = path.join(dataRoot, 'kis-token', 'token.json');
     const owner = crypto.createHash('sha256').update(domain + '|' + appkey).digest('hex').slice(0, 16);
     let token = null, issued = false, calls = 0, last = 0;

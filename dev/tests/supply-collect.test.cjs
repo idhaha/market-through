@@ -1,0 +1,68 @@
+'use strict';
+// 등록 종목 야간 수집(supply-collect.js): 장중 · 밤 · 새벽 · 주말 시계, 계속 저장 먼저, 재시도 한도.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createSupplyCollector } = require('../../supply-collect');
+
+const at = text => Date.parse(text + '+09:00');
+const openDate = day => ![0, 6].includes(new Date(day + 'T00:00:00Z').getUTCDay());
+function make(clock, overrides = {}) {
+    const calls = [];
+    const state = { clock: at(clock) };
+    // sessionDay: 거래일 09:00부터 오늘, 그 전 · 휴장일은 직전 거래일(strength-service와 같은 규칙).
+    const key = t => new Date(t + 9 * 3600000).toISOString().slice(0, 10);
+    const sessionDay = () => {
+        if (new Date(state.clock + 9 * 3600000).getUTCHours() >= 9 && openDate(key(state.clock))) return key(state.clock);
+        for (let i = 1; ; i++) if (openDate(key(state.clock - i * 86400000))) return key(state.clock - i * 86400000);
+    };
+    const collector = createSupplyCollector({ now: () => state.clock, openDate, stocks: () => [{ code: '111111' }, { code: '222222', keep: true }],
+        strength: { sessionDay, collect: async (code, day) => { calls.push(['strength', code, day]); return 'saved'; } },
+        candles: async (code, day) => { calls.push(['candles', code, day]); return 'saved'; }, ...overrides });
+    return { collector, calls, state };
+}
+
+test('장중에는 아무것도 받지 않는다', async () => {
+    for (const clock of ['2026-12-07T08:30:00', '2026-12-07T10:00:00', '2026-12-07T20:00:00']) {
+        const { collector, calls } = make(clock); await collector.tick();
+        assert.deepEqual(calls, [], clock);
+    }
+});
+
+test('밤 20:05부터 그날 체결강도를 계속 저장 종목부터 받고 같은 날은 다시 받지 않는다', async () => {
+    const { collector, calls } = make('2026-12-07T20:05:00');
+    await collector.tick(); await collector.tick();
+    assert.deepEqual(calls, [['strength', '222222', '2026-12-07'], ['strength', '111111', '2026-12-07']]);
+});
+
+test('새벽에는 직전 거래일 분봉과 체결강도를, 주말 낮에는 금요일 체결강도를 받는다', async () => {
+    const dawn = make('2026-12-08T00:30:00'); await dawn.collector.tick();
+    assert.deepEqual(dawn.calls.filter(c => c[0] === 'candles').map(c => c[2]), ['20261207', '20261207']);
+    assert.deepEqual(dawn.calls.filter(c => c[0] === 'strength').map(c => c[2]), ['2026-12-07', '2026-12-07']);
+    const saturday = make('2026-12-05T13:00:00'); await saturday.collector.tick();
+    assert.deepEqual(saturday.calls.map(c => [c[0], c[2]]), [['strength', '2026-12-04'], ['strength', '2026-12-04']]);
+});
+
+test('달력을 모르는 날로는 체결강도를 저장하지 않는다', async () => {
+    const { collector, calls } = make('2026-12-07T21:00:00', { openDate: () => null });
+    await collector.tick(); assert.deepEqual(calls, []);
+});
+
+test('체결강도는 여러 번 실패해도 포기하지 않고 10분 뒤 다시 받는다', async () => {
+    let count = 0;
+    const run = make('2026-12-07T21:00:00', { stocks: () => [{ code: '111111' }], strength: { sessionDay: () => '2026-12-07', collect: async () => ++count <= 4 ? 'failed' : 'saved' } });
+    await run.collector.tick(); await run.collector.tick();
+    assert.equal(count, 1, '10분 안에는 다시 부르지 않는다');
+    for (let i = 0; i < 6; i++) { run.state.clock += 11 * 60000; await run.collector.tick(); }
+    assert.equal(count, 5, '다섯 번째에 저장하고 끝난다');
+});
+
+test('키움 분봉 실패는 세 번까지만 다시 하고, 중간에 중단되면 그 바퀴를 멈췄다가 이어 간다', async () => {
+    let count = 0;
+    const failing = make('2026-12-08T00:30:00', { stocks: () => [{ code: '111111' }], candles: async () => { count++; return 'failed'; } });
+    for (let i = 0; i < 6; i++) await failing.collector.tick();
+    assert.equal(count, 3);
+    const seen = [];
+    const aborted = make('2026-12-07T21:00:00', { strength: { sessionDay: () => '2026-12-07', collect: async code => { seen.push(code); return seen.length === 1 ? 'aborted' : 'saved'; } } });
+    await aborted.collector.tick(); assert.deepEqual(seen, ['222222']);
+    await aborted.collector.tick(); assert.deepEqual(seen, ['222222', '222222', '111111']);
+});

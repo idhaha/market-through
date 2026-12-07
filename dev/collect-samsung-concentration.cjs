@@ -5,9 +5,9 @@ const report=fs.existsSync(destination)?JSON.parse(fs.readFileSync(destination,'
 report.dates=['20261021','20261022','20261023'];
 const pause=()=>new Promise(r=>setTimeout(r,350));
 async function main(){
- const a=await axios.post(`${process.env.EFRIEND_DOMAIN.trim()}/oauth2/tokenP`,{grant_type:'client_credentials',appkey:process.env.EFRIEND_APPKEY.trim(),appsecret:process.env.EFRIEND_SECRETKEY.trim()},{timeout:15000});
+ const a=await axios.post(`${process.env.EFRIEND_DOMAIN.trim()}/oauth2/tokenP`,{grant_type:'client_credentials',appkey:process.env.EFRIEND_APPKEY_98.trim(),appsecret:process.env.EFRIEND_SECRETKEY_98.trim()},{timeout:15000});
  if(!a.data.access_token)throw new Error(a.data.error_description||'KIS token unavailable');
- async function kis(tr,endpoint,params,cont=''){await pause();const r=await axios.get(`${process.env.EFRIEND_DOMAIN.trim()}/uapi/domestic-stock/v1/quotations/${endpoint}`,{params,headers:{authorization:`Bearer ${a.data.access_token}`,appkey:process.env.EFRIEND_APPKEY.trim(),appsecret:process.env.EFRIEND_SECRETKEY.trim(),tr_id:tr,custtype:'P',tr_cont:cont},timeout:15000});
+ async function kis(tr,endpoint,params,cont=''){await pause();const r=await axios.get(`${process.env.EFRIEND_DOMAIN.trim()}/uapi/domestic-stock/v1/quotations/${endpoint}`,{params,headers:{authorization:`Bearer ${a.data.access_token}`,appkey:process.env.EFRIEND_APPKEY_98.trim(),appsecret:process.env.EFRIEND_SECRETKEY_98.trim(),tr_id:tr,custtype:'P',tr_cont:cont},timeout:15000});
  report.calls.push({provider:'KIS',tr,params,request_cont:cont,response_cont:r.headers.tr_cont,data:r.data});fs.writeFileSync(destination,JSON.stringify(report,null,2));
  if(r.data.rt_cd!=='0')throw new Error(r.data.msg1||tr);console.log(JSON.stringify({tr,params,count:r.data.output2?.length||r.data.output?.length}));return r.data;}
  await kis('FHPUP02110200','inquire-index-timeprice',{FID_COND_MRKT_DIV_CODE:'U',FID_INPUT_ISCD:'0001',FID_INPUT_HOUR_1:'60'});

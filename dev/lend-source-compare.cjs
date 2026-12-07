@@ -68,7 +68,7 @@ async function nhLend() {
 async function kisLend() {
     const saved = readJson(path.join(root, 'data', 'kis-token', 'token.json'));
     if (!(saved?.token && saved.expires > Date.now() + 600000)) return { skipped: '한투 토큰 파일이 없거나 만료 (서버와 같이 쓰므로 새로 발급하지 않음)' };
-    const domain = process.env.EFRIEND_DOMAIN.trim(), appkey = process.env.EFRIEND_APPKEY.trim(), appsecret = process.env.EFRIEND_SECRETKEY.trim();
+    const domain = process.env.EFRIEND_DOMAIN.trim(), appkey = process.env.EFRIEND_APPKEY_98.trim(), appsecret = process.env.EFRIEND_SECRETKEY_98.trim();
     const master = await loadStockCodes(axios), rows = [], failed = [];
     for (const code of master) {
         await wait(200);

@@ -154,6 +154,18 @@ const settle = async (svc, id, want) => { for (let i = 0; i < 400; i++) { const 
         clock.t = T('08:57:00'); await svc.step(); k.open = 73000; clock.t = T('09:00:10'); await svc.step();
         const done = await settle(svc, e.id, ['실패', '확인 필요', '체결완료']); assert.notEqual(done.status, '체결완료', credit + ' ' + io); assert.equal(svc._state().halted, true);
     }
+    // 13-2) 09:00 경계(2026-12-08): 보류 시간대(08:50~09:00)에 시작한 판정이 시가를 받아도 거래소 없는 주문을 내지 않고 다음 판정에서 낸다
+    {
+        const { clock, k, svc } = build();
+        const e = await svc.create(entryInput());
+        clock.t = T('08:57:00'); await svc.step();
+        k.open = 73000; clock.t = T('08:59:59'); await svc.step();
+        await new Promise(r => setTimeout(r, 50));
+        assert.deepEqual([k.orders.length, svc._state().entries[0].status], [0, '진입 대기'], '보류 시간대에는 주문하지 않는다');
+        clock.t = T('09:00:01'); await svc.step();
+        const done = await settle(svc, e.id, ['체결완료', '실패', '확인 필요']);
+        assert.deepEqual([done.status, k.orders.length, k.orders[0].dmst_stex_tp], ['체결완료', 1, 'SOR']);
+    }
     // 14) 수능일처럼 장이 10시에 열리는 날: 시가가 10:30까지 안 나와도 기다렸다가 10:00에 나오면 진입, 10:30까지 안 나오면 그날 종료
     {
         const { clock, k, svc } = build({ start: '09:50:00' }); const e = await svc.create(entryInput());

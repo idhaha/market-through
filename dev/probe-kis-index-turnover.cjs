@@ -6,8 +6,8 @@ const path = require('node:path');
 const pause = () => new Promise(r => setTimeout(r, 350));
 async function main() {
   const domain = process.env.EFRIEND_DOMAIN?.trim();
-  const appkey = process.env.EFRIEND_APPKEY?.trim();
-  const appsecret = process.env.EFRIEND_SECRETKEY?.trim();
+  const appkey = process.env.EFRIEND_APPKEY_98?.trim();
+  const appsecret = process.env.EFRIEND_SECRETKEY_98?.trim();
   if (!domain || !appkey || !appsecret) throw new Error('Missing EFRIEND configuration');
   const auth = await axios.post(`${domain}/oauth2/tokenP`, { grant_type: 'client_credentials', appkey, appsecret }, { timeout: 15000 });
   const token = auth.data.access_token;

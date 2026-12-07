@@ -1492,9 +1492,11 @@ function setEfriendLoading(loading) {
 }
 
 function paintEfriendProgress(scan) {
-    setEfriendLoading(Boolean(scan && (scan.running || scan.errors || !scan.completedAt)));
+    // 서버가 건별 스캔을 꺼 둔 상태(LENDABLE_SCAN 꺼짐): 영구 로딩으로 두지 않고 일괄 조회분임을 알린다.
+    setEfriendLoading(Boolean(scan && !scan.disabled && (scan.running || scan.errors || !scan.completedAt)));
     const label = document.getElementById('efriendScanStatus');
     if (!label) return;
+    if (scan?.disabled) { label.textContent = `수량 갱신 중지 · 일괄 조회분 ${scan.count.toLocaleString()}종목만 표시`; return; }
     label.textContent = !scan ? '' : scan.running
         ? `${efriendDisplayedCompletion ? '갱신 중…' : '로딩 중…'} (${scan.checked.toLocaleString()}/${scan.total.toLocaleString()})`
         : scan.errors || !scan.completedAt ? `${efriendDisplayedCompletion ? '갱신 중…' : '로딩 중…'} (조회 지연 · 재시도 예정)`
@@ -1504,7 +1506,7 @@ function paintEfriendProgress(scan) {
 function followEfriendProgress(scan) {
     clearTimeout(efriendProgressTimer);
     paintEfriendProgress(scan);
-    if (!scan || (!scan.running && !scan.errors && scan.completedAt)) return;
+    if (!scan || scan.disabled || (!scan.running && !scan.errors && scan.completedAt)) return;
     efriendProgressTimer = setTimeout(async () => {
         try {
             const response = await fetch('/api/lendable-status', { cache: 'no-store' });

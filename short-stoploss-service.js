@@ -959,6 +959,8 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
                     if (minutes >= 630) { e.seen.judged = true; event(e, '시가 없음', '10:30까지 시가가 정해지지 않아 오늘은 판정하지 않습니다'); e.lastCheck = { at: t, text: '시가 없음(거래정지 · VI 등)' }; await entryDayEnd(e, day); continue; }
                     e.seen.pre = true; e.lastCheck = { at: t, text: `시가 대기 · ${day} 09:00 판정` }; continue;
                 }
+                // 보류 시간대(08:50~09:00)에 시작한 판정은 주문 거래소가 없다. 09:00 경계에 시가가 먼저 읽혀도 다음 판정에서 낸다(2026-12-08).
+                if (!seg.ex) { e.seen.pre = true; continue; }
                 e.seen.judged = true;
                 const thr = entryThreshold(e, q.base);
                 if (!e.seen.pre) { event(e, '시가 놓침', `시가 ${won(q.open)}이 정해진 뒤에 감시를 시작해 오늘은 판정하지 않습니다(놓치면 그날 종료)`); e.lastCheck = { at: t, text: '시가 놓침 · 오늘은 판정 안 함' }; await entryDayEnd(e, day); continue; }

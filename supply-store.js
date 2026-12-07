@@ -5,6 +5,8 @@ const dayKey = t => new Date(t + 9 * 3600000).toISOString().slice(0, 10);
 const validCode = code => /^[0-9A-Za-z]{6}$/.test(code);
 const fields = ['individual', 'foreign', 'institution', 'program'];
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
+// 등록 상한 100종목 · 계속 저장 5종목(2026-12-07, docs/STOCK_SUPPLY_ROTATION_POLICY.md). 계속 저장은 7거래일 정리에서 빠진다.
+const { MAX_STOCKS, MAX_KEEP } = require('./supply-limits'); // 종목수 상한은 supply-limits.js 한 곳
 // Where a broken day file found while compressing is reported. server.js points this at fileLog
 // (terminal + logs/server_debug.<date>.log); default is the terminal only.
 let report = message => console.error(message);
@@ -28,17 +30,22 @@ function createSupplyStore({ directory, now = Date.now, fields: valueFields = fi
     }
     function config() {
         const saved = read(configFile, { revision: 0, stocks: [], archive: [] });
-        if (!Array.isArray(saved.stocks) || !Array.isArray(saved.archive) || saved.stocks.length > 5
+        if (!Array.isArray(saved.stocks) || !Array.isArray(saved.archive) || saved.stocks.length > MAX_STOCKS
             || [...saved.stocks, ...saved.archive].some(stock => !validCode(stock.code))) throw failure('수급 종목 설정 파일을 확인해 주세요.', 500);
         return saved;
     }
     function configure(stocks, revision) {
         const previous = config();
         if (revision !== previous.revision) throw failure('다른 창에서 종목이 변경되었습니다. 다시 불러온 뒤 저장하세요.', 409);
-        if (!Array.isArray(stocks) || stocks.length > 5 || stocks.some(stock => !validCode(stock.code))
-            || new Set(stocks.map(stock => stock.code)).size !== stocks.length) throw failure('중복 없이 최대 5종목까지 지정할 수 있습니다.');
-        const active = stocks.map(stock => ({ code: stock.code, name: stock.name,
-            added_at: previous.stocks.find(item => item.code === stock.code)?.added_at || now() }));
+        if (!Array.isArray(stocks) || stocks.length > MAX_STOCKS || stocks.some(stock => !validCode(stock.code))
+            || new Set(stocks.map(stock => stock.code)).size !== stocks.length) throw failure(`중복 없이 최대 ${MAX_STOCKS}종목까지 지정할 수 있습니다.`);
+        // keep(계속 저장)을 안 넘기면 이전 값을 그대로 둔다.
+        // theme(사용자가 적은 테마)은 안 넘기면 이전 값(뺐다가 다시 넣어도 보관 목록의 값)을 둔다.
+        const themeOf = stock => typeof stock.theme === 'string' ? stock.theme : (previous.stocks.find(item => item.code === stock.code) || previous.archive.find(item => item.code === stock.code))?.theme || '';
+        const active = stocks.map(stock => ({ code: stock.code, name: stock.name, ...(themeOf(stock) ? { theme: themeOf(stock) } : {}),
+            added_at: previous.stocks.find(item => item.code === stock.code)?.added_at || now(),
+            keep: typeof stock.keep === 'boolean' ? stock.keep : Boolean(previous.stocks.find(item => item.code === stock.code)?.keep) }));
+        if (active.filter(stock => stock.keep).length > MAX_KEEP) throw failure(`계속 저장은 최대 ${MAX_KEEP}종목까지 지정할 수 있습니다.`);
         const archive = new Map([...previous.archive, ...previous.stocks, ...active].map(stock => [stock.code, stock]));
         const next = { revision: previous.revision + 1, stocks: active, archive: [...archive.values()] };
         atomic(configFile, next);
@@ -143,4 +150,4 @@ function createSupplyStore({ directory, now = Date.now, fields: valueFields = fi
     function confirmMarketDay(day, confirmedAt) { atomic(path.join(directory, 'market-day.json'), { day, confirmed_at: confirmedAt }); }
     return { config, configure, dates, points, merge, mergeMany, archiveCompleted, marketDay, confirmMarketDay };
 }
-module.exports = { createSupplyStore, dayKey, validCode, fields, failure, setReport };
+module.exports = { createSupplyStore, dayKey, validCode, fields, failure, setReport, MAX_STOCKS, MAX_KEEP };

@@ -99,7 +99,7 @@ const http = {
 };
 (async () => {
     clock = at('08:46:00');
-    const opts = { day, http, dataRoot: data, universeFile, env: { EFRIEND_DOMAIN: 'https://kis.test', EFRIEND_APPKEY: 'k', EFRIEND_SECRETKEY: 's' }, now: () => clock, sleep: async ms => { clock += ms; } };
+    const opts = { day, http, dataRoot: data, universeFile, env: { EFRIEND_DOMAIN: 'https://kis.test', EFRIEND_APPKEY_98: 'k', EFRIEND_SECRETKEY_98: 's' }, now: () => clock, sleep: async ms => { clock += ms; } };
     const raw = await S.createRunner(opts).run();
     // 토큰: 없어서 새로 발급 → 서버와 같은 형식으로 저장, 기록에 남김.
     assert.equal(posts, 1);

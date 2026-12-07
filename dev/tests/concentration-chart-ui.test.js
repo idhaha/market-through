@@ -441,10 +441,13 @@ test('Rank table selection, timeframe controls, history, zoom, retries and stale
         });
         assert.equal(await page.evaluate(() => window.rankTimer.milliseconds), 600000);
         await tick();
-        const timerBefore = requests.length;
+        // 타이머는 체결강도 카드도 갱신하며, 그 카드의 캔들이 같은 가격(prices_only)을 한 번 더 묻는다(2026-12-08). 쏠림율 조회 횟수는 prices_only를 빼고 센다.
+        const own = () => requests.filter(r => !r.prices_only).length;
+        const ownPerRefresh = requests.slice(refreshBefore, refreshBefore + perRefresh).filter(r => !r.prices_only).length;
+        const timerBefore = own();
         lastOverride = 46.12;
         await page.evaluate(() => window.rankTimer.run()); await idle();
-        assert.equal(requests.length, timerBefore + perRefresh);
+        assert.equal(own(), timerBefore + ownPerRefresh);
         assert.equal(requests.at(-1).mode, 'minute');
         assert.equal(requests.at(-1).interval, 1);
         assert.equal(await page.$eval('#combinedConcentrationCurrentRate', el => el.textContent), '46.1%');
@@ -452,9 +455,9 @@ test('Rank table selection, timeframe controls, history, zoom, retries and stale
         assert.equal(await page.evaluate(() => window.rankTimer.milliseconds), 30000, 'Rank interval changes must use the new timer period');
         await page.click('#combinedConcentrationChartPanel [data-chart-mode="day"]'); await idle();
         await tick();
-        const dailyTimerBefore = requests.length;
+        const dailyTimerBefore = own();
         await page.evaluate(() => window.rankTimer.run()); await idle();
-        assert.equal(requests.length, dailyTimerBefore + perRefresh, 'the timer refreshes the day chart too');
+        assert.equal(own(), dailyTimerBefore + ownPerRefresh, 'the timer refreshes the day chart too');
         assert.equal(requests.at(-1).mode, 'day');
         await tick();
         const captureBefore = requests.length;

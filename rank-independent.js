@@ -64,7 +64,7 @@ function createRankIndependentRelay({ now = Date.now, refresh, request, schedule
         channel.requests = (channel.requests || 0) + 1;
         try {
             const result = await request(command, channel.owner);
-            if (command.path === '/api/supply/watchlist' && command.method === 'PUT' && result.success) {
+            if (command.path === '/api/supply/watchlist' && command.method === 'PUT' && result.success && !command.body?.themes) { // 테마만 바꾼 저장은 독립창을 다시 받지 않는다
                 if (channel.snapshot?.supply) channel.snapshot.supply.config = result;
                 channel.generation++; channel.nextRefresh = 0; channel.data = null; channel.version++;
                 channel.commands.push({ id: crypto.randomUUID(), type: 'supply-watchlist' });

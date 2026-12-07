@@ -37,7 +37,7 @@ async function kis(params) {
     const url = new URL((process.env.EFRIEND_DOMAIN || '').trim() + '/uapi/domestic-stock/v1/quotations/inquire-investor-time-by-market');
     url.search = new URLSearchParams(params);
     const r = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { authorization: 'Bearer ' + token,
-        appkey: (process.env.EFRIEND_APPKEY || '').trim(), appsecret: (process.env.EFRIEND_SECRETKEY || '').trim(),
+        appkey: (process.env.EFRIEND_APPKEY_98 || '').trim(), appsecret: (process.env.EFRIEND_SECRETKEY_98 || '').trim(),
         tr_id: 'FHPTJ04030000', custtype: 'P', 'Content-Type': 'application/json; charset=utf-8' } });
     const j = await r.json();
     if (String(j.rt_cd) !== '0') throw Error('FHPTJ04030000: ' + (j.msg1 || r.status));
