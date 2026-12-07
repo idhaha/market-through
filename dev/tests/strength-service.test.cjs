@@ -19,7 +19,7 @@ function fakeKiwoom({ calls, tradeEnd, latestDay, batchRow }) {
         async post(url, body, { headers }) {
             const api = headers['api-id']; calls.push({ api, code: body.stk_cd, next: headers['next-key'] || '' });
             if (api === 'ka10046') {
-                const all = []; for (let m = tradeEnd() - tradeEnd() % 2; m >= 510; m -= 2) all.push({ cntr_tm: hm(m) + '00', cntr_str: String(90 + m % 7) + '.00', cur_prc: '-70000', acc_trde_qty: String(m * 100) });
+                const all = []; for (let m = tradeEnd() - tradeEnd() % 2; m >= 450; m -= 2) all.push({ cntr_tm: hm(m) + '00', cntr_str: String(90 + m % 7) + '.00', cur_prc: '-70000', acc_trde_qty: String(m * 100) });
                 const p = page(all, headers);
                 return { data: { return_code: 0, cntr_str_tm: p.rows }, headers: p.headers };
             }
@@ -29,7 +29,7 @@ function fakeKiwoom({ calls, tradeEnd, latestDay, batchRow }) {
                 const p = page(all, headers);
                 return { data: { return_code: 0, cntr_str_daly: p.rows }, headers: p.headers };
             }
-            return { data: { return_code: 0, atn_stk_infr: body.stk_cd.split('|').map(batchRow) }, headers: {} };
+            return { data: { return_code: 0, atn_stk_infr: body.stk_cd.split('|').map(code => batchRow(code.slice(0, 6))) }, headers: {} };
         }
     };
 }
@@ -38,7 +38,7 @@ const make = (overrides = {}, kiwoom = {}) => {
     const clock = overrides.now || (() => at('2026-12-07T15:40:00'));
     const minuteNow = () => { const d = new Date(clock() + 9 * 3600000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
     const dayNow = () => new Date(clock() + 9 * 3600000).toISOString().slice(0, 10);
-    const http = fakeKiwoom({ calls, tradeEnd: kiwoom.tradeEnd || (() => dayNow() === '2026-12-07' && minuteNow() >= 540 ? Math.min(minuteNow(), 1198) : 1198),
+    const http = fakeKiwoom({ calls, tradeEnd: kiwoom.tradeEnd || (() => dayNow() === '2026-12-07' && minuteNow() >= 480 ? Math.min(minuteNow(), 1198) : 1198),
         latestDay: kiwoom.latestDay || (() => '2026-12-07'),
         batchRow: kiwoom.batchRow || (code => ({ stk_cd: code, dt: compact(dayNow()), cntr_tm: hm(minuteNow()) + '50', cntr_str: '111.50', cur_prc: '+70100', trde_qty: '5000' })) });
     const service = createStrengthService({ http, getToken: async () => 'token', directory, pause: async () => {},
@@ -47,7 +47,7 @@ const make = (overrides = {}, kiwoom = {}) => {
 };
 const saveFile = (directory, day, value) => {
     const folder = path.join(directory, '005930'); fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(path.join(folder, `${day}.json.gz`), zlib.gzipSync(JSON.stringify({ points: [{ time: compact(day) + '090000', value }] })));
+    fs.writeFileSync(path.join(folder, `${day}.json.gz`), zlib.gzipSync(JSON.stringify({ exchange: 'AL', points: [{ time: compact(day) + '090000', value }] })));
 };
 const saved = (directory, day = '2026-12-07') => fs.existsSync(path.join(directory, '005930', `${day}.json.gz`));
 
@@ -73,12 +73,13 @@ test('일봉: ka10047 60일, 더 불러오기는 next-key로 이어 받고, 오�
     assert.equal(third.has_more, false);
 });
 
-test('분봉 장중: 09:00부터 지금까지만 받고, 8초 안에는 다시 묻지 않으며 그 뒤에는 최신 한 쪽만 받는다(저장 안 함)', async () => {
+test('분봉 장중: 통합 코드로 08:00부터 지금까지만 받고, 8초 안에는 다시 묻지 않으며 그 뒤에는 최신 한 쪽만 받는다(저장 안 함)', async () => {
     let clock = at('2026-12-07T13:05:30');
     const { service, calls, directory } = make({ now: () => clock });
     const first = await service.query({ code: '005930', mode: 'minute' });
     assert.equal(first.day, '2026-12-07');
-    assert.equal(first.points[0].time, '20261207090000', '08:30~08:59 장 전 행은 버린다');
+    assert.equal(first.points[0].time, '20261207080000', '07:30~07:59 행은 버린다');
+    assert.ok(calls.every(call => call.code === '005930_AL'), '통합 코드로 묻는다');
     assert.equal(first.points.at(-1).time, '20261207130400');
     assert.equal(first.points[0].price, 70000, '가격 부호는 뗀다');
     assert.equal(first.pending, false);
@@ -101,14 +102,14 @@ test('분봉 장중에 오래 안 본 뒤에는 빠진 구간까지 이어 받�
     const before = calls.length;
     const later = await service.query({ code: '005930', mode: 'minute' });
     assert.ok(calls.length - before >= 3, '270분은 한 쪽(120분)으로 모자란다');
-    assert.equal(later.points.length, (840 - 540) / 2 + 1, '09:00~14:00 짝수 분이 모두 있다');
+    assert.equal(later.points.length, (840 - 480) / 2 + 1, '08:00~14:00 짝수 분이 모두 있다');
 });
 
-test('분봉 장 종료 뒤: 09:00~15:30만 남기고 날짜를 확인해 gz로 저장하며, 재시작 뒤에는 파일에서 읽는다', async () => {
+test('분봉 장 종료 뒤: 08:00~20:00만 남기고 날짜를 확인해 gz로 저장하며, 재시작 뒤에는 파일에서 읽는다', async () => {
     const { service, calls, directory } = make({ now: () => at('2026-12-07T20:10:00') });
     const done = await service.query({ code: '005930', mode: 'minute' });
-    assert.equal(done.points[0].time, '20261207090000');
-    assert.equal(done.points.at(-1).time, '20261207153000', '시간외 행은 버린다');
+    assert.equal(done.points[0].time, '20261207080000');
+    assert.equal(done.points.at(-1).time, '20261207195800', 'NXT 애프터마켓까지 담는다');
     assert.ok(calls.some(call => call.api === 'ka10047'), '저장 전에 날짜를 확인한다');
     assert.ok(saved(directory));
     const again = make({ now: () => at('2026-12-08T07:00:00') });
@@ -123,9 +124,9 @@ test('분봉: 장중에 받아 둔 자료는 마감 뒤 한 번 더 받아야 �
     let clock = at('2026-12-07T15:00:00');
     const { service, directory } = make({ now: () => clock });
     await service.query({ code: '005930', mode: 'minute' });
-    clock = at('2026-12-07T16:00:00');
+    clock = at('2026-12-07T20:10:00');
     const done = await service.query({ code: '005930', mode: 'minute' });
-    assert.equal(done.points.at(-1).time, '20261207153000');
+    assert.equal(done.points.at(-1).time, '20261207195800');
     assert.ok(saved(directory));
 });
 
@@ -198,8 +199,8 @@ test('야간 수집: 장 마감 뒤에는 화면 없이 파일을 만들고 다�
 });
 
 test('야간 수집: 도중에 거래일이 바뀌면 멈추고 파일을 만들지 않는다', async () => {
-    let clock = at('2026-12-08T08:59:00'), count = 0;
-    const { service, directory } = make({ now: () => clock, pause: async () => { if (++count === 3) clock = at('2026-12-08T09:00:10'); } }, { tradeEnd: () => 1198 });
+    let clock = at('2026-12-08T07:59:00'), count = 0;
+    const { service, directory } = make({ now: () => clock, pause: async () => { if (++count === 3) clock = at('2026-12-08T08:00:10'); } }, { tradeEnd: () => 1198 });
     assert.equal(await service.collect('005930', '2026-12-07'), 'aborted');
     assert.equal(count, 3);
     assert.equal(saved(directory), false);
@@ -242,25 +243,25 @@ test('장중 등록 80종목: 분마다 50초 뒤에 ka10095 한 번만 부르�
 });
 
 test('장중 조회: 장 종료 뒤 · 주말에는 부르지 않고, 어제 시각 · 거래 없는 행은 담지 않는다', async () => {
-    for (const text of ['2026-12-07T08:59:55', '2026-12-07T15:33:55', '2026-12-06T10:00:55']) {
+    for (const text of ['2026-12-07T07:59:55', '2026-12-07T20:02:55', '2026-12-06T10:00:55']) {
         const { service, calls } = make({ now: () => at(text) });
         assert.equal(await service.tick(() => ['005930']), false);
         assert.equal(calls.length, 0, text);
     }
-    const rows = { '000001': { cntr_tm: '195959', trde_qty: '10' }, '000002': { cntr_tm: '143000', trde_qty: '10' },
+    const rows = { '000001': { cntr_tm: '075959', trde_qty: '10' }, '000002': { cntr_tm: '143000', trde_qty: '10' },
         '000003': { cntr_tm: '095900', trde_qty: '0' }, '000004': { cntr_tm: '095900', trde_qty: '10', dt: '20261204' }, '000005': { cntr_tm: '095900', trde_qty: '10' } };
     const { service } = make({ now: () => at('2026-12-07T10:00:55') }, { batchRow: code => ({ stk_cd: code, cntr_str: '100', cur_prc: '1', ...rows[code] }) });
     assert.equal(await service.poll(Object.keys(rows)), 1);
 });
 
 test('회귀: 마감을 지켜본 종목(15:31 조회 뒤 15:32)도 저장하고, 날짜 확인이 실패하면 다음 조회에서 다시 한다', async () => {
-    let clock = at('2026-12-07T15:31:30');
+    let clock = at('2026-12-07T20:01:30');
     const watched = make({ now: () => clock });
     await watched.service.query({ code: '005930', mode: 'minute' });
     assert.equal(saved(watched.directory), false);
-    clock = at('2026-12-07T15:32:30');
+    clock = at('2026-12-07T20:02:30');
     await watched.service.query({ code: '005930', mode: 'minute' });
-    assert.ok(saved(watched.directory), '15:31에 받아 둔 종목도 파일이 생긴다');
+    assert.ok(saved(watched.directory), '20:01에 받아 둔 종목도 파일이 생긴다');
     let fail = true;
     const base = make({ now: () => at('2026-12-07T20:10:00') });
     const flaky = { post: async (url, body, options) => {
@@ -268,7 +269,7 @@ test('회귀: 마감을 지켜본 종목(15:31 조회 뒤 15:32)도 저장하고
             if (fail) throw Object.assign(new Error('날짜 확인 실패'), { response: { status: 500 } });
             return { data: { return_code: 0, cntr_str_daly: [{ dt: '20261207', cntr_str: '100', acc_trde_qty: '10' }] }, headers: {} };
         }
-        return { data: { return_code: 0, cntr_str_tm: [{ cntr_tm: '153000', cntr_str: '99', cur_prc: '1', acc_trde_qty: '10' }, { cntr_tm: '090000', cntr_str: '90', cur_prc: '1', acc_trde_qty: '1' }] }, headers: {} };
+        return { data: { return_code: 0, cntr_str_tm: [{ cntr_tm: '153000', cntr_str: '99', cur_prc: '1', acc_trde_qty: '10' }, { cntr_tm: '080000', cntr_str: '90', cur_prc: '1', acc_trde_qty: '1' }] }, headers: {} };
     } };
     const retried = make({ now: () => at('2026-12-07T20:10:00'), http: flaky, directory: base.directory });
     const first = await retried.service.query({ code: '005930', mode: 'minute' });
@@ -284,15 +285,15 @@ const pollRange = async (service, setClock, from, to, codes = ['005930']) => {
 };
 
 test('장중 저장: 매분 받은 값은 파일에 남아 다시 켠 서버에서도 보이고, 빈틈이 없으면 처음 볼 때 한 쪽만 받는다', async () => {
-    let clock = at('2026-12-07T09:00:55');
+    let clock = at('2026-12-07T08:00:55');
     const first = make({ now: () => clock });
-    await pollRange(first.service, t => { clock = t; }, 540, 780);       // 09:00~13:00
-    assert.ok(fs.existsSync(path.join(first.directory + '-live', '2026-12-07', '005930.jsonl')));
+    await pollRange(first.service, t => { clock = t; }, 480, 780);       // 08:00~13:00
+    assert.ok(fs.existsSync(path.join(first.directory + '-live', '2026-12-07', '005930_AL.jsonl')));
     clock = at('2026-12-07T13:01:30');
     const again = make({ now: () => clock, directory: first.directory });
     const result = await again.service.query({ code: '005930', mode: 'minute' });
-    assert.equal(again.calls.filter(call => call.api === 'ka10046').length, 1, '09:00까지 다시 넘기지 않는다');
-    assert.equal(result.points[0].time, '20261207090000');
+    assert.equal(again.calls.filter(call => call.api === 'ka10046').length, 1, '08:00까지 다시 넘기지 않는다');
+    assert.equal(result.points[0].time, '20261207080000');
     assert.ok(result.points.length > 200);
 });
 
@@ -305,13 +306,13 @@ test('장중 저장: 다른 종목을 보다가 서버를 다시 켠 뒤 돌아�
     const back = await again.service.query({ code: '005930', mode: 'minute' });
     assert.equal(again.calls.length, 1);
     assert.ok(back.points.length > seen.points.length);
-    assert.equal(back.points[0].time, '20261207090000');
+    assert.equal(back.points[0].time, '20261207080000');
 });
 
 test('장중 저장: 매분 조회가 끊긴 구간이 있으면 ka10046으로 그 구간까지 이어 받는다', async () => {
-    let clock = at('2026-12-07T09:00:55');
+    let clock = at('2026-12-07T08:00:55');
     const { service, calls } = make({ now: () => clock });
-    await pollRange(service, t => { clock = t; }, 540, 570);              // 09:00~09:30
+    await pollRange(service, t => { clock = t; }, 480, 570);              // 08:00~09:30
     await pollRange(service, t => { clock = t; }, 780, 790);              // 13:00~13:10 (그 사이는 끊김)
     clock = at('2026-12-07T13:11:30');
     const result = await service.query({ code: '005930', mode: 'minute' });
@@ -319,11 +320,11 @@ test('장중 저장: 매분 조회가 끊긴 구간이 있으면 ka10046으로 �
     assert.ok(result.points.some(point => point.time === '20261207110000'));
 });
 
-test('장중 저장: 마감 뒤 확정 파일은 ka10046으로 09:00부터 받은 값만 쓴다', async () => {
-    let clock = at('2026-12-07T09:00:55');
+test('장중 저장: 마감 뒤 확정 파일은 ka10046으로 08:00부터 받은 값만 쓴다', async () => {
+    let clock = at('2026-12-07T08:00:55');
     const { service, directory } = make({ now: () => clock });
-    await pollRange(service, t => { clock = t; }, 540, 930);
-    clock = at('2026-12-07T15:40:00');
+    await pollRange(service, t => { clock = t; }, 480, 1200);
+    clock = at('2026-12-07T20:10:00');
     await service.query({ code: '005930', mode: 'minute' });
     const final = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(directory, '005930', '2026-12-07.json.gz'))).toString('utf8')).points;
     assert.equal(final.find(point => point.time === '20261207100000').value, 90 + 600 % 7, '매분 조회 표본(111.5)이 아니라 ka10046 값');
@@ -338,4 +339,30 @@ test('장중 저장: 지난날 폴더는 지우고, 저장을 끈 PC는 만들�
     const off = make({ now: () => clock, store: false });
     await off.service.poll(['005930']);
     assert.equal(fs.existsSync(off.directory + '-live'), false);
+});
+
+// 2026-12-08 KRX → 통합 전환: 같은 날 먼저 쌓인 KRX 값(장중 파일 · 확정 파일)은 섞지 않고 다시 받는다. 지난날 KRX 파일은 그대로 보인다.
+const krxFile = (directory, day) => { saveFile(directory, day, 55); const file = path.join(directory, '005930', day + '.json.gz');
+    fs.writeFileSync(file, zlib.gzipSync(JSON.stringify({ points: [{ time: compact(day) + '090000', value: 55 }] }))); };
+test('전환일 장중: KRX 장중 파일(<종목>.jsonl)은 읽지 않고 통합 값으로 08:00부터 다시 받는다', async () => {
+    const { service, calls, directory } = make({ now: () => at('2026-12-07T13:00:30') });
+    fs.mkdirSync(path.join(directory + '-live', '2026-12-07'), { recursive: true });
+    fs.writeFileSync(path.join(directory + '-live', '2026-12-07', '005930.jsonl'), ['["x","20261207090100",55,1,1]', '["c",780]', '["s",780]'].join('\n') + '\n');
+    const result = await service.query({ code: '005930', mode: 'minute' });
+    assert.equal(result.points[0].time, '20261207080000');
+    assert.ok(!result.points.some(point => point.value === 55), 'KRX 값이 섞이지 않는다');
+    assert.ok(calls.length >= 3, '받은 분이 없는 것으로 보고 08:00까지 넘긴다');
+});
+test('전환일 장 종료 뒤: 이미 있는 KRX 확정 파일은 다시 받아 바꾸고, 지난날 KRX 파일은 KRX 기준으로 보여 준다', async () => {
+    for (const how of ['collect', 'query']) {
+        const { service, directory } = make({ now: () => at('2026-12-07T20:10:00') });
+        krxFile(directory, '2026-12-07'); krxFile(directory, '2026-12-03');
+        if (how === 'collect') assert.equal(await service.collect('005930', '2026-12-07'), 'saved');
+        else assert.equal((await service.query({ code: '005930', mode: 'minute' })).points[0].time, '20261207080000');
+        const stored = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(directory, '005930', '2026-12-07.json.gz'))).toString('utf8'));
+        assert.deepEqual([stored.exchange, stored.points[0].time], ['AL', '20261207080000']);
+        const past = await service.query({ code: '005930', mode: 'minute', cursor: '20261203' });
+        assert.equal(past.points[0].value, 55);
+        assert.match(past.basis, /KRX 정규장/);
+    }
 });

@@ -15,6 +15,7 @@ function build({ start = '08:50:00', gate = true, hold = null, io = '현금매�
         if (a === 'kt00018') return r({ acnt_evlt_remn_indv_tot: k.hold ? [{ stk_cd: 'A005930', stk_nm: '삼성전자', crd_tp: k.hold.credit ? '03' : '00', crd_tp_nm: k.hold.credit ? '유통융자' : '', crd_loan_dt: k.hold.credit ? '20261209' : '', rmnd_qty: String(k.hold.qty), trde_able_qty: String(k.hold.qty), pur_pric: String(k.hold.avg), pur_amt: String(k.hold.qty * k.hold.avg), cur_prc: String(k.price), evltv_prft: '0', prft_rt: '0' }] : [] });
         if (a === 'ka10085') return r({ acnt_prft_rt: [] });
         if (a === 'kt00005') return r({ ch_uncla: '0' });
+        if (a === 'ka10001' && k.nx?.blank && String(body.stk_cd).endsWith('_NX')) return r({ stk_nm: '', cur_prc: '', trde_qty: '', base_pric: '', open_pric: '', upl_pric: '', lst_pric: '' });
         if (a === 'ka10001' && k.nx && String(body.stk_cd).endsWith('_NX')) return r({ stk_nm: '삼성전자', cur_prc: '+' + (k.nx.open || k.base), trde_qty: String(k.nx.volume), base_pric: String(k.base), open_pric: k.nx.open ? '+' + k.nx.open : '0', upl_pric: '+' + k.upper, lst_pric: '-' + k.lower });
         if (a === 'ka10001') return r({ stk_nm: '삼성전자', cur_prc: '+' + k.price, trde_qty: '100', base_pric: String(k.base), open_pric: k.open ? '+' + k.open : '0', upl_pric: '+' + k.upper, lst_pric: '-' + k.lower });
         if (a === 'kt10000' || a === 'kt10006') { (a === 'kt10006' ? (k.credOrders = k.credOrders || []) : k.orders).push(body); const o = String(++k.seq).padStart(7, '0'); const q = +body.ord_qty, p = +body.ord_uv; k.book = { o, q, p }; const h = k.hold || { qty: 0, avg: 0 }; k.hold = { qty: h.qty + q, avg: Math.round((h.qty * h.avg + q * p) / (h.qty + q)), credit: a === 'kt10006' || h.credit }; return r({ ord_no: o }); }
@@ -200,6 +201,18 @@ const settle = async (svc, id, want) => { for (let i = 0; i < 400; i++) { const 
         await b.svc.create(entryInput({ entryBase: 'nxtopen' }));
         await b.svc.step(); b.clock.t = T('08:30:00'); await b.svc.step(); b.clock.t = T('08:50:01'); await b.svc.step();
         assert.deepEqual([b.k.orders.length, b.svc._state().entries[0].status, b.svc._state().entries[0].log.some(l => l.kind === '시가 없음')], [0, '만료', true]);
+    }
+    // 13-6) NXT 시가: rc 0인데 모든 값이 빈 응답(2026-12-08 07:53:14 실측)은 '시가가 비워짐'으로 보지 않는다
+    {
+        const { clock, k, svc } = build({ start: '07:52:00', nxtGate: true });
+        k.nx = { open: 71000, volume: 5000 };
+        await svc.create(entryInput({ entryBase: 'nxtopen' })); await svc.step();
+        k.nx = { blank: true }; clock.t = T('07:53:14'); await svc.step();
+        k.nx = { open: 71000, volume: 5000 }; clock.t = T('08:00:02'); await svc.step(); await new Promise(r => setTimeout(r, 30));
+        assert.deepEqual([k.orders.length, svc._state().entries[0].status], [0, '진입 대기'], '08:00 전 빈 응답 뒤에도 전날 값으로는 판정하지 않는다');
+        k.nx = { blank: true }; clock.t = T('08:00:03'); await svc.step();
+        k.nx = { open: 71000, volume: 5000 }; clock.t = T('08:00:04'); await svc.step(); await new Promise(r => setTimeout(r, 30));
+        assert.deepEqual([k.orders.length, svc._state().entries[0].status], [0, '진입 대기'], '08:00 뒤 빈 응답 뒤에도 같다');
     }
     // 14) 수능일처럼 장이 10시에 열리는 날: 시가가 10:30까지 안 나와도 기다렸다가 10:00에 나오면 진입, 10:30까지 안 나오면 그날 종료
     {

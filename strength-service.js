@@ -1,19 +1,22 @@
 'use strict';
 // 체결강도 카드(트레이딩 탭). 키움 REST만 쓴다(2026-12-07 사용자 결정: 한투 → 키움, 기본 앱키. docs/STRENGTH_CHART.md).
+// 2026-12-08: 키움 0178 화면처럼 08:00부터 보이게 통합(KRX+NXT, '_AL' 코드) 08:00~20:00으로 바꿨다. NXT 비대상 종목의 '_AL'은 KRX 값과 같다.
 //  - 일봉: ka10047(체결강도추이일별). 한 번에 60거래일, 날짜 입력이 없어 next-key로 과거를 이어 받는다.
-//  - 분봉: ka10046(체결강도추이시간별)의 cntr_str(당일 누적). 한 번에 60분, next-key로 09:00까지. 가장 최근 거래일만 주고
-//    행에 날짜가 없다. 그래서 정규장(09:00~15:30) 행만 쓰고, 파일로 두기 전에 ka10047의 최신 날짜가 그 거래일인지 확인한다.
-//    KRX 코드의 값은 15:30 뒤에도 바뀐다(시간외). 정규장 밖 행은 버린다.
+//  - 분봉: ka10046(체결강도추이시간별)의 cntr_str(당일 누적). 한 번에 60분, next-key로 08:00까지. 가장 최근 거래일만 주고
+//    행에 날짜가 없다. 그래서 08:00~20:00 행만 쓰고, 파일로 두기 전에 ka10047의 최신 날짜가 그 거래일인지 확인한다.
+//    저장 파일의 exchange가 'AL'이 아니면 예전 KRX 정규장 자료다. 지난날은 그대로 보여 주고, 지금 거래일 것은 다시 받아 바꾼다.
 //  - 장중 등록 종목: ka10095 한 번(최대 100종목)으로 매분 받는다(tick).
 //  - 그날 받은 값은 <저장 폴더>-live/<날짜>/<종목>.jsonl에 덧붙여 둔다(2026-12-08 사용자 요청: 다른 종목을 보다가 돌아와도,
-//    서버를 다시 켜도 바로 보이게). 마감 뒤 확정 파일은 ka10046으로 09:00까지 받은 값만 쓴다.
+//    서버를 다시 켜도 바로 보이게). 마감 뒤 확정 파일은 ka10046으로 08:00까지 받은 값만 쓴다.
 //  - 호출은 axios 기본 인스턴스를 거쳐 키움 관문(kiwoom-gate.js: api-id별 초당 4건 · 앱키 전체 12건)을 지난다.
 const fs = require('node:fs'), path = require('node:path'), zlib = require('node:zlib');
 
 const URL = 'https://api.kiwoom.com/api/dostk/';
 const CODE = /^[0-9A-Za-z]{6}$/;
 const DAY_RE = /^\d{8}$/;
-const OPEN = 540, CLOSE = 930;                 // 정규장 09:00~15:30(분)
+const OPEN = 480, CLOSE = 1200;                // 통합 거래 시간 08:00~20:00(분)
+const EXCHANGE = 'AL';                          // 통합(KRX+NXT)
+const brokerCode = code => `${code}_${EXCHANGE}`;
 const MAX_STATES = 100, KEEP_DAYS = 400, DAY_PAGE = 60, MAX_PAGES = 30, BATCH = 100;
 const num = value => value == null || String(value).trim() === '' || !Number.isFinite(Number(value)) ? null : Number(value);
 const abs = value => { const n = num(value); return n == null ? null : Math.abs(n); };
@@ -46,7 +49,7 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
         return { data: response.data || {}, next: more ? String(response.headers?.['next-key'] || '') : '' };
     }
     async function dailyPage(code, next = '') {
-        const page = await post('mrkcond', 'ka10047', { stk_cd: code }, next);
+        const page = await post('mrkcond', 'ka10047', { stk_cd: brokerCode(code) }, next);
         const rows = (Array.isArray(page.data.cntr_str_daly) ? page.data.cntr_str_daly : [])
             .map(row => ({ day: String(row.dt || ''), value: num(row.cntr_str), volume: abs(row.acc_trde_qty) }))
             .filter(row => DAY_RE.test(row.day));
@@ -84,7 +87,7 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
         const older = [...set.rows.keys()].filter(day => day <= to).sort(), picked = older.slice(-DAY_PAGE);
         const more = picked.length > 0 && (older.length > picked.length || !!set.next);
         return { success: true, mode: 'day', code, points: picked.map(day => ({ time: day, value: set.rows.get(day).value })),
-            has_more: more, cursor: more ? dayBefore(picked[0]) : null, warnings: [], source: '키움', basis: '키움 일별 체결강도(KRX)' };
+            has_more: more, cursor: more ? dayBefore(picked[0]) : null, warnings: [], source: '키움', basis: '키움 일별 체결강도(통합)' };
     }
     // ---- 분봉: 저장 파일
     const fileFor = (code, day) => path.join(directory, code, `${day}.json.gz`);
@@ -94,12 +97,12 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
     function readFile(code, day) {
         try {
             const value = JSON.parse(zlib.gunzipSync(fs.readFileSync(fileFor(code, day))).toString('utf8'));
-            return Array.isArray(value?.points) ? value.points : null;
+            return Array.isArray(value?.points) ? { points: value.points, combined: value.exchange === EXCHANGE } : null;
         } catch { return null; }
     }
     function writeFile(code, day, points) {
         if (!store) return false;
-        const target = fileFor(code, day), body = JSON.stringify({ code, day, savedAt: now(), points });
+        const target = fileFor(code, day), body = JSON.stringify({ code, day, exchange: EXCHANGE, savedAt: now(), points });
         try {
             fs.mkdirSync(path.dirname(target), { recursive: true });
             const temp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`; fs.writeFileSync(temp, zlib.gzipSync(body));
@@ -112,7 +115,7 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
         } catch (error) { log(`[체결강도] 저장 실패 ${code} ${day}: ${error.message}`); return false; }
     }
     // ---- 분봉: 한 거래일
-    // 지금 키움이 분 자료를 주는 거래일: 장이 열린 날 09:00부터는 오늘, 그 전이나 휴장일에는 가장 가까운 지난 거래일.
+    // 지금 키움이 분 자료를 주는 거래일: 장이 열린 날 08:00부터는 오늘, 그 전이나 휴장일에는 가장 가까운 지난 거래일.
     function sessionDay() {
         const t = now(), today = kstDay(t);
         if (kstMinutes(t) >= OPEN && openDate(today) !== false) return today;
@@ -121,10 +124,11 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
     }
     const liveNow = day => day === kstDay(now()) && kstMinutes(now()) >= OPEN && kstMinutes(now()) <= CLOSE + 1;
     const sorted = map => [...map.values()].sort((a, b) => a.time.localeCompare(b.time));
-    // covered: ka10046으로 09:00부터 빈틈없이 받은 마지막 분. polled: 매분 조회(ka10095)까지 쳐서 빈틈없는 마지막 분.
+    // covered: ka10046으로 08:00부터 빈틈없이 받은 마지막 분. polled: 매분 조회(ka10095)까지 쳐서 빈틈없는 마지막 분.
     const newState = (code, day) => ({ code, day, points: new Map(), covered: 0, polled: 0, fetchedAt: 0, complete: false, saved: false, job: null, error: '' });
     // ---- 그날 값 파일: 한 줄에 ['x'(ka10046) · 'p'(ka10095), time, value, price, volume] 또는 ['c' · 's', 분](covered · polled).
-    const liveFile = (code, day) => path.join(liveDirectory, day, code + '.jsonl');
+    // 이름에 거래소를 붙인다(2026-12-08): 같은 날 먼저 쌓인 KRX 값(<종목>.jsonl)은 읽지 않아 섞이지 않는다.
+    const liveFile = (code, day) => path.join(liveDirectory, day, brokerCode(code) + '.jsonl');
     function loadLive(state) {
         let text;
         try { text = fs.readFileSync(liveFile(state.code, state.day), 'utf8'); } catch { return; }
@@ -162,13 +166,13 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
         if (state && state.day === day) { states.delete(code); states.set(code, state); return state; }
         state = newState(code, day);
         const saved = readFile(code, day);
-        if (saved) { for (const point of saved) state.points.set(point.time, point); state.complete = true; state.saved = true; }
+        if (saved?.combined) { for (const point of saved.points) state.points.set(point.time, point); state.complete = true; state.saved = true; }
         else if (store) loadLive(state);
         states.delete(code); states.set(code, state);
         while (states.size > MAX_STATES) states.delete(states.keys().next().value);
         return state;
     }
-    // 최신 쪽부터 이미 받은 분(없으면 09:00)까지 ka10046을 이어 받는다. 정규장 행만 담는다.
+    // 최신 쪽부터 이미 받은 분(없으면 08:00)까지 ka10046을 이어 받는다. 08:00~20:00 행만 담는다.
     async function refresh(state, { gap = pageGapMs, abort = () => false, gapFirst = false } = {}) {
         const startedAt = now(), exact = state.covered || OPEN, changed = [];
         // 장중에는 매분 조회로 이어진 데까지만 다시 받으면 된다(돌아왔을 때 빠르게). 마감 뒤에는 ka10046으로 빈틈없이 받는다.
@@ -177,7 +181,7 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
         for (let page = 0; page < MAX_PAGES; page++) {
             if (page || gapFirst) await pause(gap);
             if (abort()) return false;
-            const result = await post('mrkcond', 'ka10046', { stk_cd: state.code }, next);
+            const result = await post('mrkcond', 'ka10046', { stk_cd: brokerCode(state.code) }, next);
             const rows = Array.isArray(result.data.cntr_str_tm) ? result.data.cntr_str_tm : [];
             let oldest = Infinity;
             for (const row of rows) {
@@ -193,7 +197,7 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
                 newest = Math.max(newest, minute);
             }
             if (!rows.length || oldest <= target || !result.next || result.next === next) {
-                // 09:00부터 이어진 범위는 이번에 거기까지 내려갔을 때만 늘린다.
+                // 08:00부터 이어진 범위는 이번에 거기까지 내려갔을 때만 늘린다.
                 if ((oldest <= exact || !result.next) && newest > state.covered) { state.covered = newest; changed.push(['c', newest]); }
                 state.fetchedAt = startedAt; appendLive(state, changed); return true;
             }
@@ -201,7 +205,7 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
         }
         throw failure('분봉 연속조회가 끝나지 않았습니다.', 502);
     }
-    // 장이 끝난 뒤 한 번 더 받은 자료인지(15:31 이후, 또는 다른 날).
+    // 장이 끝난 뒤 한 번 더 받은 자료인지(20:01 이후, 또는 다른 날).
     const afterClose = state => state.fetchedAt > 0 && (kstDay(state.fetchedAt) > state.day || kstDay(state.fetchedAt) === state.day && kstMinutes(state.fetchedAt) > CLOSE);
     // 파일로 두기 전 날짜 확인: ka10046 행에는 날짜가 없다. ka10047의 최신 날짜가 그 거래일이어야 한다.
     async function sameDay(state) {
@@ -226,7 +230,7 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
         let received = 0;
         for (let i = 0; i < list.length; i += BATCH) {
             if (i) await pause(pageGapMs);
-            const { data } = await post('stkinfo', 'ka10095', { stk_cd: list.slice(i, i + BATCH).join('|') });
+            const { data } = await post('stkinfo', 'ka10095', { stk_cd: list.slice(i, i + BATCH).map(brokerCode).join('|') });
             for (const row of Array.isArray(data.atn_stk_infr) ? data.atn_stk_infr : []) {
                 const code = String(row.stk_cd || '').slice(0, 6), hhmm = String(row.cntr_tm || '').slice(0, 4), minute = minutesOf(hhmm), value = num(row.cntr_str);
                 if (!CODE.test(code) || row.dt && String(row.dt) !== compact(today) || current < OPEN) continue;
@@ -245,7 +249,7 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
         }
         return received;
     }
-    // 서버가 몇 초마다 부른다. 거래일 09:00~15:31에 분마다 한 번, 분 끝 무렵(50초 뒤)에 받는다.
+    // 서버가 몇 초마다 부른다. 거래일 08:00~20:01에 분마다 한 번, 분 끝 무렵(50초 뒤)에 받는다.
     function tick(codes) {
         const t = now(), today = kstDay(t), minute = kstMinutes(t), key = today + ':' + minute;
         if (weekend(today) || openDate(today) === false || minute < OPEN || minute > CLOSE + 1) return Promise.resolve(false);
@@ -258,13 +262,13 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
         return live.job;
     }
     async function queryMinute(code, cursor) {
-        const warnings = [], liveDay = sessionDay(), basis = { source: '키움', basis: '당일 누적 체결강도(KRX)' };
+        const warnings = [], liveDay = sessionDay(), basis = { source: '키움', basis: '당일 누적 체결강도(통합)' };
         // cursor = 그 날짜 또는 그 앞에서 가장 가까운 저장일(과거 구간 보기가 구간 끝 날짜로 바로 갈 때도 쓴다). 지금 거래일 이후면 오늘 흐름을 그대로 답한다.
         if (cursor && dashed(cursor) < liveDay) {
-            const saved = listDays(code).filter(item => item <= dashed(cursor)), day = saved.at(-1) || dashed(cursor), points = saved.length ? readFile(code, day) : null;
+            const saved = listDays(code).filter(item => item <= dashed(cursor)), day = saved.at(-1) || dashed(cursor), record = saved.length ? readFile(code, day) : null, points = record?.points;
             const older = saved.slice(0, -1);
             return { success: true, mode: 'minute', code, day, points: points || [], has_more: older.length > 0, cursor: older.length ? compact(older.at(-1)) : null,
-                warnings: points ? [] : ['저장된 분봉이 없습니다.'], pending: false, ...basis };
+                warnings: points ? [] : ['저장된 분봉이 없습니다.'], pending: false, ...basis, ...(record && !record.combined ? { basis: '당일 누적 체결강도(KRX 정규장 · 2026-12-07까지 저장분)' } : {}) };
         }
         const day = liveDay, state = stateFor(code, day);
         if (!state.complete) {
@@ -290,7 +294,7 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
     // 'saved' · 'exists' · 'empty'(그날 값 없음) · 'failed' · 'aborted'(시간대나 거래일이 바뀜) · 'off'(저장 끔)
     async function collect(code, day, abort = () => false) {
         if (!store) return 'off';
-        if (fs.existsSync(fileFor(code, day))) return 'exists';
+        if (readFile(code, day)?.combined) return 'exists';
         const gone = () => abort() || sessionDay() !== day || liveNow(day);
         if (gone()) return 'aborted';
         const state = newState(code, day);

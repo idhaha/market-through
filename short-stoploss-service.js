@@ -446,7 +446,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
     }
     async function quote(code, ex) {
         const r = await call('stkinfo', 'ka10001', { stk_cd: ex === 'NXT' ? code + '_NX' : code });
-        return { name: String(r.stk_nm || '').trim(), cur: abs(r.cur_prc), exp: abs(r.exp_cntr_pric), volume: abs(r.trde_qty), open: abs(r.open_pric), upper: abs(r.upl_pric), lower: abs(r.lst_pric), base: abs(r.base_pric), ok: r.return_code === 0 };
+        return { name: String(r.stk_nm || '').trim(), cur: abs(r.cur_prc), exp: abs(r.exp_cntr_pric), volume: abs(r.trde_qty), open: abs(r.open_pric), upper: abs(r.upl_pric), lower: abs(r.lst_pric), base: abs(r.base_pric), blank: String(r.open_pric ?? '').trim() === '', ok: r.return_code === 0 };
     }
     // 정정 기준 호가: 대주상환(매수)은 매도1호가, 현물 매도는 매수1호가
     async function bestAsk(code, ex) { const r = await call('mrkcond', 'ka10004', { stk_cd: ex === 'NXT' ? code + '_NX' : code }); return abs(spot ? r.buy_fpr_bid : r.sel_fpr_bid); }
@@ -999,6 +999,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
     // NXT 시가 판정(2026-12-08, 측정 중): KRX 시가처럼 시가(open_pric)만 신호로 쓴다. 거래량은 시가 전에도 있을 수 있어 보지 않는다.
     // 07:50~08:00의 시가를 적어 두고(전날 값이 남아 있을 수 있다), 시가가 한 번 0이 된 뒤 생기거나 적어 둔 값과 달라지면 08:00~08:50에 한 번 판정한다.
     // 놓침 · 시가 없음 · 조건 밖 처리는 KRX 시가와 같다.
+    // rc 0인데 값이 모두 빈 응답(2026-12-08 07:53:14)은 0이 아니라 '못 읽음'이다. 비워짐으로 치면 전날 값 보호가 풀린다.
     async function nxtOpenStep(e, t, seg, day, minutes) {
         const waiting = () => { e.lastCheck = { at: t, text: `NXT 시가 대기 · ${day} 08:00 판정` }; };
         if (!nxtOpenEnabled()) { e.lastCheck = { at: t, text: 'NXT 시가 진입 off · 판정 안 함' }; return; }
@@ -1006,7 +1007,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         if (e.seen.judged) return;
         if (minutes < 470) return waiting();
         if (minutes < 480) {
-            const q = await quote(e.code, 'NXT'); if (q.ok) { e.seen.pre = true; e.seen.before = q.open; if (!(q.open > 0)) e.seen.cleared = true; }
+            const q = await quote(e.code, 'NXT'); if (q.ok && !q.blank) { e.seen.pre = true; e.seen.before = q.open; if (!(q.open > 0)) e.seen.cleared = true; }
             return waiting();
         }
         if (minutes >= 530) {
@@ -1014,7 +1015,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             e.lastCheck = { at: t, text: 'NXT 시가 없음 · 오늘은 판정 안 함' }; return entryDayEnd(e, day);
         }
         if (seg?.id !== 'NXT_PRE') return;
-        const q = await quote(e.code, 'NXT'); if (!q.ok) return;
+        const q = await quote(e.code, 'NXT'); if (!q.ok || q.blank) return;
         if (!(q.open > 0)) { e.seen.cleared = true; return waiting(); }
         // 감시 전부터 본 값이 있는데 지워진 적도 달라진 적도 없으면 전날 값이다.
         if (e.seen.pre && !e.seen.cleared && q.open === e.seen.before) return waiting();
