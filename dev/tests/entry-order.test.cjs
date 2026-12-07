@@ -5,7 +5,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), os = requ
 const { createShortStopLoss } = require('../../short-stoploss-service');
 
 const T = (hm, day = '2026-12-07') => Date.parse(`${day}T${hm}+09:00`);
-function build({ start = '08:50:00', gate = true, hold = null, io = '현금매수', crd = '' } = {}) {
+function build({ start = '08:50:00', gate = true, hold = null, io = '현금매수', crd = '', nxtGate = false } = {}) {
     const clock = { t: T(start) };
     const k = { open: 0, price: 73000, orders: [], seq: 700, hold: hold ? { ...hold } : null, gate, io, crd, base: 72000, upper: 93600, lower: 50400, sells: [] };
     const r = d => ({ status: 200, data: { return_code: 0, ...d } });
@@ -15,6 +15,7 @@ function build({ start = '08:50:00', gate = true, hold = null, io = '현금매�
         if (a === 'kt00018') return r({ acnt_evlt_remn_indv_tot: k.hold ? [{ stk_cd: 'A005930', stk_nm: '삼성전자', crd_tp: k.hold.credit ? '03' : '00', crd_tp_nm: k.hold.credit ? '유통융자' : '', crd_loan_dt: k.hold.credit ? '20261209' : '', rmnd_qty: String(k.hold.qty), trde_able_qty: String(k.hold.qty), pur_pric: String(k.hold.avg), pur_amt: String(k.hold.qty * k.hold.avg), cur_prc: String(k.price), evltv_prft: '0', prft_rt: '0' }] : [] });
         if (a === 'ka10085') return r({ acnt_prft_rt: [] });
         if (a === 'kt00005') return r({ ch_uncla: '0' });
+        if (a === 'ka10001' && k.nx && String(body.stk_cd).endsWith('_NX')) return r({ stk_nm: '삼성전자', cur_prc: '+' + (k.nx.open || k.base), trde_qty: String(k.nx.volume), base_pric: String(k.base), open_pric: k.nx.open ? '+' + k.nx.open : '0', upl_pric: '+' + k.upper, lst_pric: '-' + k.lower });
         if (a === 'ka10001') return r({ stk_nm: '삼성전자', cur_prc: '+' + k.price, trde_qty: '100', base_pric: String(k.base), open_pric: k.open ? '+' + k.open : '0', upl_pric: '+' + k.upper, lst_pric: '-' + k.lower });
         if (a === 'kt10000' || a === 'kt10006') { (a === 'kt10006' ? (k.credOrders = k.credOrders || []) : k.orders).push(body); const o = String(++k.seq).padStart(7, '0'); const q = +body.ord_qty, p = +body.ord_uv; k.book = { o, q, p }; const h = k.hold || { qty: 0, avg: 0 }; k.hold = { qty: h.qty + q, avg: Math.round((h.qty * h.avg + q * p) / (h.qty + q)), credit: a === 'kt10006' || h.credit }; return r({ ord_no: o }); }
         if (a === 'ka10075') return r({ oso: [] });
@@ -23,7 +24,7 @@ function build({ start = '08:50:00', gate = true, hold = null, io = '현금매�
         return r({});
     } };
     const halts = [];
-    const svc = createShortStopLoss({ side: 'spot', directory: fs.mkdtempSync(path.join(os.tmpdir(), 'entry-')), http, getToken: async () => 't', enabled: () => true, entryEnabled: () => k.gate, openDate: () => true,
+    const svc = createShortStopLoss({ side: 'spot', directory: fs.mkdtempSync(path.join(os.tmpdir(), 'entry-')), http, getToken: async () => 't', enabled: () => true, entryEnabled: () => k.gate, nxtOpenEnabled: () => nxtGate, openDate: () => true,
         now: () => clock.t, log: m => halts.push(m), wait: async ms => { clock.t += ms; } });
     return { clock, k, svc, halts };
 }
@@ -165,6 +166,40 @@ const settle = async (svc, id, want) => { for (let i = 0; i < 400; i++) { const 
         clock.t = T('09:00:01'); await svc.step();
         const done = await settle(svc, e.id, ['체결완료', '실패', '확인 필요']);
         assert.deepEqual([done.status, k.orders.length, k.orders[0].dmst_stex_tp], ['체결완료', 1, 'SOR']);
+    }
+    // 13-3) NXT 시가(2026-12-08): 기본은 잠겨 있어 등록할 수 없다
+    {
+        const { svc } = build({ start: '07:52:00' });
+        await assert.rejects(() => svc.create(entryInput({ entryBase: 'nxtopen' })), /NXT 시가 진입은 아직/);
+    }
+    // 13-4) NXT 시가를 켠 경우: 08:00 전 값(전날 값이 남아 있어도)은 판정하지 않고, 08:00 뒤 새 시가가 생기면 NXT로 주문한다
+    {
+        const { clock, k, svc } = build({ start: '07:52:00', nxtGate: true });
+        k.nx = { open: 71000, volume: 5000 };
+        const e = await svc.create(entryInput({ entryBase: 'nxtopen' }));
+        await svc.step(); assert.equal(svc._state().entries[0].seen.pre, true);
+        clock.t = T('08:00:02'); await svc.step(); await new Promise(r => setTimeout(r, 30));
+        assert.deepEqual([k.orders.length, svc._state().entries[0].status], [0, '진입 대기'], '전날 값 그대로면 판정하지 않는다');
+        // KRX와 같은 문제(2026-12-04): 거래량은 시가 신호가 아니다. 전날 시가가 남은 채 거래량만 생겨도 주문하지 않는다.
+        k.nx = { open: 71000, volume: 7 }; clock.t = T('08:00:03'); await svc.step(); await new Promise(r => setTimeout(r, 30));
+        assert.deepEqual([k.orders.length, svc._state().entries[0].status], [0, '진입 대기'], '거래량만 바뀐 전날 시가로는 판정하지 않는다');
+        k.nx = { open: 0, volume: 0 }; clock.t = T('08:00:04'); await svc.step();
+        assert.equal(k.orders.length, 0, '아직 NXT 시가 없음');
+        k.nx = { open: 73000, volume: 3 }; clock.t = T('08:00:09'); await svc.step();
+        const done = await settle(svc, e.id, ['체결완료', '실패', '확인 필요']);
+        assert.deepEqual([done.status, k.orders.length, k.orders[0].dmst_stex_tp, k.orders[0].ord_uv], ['체결완료', 1, 'NXT', '74000']);
+        assert.ok(done.log.some(l => l.kind === '판정' && /NXT 시가 73,000/.test(l.text)));
+    }
+    // 13-5) NXT 시가: 08:00 뒤에 처음 보면 놓침, 08:50까지 시가가 없으면 그날 종료
+    {
+        const a = build({ start: '07:52:00', nxtGate: true }); a.k.nx = { open: 0, volume: 0 };
+        await a.svc.create(entryInput({ entryBase: 'nxtopen' }));
+        a.k.nx = { open: 73000, volume: 10 }; a.clock.t = T('08:03:00'); await a.svc.step();
+        assert.deepEqual([a.k.orders.length, a.svc._state().entries[0].status, a.svc._state().entries[0].log.some(l => l.kind === '시가 놓침')], [0, '만료', true]);
+        const b = build({ start: '07:52:00', nxtGate: true }); b.k.nx = { open: 0, volume: 0 };
+        await b.svc.create(entryInput({ entryBase: 'nxtopen' }));
+        await b.svc.step(); b.clock.t = T('08:30:00'); await b.svc.step(); b.clock.t = T('08:50:01'); await b.svc.step();
+        assert.deepEqual([b.k.orders.length, b.svc._state().entries[0].status, b.svc._state().entries[0].log.some(l => l.kind === '시가 없음')], [0, '만료', true]);
     }
     // 14) 수능일처럼 장이 10시에 열리는 날: 시가가 10:30까지 안 나와도 기다렸다가 10:00에 나오면 진입, 10:30까지 안 나오면 그날 종료
     {

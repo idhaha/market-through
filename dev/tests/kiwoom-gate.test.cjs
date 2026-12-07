@@ -87,3 +87,23 @@ test('keyOptions: 기본 앱키만 한도를 낮춘다(로컬 시험 KIWOOM_GATE
     await new Promise(r => setTimeout(r, 1100));
     assert.equal(done.filter(x => x === 'main').length, 3);
 });
+test('502: 조회(ka·kt000)만 잠시 뒤 한 번 더 보내고, 주문 · 토큰 발급은 다시 보내지 않는다(2026-12-08)', async () => {
+    const axios = require('axios').create(), sent = [], logs = [];
+    let fail = 1;
+    createKiwoomGates({ retryDelayMs: 5, log: m => logs.push(m) }).install(axios);
+    axios.defaults.adapter = async config => {
+        sent.push(config.headers['api-id'] || config.url);
+        const status = fail > 0 ? (fail--, 502) : 200, response = { data: { return_code: 0 }, status, statusText: '', headers: {}, config, request: {} };
+        if (!config.validateStatus(status)) throw Object.assign(new Error('Request failed with status code ' + status), { config, response });
+        return response;
+    };
+    const call = (path, api, extra = {}) => axios.post('https://api.kiwoom.com' + path, {}, { headers: { authorization: 'Bearer t', ...(api ? { 'api-id': api } : {}) }, ...extra });
+    const reset = n => { fail = n; sent.length = 0; };
+    assert.equal((await call('/api/dostk/chart', 'ka20006')).status, 200); assert.equal(sent.length, 2, '조회는 한 번 더');
+    reset(1); assert.equal((await call('/api/dostk/acnt', 'kt00018', { validateStatus: () => true })).status, 200); assert.equal(sent.length, 2, '상태를 거르지 않는 호출도 한 번 더');
+    reset(2); await assert.rejects(call('/api/dostk/chart', 'ka20006'), /502/); assert.equal(sent.length, 2, '두 번째도 502면 거기서 끝');
+    for (const [path, api] of [['/api/dostk/ordr', 'kt10000'], ['/api/dostk/ordr', 'kt10003'], ['/api/dostk/crdordr', 'kt10006'], ['/oauth2/token', '']]) {
+        reset(1); await assert.rejects(call(path, api), /502/); assert.equal(sent.length, 1, `${path} ${api}는 다시 보내지 않는다`);
+    }
+    assert.ok(logs.some(m => /502/.test(m) && /ka20006/.test(m)));
+});

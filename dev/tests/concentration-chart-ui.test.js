@@ -424,7 +424,9 @@ test('Rank table selection, timeframe controls, history, zoom, retries and stale
         // (2026-11-21: 59 of 60 requests in a parallel run). Wait for the second refresh's requests, then check that no third came.
         for (const until = Date.now() + 10000; requests.length < concurrentBefore + 2 * perRefresh && Date.now() < until;) { await idle(); await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50))); }
         await idle(); await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300))); await idle();
-        assert.equal(requests.length, concurrentBefore + 2 * perRefresh, 'overlapping refreshes are coalesced into one more');
+        // 체결강도 카드와 같은 가격(prices_only) 요청은 겹치면 한 번으로 합쳐질 수 있어, 쏠림율 조회만 센다(2026-12-08).
+        const ownOf = list => list.filter(r => !r.prices_only).length;
+        assert.equal(ownOf(requests.slice(concurrentBefore)), 2 * ownOf(requests.slice(refreshBefore, refreshBefore + perRefresh)), 'overlapping refreshes are coalesced into one more');
         fail = true;
         await tick();
         await page.evaluate(() => { void window.refreshConcentrationChart(); }); await idle();

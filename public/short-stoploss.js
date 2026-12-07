@@ -117,7 +117,9 @@
     const acctShort = x => acct8(x?.account || x?.acct || ''); // 계좌번호는 어디서나 앞 8자리(3699-5772-11 → 3699-5772, 2026-12-06 사용자 요청): 위쪽 실시간 표시도 같음
     const acct8 = a => { const d = String(a || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(0, 4) + '-' + d.slice(4, 8) : String(a || ''); }; // 앞 8자리(3699-5772-11 → 3699-5772, 2026-11-24)
     // 계좌는 표의 종목명 아래 줄, 종목 코드 오른쪽에 앞 8자리로(2026-11-24 사용자 결정, 계좌가 하나뿐이어도 보인다)
-    const acctTag = x => { const a = x.account || x.acct || state?.account; return a ? el('span', { class: 'acct-tag', title: '계좌 ' + acct8(a) }, acct8(a)) : ''; };
+    // 계좌마다 바탕색을 달리한다(2026-12-08 사용자 요청). 색은 서버가 주는 계좌 순서를 따른다(행 배경의 대주 파랑 · 신용 빨강과 겹치지 않는 색).
+    const acctColor = x => { const i = accounts().findIndex(a => x.acct ? a.id === x.acct : acct8(a.account) === acct8(x.account)); return 'acct-c' + (Math.max(0, i) % 3); };
+    const acctTag = x => { const a = x.account || x.acct || state?.account; return a ? el('span', { class: 'acct-tag ' + acctColor(x), title: '계좌 ' + acct8(a) }, acct8(a)) : ''; };
     const shown = list => list.filter(x => (!acctFilter || x.acct === acctFilter) && (filter === 'all' || x.side === filter));
     function renderAccounts() {
         const sel = $('acct'), list = accounts();

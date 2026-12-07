@@ -196,11 +196,13 @@ const { MAX_STOCKS, MAX_KEEP } = require('../../supply-limits');
         assert.equal(await picker.evaluate(el => el.open), true, 'A mouse click on a suggestion keeps the picker open');
         assert.equal(config.stocks.length, 4, 'Each add saves immediately without a separate save step');
         assert.equal(await picker.locator('form input[type="checkbox"]').count(), 0, '추가 칸에는 저장 기간 선택이 없다');
+        assert.equal(await picker.locator('.supply-picker-movers button:not(:disabled)').count(), 0, '줄을 고르기 전에는 ▲▼가 꺼져 있다');
         await add('005380'); await page.waitForFunction(text => document.querySelector('.supply-picker-count').textContent.includes(text), '등록 5/' + MAX_STOCKS);
         assert.deepEqual(puts.at(-1).keep, [], '새로 넣는 종목은 7일 저장이다');
         await picker.getByLabel(/현대차 계속 저장/).check(); await page.waitForFunction(() => document.querySelector('.supply-picker-count').textContent.includes('계속 저장 1/'));
-        assert.ok((await picker.locator('.supply-picker-stocks tr', { hasText: '005380' }).locator('.supply-picker-kind').textContent()).includes('계속 저장'));
-        assert.ok((await picker.locator('.supply-picker-stocks tr', { hasText: '005930' }).locator('.supply-picker-kind').textContent()).includes('7일 저장'));
+        assert.equal(await picker.locator('th.keep').textContent().then(text => text.trim()), '계속 저장');
+        assert.equal((await picker.locator('.supply-picker-stocks td.keep').allTextContents()).join('').trim(), '', '체크박스 옆에 7일 저장 같은 글자를 두지 않는다(체크 = 계속 저장)');
+        assert.match(await picker.locator('.supply-picker-default').textContent(), /기본은 7일 저장/, '기본값 안내는 목록 제목 옆 한 곳에 둔다');
         assert.equal(config.stocks.length, 5, '등록 상한이 5보다 커서 5종목째도 들어간다(2026-12-07)');
         assert.ok((await picker.locator('.supply-picker-count').textContent()).includes('등록 5/' + MAX_STOCKS + ' · 계속 저장 1/' + MAX_KEEP + ' · 7일 저장 4'));
         // 계속 저장: 체크하면 keep에 실려 저장되고 카운터가 바뀐다. 해제는 확인을 묻고, 거절하면 그대로다.
@@ -231,36 +233,43 @@ const { MAX_STOCKS, MAX_KEEP } = require('../../supply-limits');
         await codeHead.click(); assert.deepEqual(await order(), registered);
         await picker.locator('th.theme button').click(); assert.deepEqual((await order()).slice(0, 2), ['005380', '005930'], '자동차 · 반도체 순(내림차순)');
         await picker.locator('th.theme button').click(); await picker.locator('th.theme button').click();
-        assert.equal(await picker.locator('th.num button, th.act button').count(), 0);
-        // 순서 바꾸기: ▲▼와 끌기는 저장되고 카드 선택 목록에도 반영된다. 정렬 · 거르기 중에는 막는다.
+        assert.equal(await picker.locator('th.num .rank-sort-button, th.act button').count(), 0, '번호 · 삭제 칸에는 정렬이 없다');
+        // 순서 바꾸기: 머리글의 ▲▼(고른 줄을 옮김)와 끌기는 저장되고 카드 선택 목록에도 반영된다. 정렬 · 거르기 중에는 막는다.
         const saved = () => config.stocks.map(stock => stock.code);
         const dialog = 'dialog[aria-labelledby="rankCombinedSupplyChartPanelPickerTitle"] ';
         const settled = codes => page.waitForFunction(({ text, dialog }) => [...document.querySelectorAll(dialog + '.supply-picker-stocks .code')].map(td => td.textContent).join() === text
-            && !document.querySelector(dialog + '[data-move="down"]').disabled, { text: codes.join(), dialog });
-        const start = saved(), swapped = [start[1], start[0], ...start.slice(2)];
-        await picker.locator('tr[data-code="' + start[1] + '"] [data-move="up"]').click(); await settled(swapped);
-        assert.deepEqual(saved(), swapped);
-        assert.equal(await picker.locator('tr[data-code="' + start[1] + '"] [data-move="up"]').isDisabled(), true, '맨 위는 ▲를 끈다');
-        await picker.locator('tr[data-code="' + start[1] + '"] [data-move="down"]').click(); await settled(start);
+            && !document.querySelector(dialog + '.supply-picker-stocks .act button').disabled, { text: codes.join(), dialog });
+        const start = saved(), up = picker.locator('.supply-picker-movers [data-move="up"]'), down = picker.locator('.supply-picker-movers [data-move="down"]');
+        assert.equal(await picker.locator('.supply-picker-stocks [data-move]').count(), 0, '줄마다 화살표를 두지 않는다');
+        // 한 줄을 고르고 ▼를 이어서 누르면 같은 줄이 계속 내려간다.
+        await picker.locator('tr[data-code="' + start[0] + '"] td.code').click();
+        assert.deepEqual([await up.isDisabled(), await down.isDisabled()], [true, false], '맨 위는 ▲를 끈다');
+        const move = (code, to) => { const list = saved().filter(item => item !== code); list.splice(to, 0, code); return list; };
+        for (let to = 1; to <= 3; to++) { const next = move(start[0], to); await down.click(); await settled(next); await page.waitForTimeout(50); assert.deepEqual(saved(), next, '▼ ' + to + '번'); }
+        assert.equal(await picker.locator('tr.supply-picker-picked').getAttribute('data-code'), start[0], '옮긴 뒤에도 같은 줄이 골라져 있다');
+        for (let to = 2; to >= 0; to--) { const next = move(start[0], to); await up.click(); await settled(next); await page.waitForTimeout(50); assert.deepEqual(saved(), next, '▲'); }
+        assert.deepEqual(saved(), start);
         const last = start.at(-1), dragged = [last, ...start.slice(0, -1)];
         await picker.locator('tr[data-code="' + last + '"] .supply-picker-handle').dragTo(picker.locator('tr[data-code="' + start[0] + '"]'), { targetPosition: { x: 200, y: 4 } });
         await settled(dragged); assert.deepEqual(saved(), dragged, '끌어서 맨 위로');
         assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#rankCombinedSupplyChartPanel .supply-stock-select option')].map(o => o.value).filter(Boolean).slice(0, 5)), dragged.slice(0, 5));
         await picker.locator('tr[data-code="' + dragged[0] + '"] .supply-picker-handle').dragTo(picker.locator('tr[data-code="' + dragged.at(-1) + '"]'), { targetPosition: { x: 200, y: 30 } });
         await settled(start); assert.deepEqual(saved(), start, '끌어서 맨 아래로');
+        await picker.locator('tr[data-code="' + start[1] + '"] td.code').click();
+        const enabled = () => picker.locator('.supply-picker-movers button:not(:disabled)').count();
         await picker.locator('th.code button').click();
-        assert.equal(await picker.locator('.supply-picker-stocks [data-move]:not(:disabled)').count(), 0, '정렬 중에는 못 바꾼다');
+        assert.equal(await enabled(), 0, '정렬 중에는 못 바꾼다');
         await picker.locator('th.code button').click(); await picker.locator('th.code button').click();
-        assert.ok(await picker.locator('.supply-picker-stocks [data-move]:not(:disabled)').count() > 0);
+        assert.ok(await enabled() > 0);
         await picker.locator('.supply-picker-filter').fill('삼성');
-        assert.equal(await picker.locator('.supply-picker-stocks [data-move]:not(:disabled)').count(), 0, '거르기 중에는 못 바꾼다');
+        assert.equal(await enabled(), 0, '거르기 중에는 못 바꾼다');
         await picker.locator('.supply-picker-filter').fill('');
         // 저장 기간으로 거르기
-        await picker.getByRole('button', { name: '계속 저장', exact: true }).click();
-        assert.equal(await picker.locator('.supply-picker-stocks tr').count(), 1, '계속 저장만 보면 1종목'); assert.equal(await picker.getByRole('button', { name: '계속 저장', exact: true }).getAttribute('aria-pressed'), 'true');
-        await picker.getByRole('button', { name: '7일 저장', exact: true }).click();
+        await picker.locator('.supply-picker-kinds').getByRole('button', { name: '계속 저장', exact: true }).click();
+        assert.equal(await picker.locator('.supply-picker-stocks tr').count(), 1, '계속 저장만 보면 1종목'); assert.equal(await picker.locator('.supply-picker-kinds').getByRole('button', { name: '계속 저장', exact: true }).getAttribute('aria-pressed'), 'true');
+        await picker.locator('.supply-picker-kinds').getByRole('button', { name: '7일 저장', exact: true }).click();
         assert.equal(await picker.locator('.supply-picker-stocks tr').count(), 4, '7일 저장만 보면 나머지 4종목');
-        await picker.getByRole('button', { name: '전체', exact: true }).click();
+        await picker.locator('.supply-picker-kinds').getByRole('button', { name: '전체', exact: true }).click();
         assert.equal(await picker.locator('.supply-picker-stocks tr').count(), 5);
         await picker.getByRole('button', { name: '닫기', exact: true }).click();
         assert.equal(await picker.evaluate(el => el.open), false);

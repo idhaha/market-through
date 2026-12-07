@@ -66,7 +66,7 @@ function createKiwoomGate({ key, perApi = 4, total = 12, cooldownMs = 1000, now 
 
 // 앱키별 관문 모음 + axios 가로채기.
 // keyOptions: 앱키별로 한도를 따로 줄 때(2026-11-30, 예: 로컬 시험에서 기본 앱키만 낮춤 { main: { perApi: 2, total: 4 } }).
-function createKiwoomGates({ options = {}, keyOptions = {}, log = () => {}, now = Date.now } = {}) {
+function createKiwoomGates({ options = {}, keyOptions = {}, log = () => {}, now = Date.now, retryDelayMs = 1000 } = {}) {
     const gates = new Map(), tokens = new Map(), rejectedListeners = [];
     const gate = key => { if (!gates.has(key)) gates.set(key, createKiwoomGate({ key, now, ...options, ...(keyOptions[key] || {}) })); return gates.get(key); };
     gate('main');
@@ -98,8 +98,21 @@ function createKiwoomGates({ options = {}, keyOptions = {}, log = () => {}, now 
             if (gate(g.key).report(g.api, { status, code: limitCode(data) })) log(`[키움 관문] ${g.key} 앱키 ${g.api} 한도 초과(${status}${limitCode(data) ? ' ' + limitCode(data) : ''}) · 그 칸을 잠깐 쉼`);
             if (tokenRejected(data)) for (const listener of rejectedListeners) { try { listener(g.key, g.token); } catch {} }
         };
-        axios.interceptors.response.use(response => { check(response.config, response.status, response.data); return response; },
-            error => { check(error.config, error.response?.status, error.response?.data); return Promise.reject(error); });
+        // 502(키움 앞단 Bad Gateway)는 조회만 잠시 뒤 한 번 더 보낸다(2026-12-08 사용자 결정). 주문(kt10000대) · 토큰 발급은 접수됐을 수 있어 다시 보내지 않는다.
+        // 다시 보내는 요청도 위의 관문을 지나므로 호출 한도에 함께 센다.
+        const retry502 = async (config, status) => {
+            if (status !== 502 || !config?.kiwoomGate || config.retried502 || !/^(ka\d+|kt000\d\d)$/.test(config.kiwoomGate.api)) return null;
+            await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+            log(`[키움 관문] ${config.kiwoomGate.api} 502 응답 · 한 번 더 요청합니다`);
+            return axios.request({ ...config, retried502: true });
+        };
+        axios.interceptors.response.use(async response => { check(response.config, response.status, response.data); return await retry502(response.config, response.status) || response; },
+            async error => {
+                check(error.config, error.response?.status, error.response?.data);
+                const again = await retry502(error.config, error.response?.status);
+                if (again) return again;
+                throw error;
+            });
         return api;
     }
     const api = {

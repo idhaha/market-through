@@ -65,6 +65,9 @@ body.form-closed .fold-btn svg{transform:rotate(180deg)}
 .namecell .name,.namecell .code{overflow:hidden;text-overflow:ellipsis}
 .namecell .code{font-size:11px}
 .acct-tag{margin-left:4px;padding:0 3px;border:1px solid #C9D2E0;border-radius:3px;font-size:10px;color:#3C4657;background:#F3F6FA}
+.acct-tag.acct-c0{background:#DCF2E1;border-color:#7CC492;color:#14532D}
+.acct-tag.acct-c1{background:#FFEDB8;border-color:#D9A62E;color:#5F3F00}
+.acct-tag.acct-c2{background:#EADFFB;border-color:#A98BDD;color:#3B2170}
 /* 표에서는 대출일 아래 줄(2026-11-23) */
 .tbl td > .acct-tag{display:block;width:max-content;margin:2px 0 0;line-height:14px}
 .tbl .r{text-align:right}
