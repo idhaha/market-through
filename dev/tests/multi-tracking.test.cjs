@@ -157,6 +157,22 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
         const saturday = (await get('/api/multi-tracking/data?date=2026-12-07&codes=005930')).stocks['005930'];
         assert.equal(saturday.price.type, 'candle');
 
+        // ---- 장 시작(08:00) 전 · 휴장일에는 직전 장이 기준일이다(2026-12-09)
+        for (const [time, expected] of [['2026-12-08T07:59:00', '2026-12-07'], ['2026-12-08T08:00:00', '2026-12-08'], ['2026-12-08T21:00:00', '2026-12-08'],
+            ['2026-12-09T00:05:00', '2026-12-08'], ['2026-12-07T07:00:00', '2026-12-04'], ['2026-12-09T08:00:00', '2026-12-08'], ['2026-12-12T11:00:00', '2026-12-08'], ['2026-12-13T09:00:00', '2026-12-08']]) {
+            clock.t = at(time);
+            assert.equal((await get('/api/multi-tracking/overview')).sessionDay, expected, time);
+        }
+
+        // 오늘 첫 자료가 들어오면 그때 오늘로 넘어간다
+        fs.mkdirSync(path.join(root, 'kiwoom-strength-live', '2026-12-09'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-09', '005930_AL.jsonl'), JSON.stringify(['p', '20261209080000', 100, 70000, 1]) + '\n');
+        for (const [time, expected] of [['2026-12-09T07:59:00', '2026-12-08'], ['2026-12-09T08:01:00', '2026-12-09']]) {
+            clock.t = at(time);
+            assert.equal((await get('/api/multi-tracking/overview')).sessionDay, expected, time);
+        }
+        fs.rmSync(path.join(root, 'kiwoom-strength-live', '2026-12-09'), { recursive: true });
+
         // ---- 테마 · 순서: 구성은 그대로, 계속 저장 표시 유지
         clock.t = at('2026-12-08T10:31:00');
         const arrange = body => call('/api/multi-tracking/arrange', { ...admin, body });

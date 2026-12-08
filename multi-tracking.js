@@ -53,17 +53,33 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         Object.assign(datesCache, { at: now(), key, value: [...days].filter(day => DAY.test(day) && day < today && openDate(day) !== false).sort() });
         return datesCache.value;
     }
+    // 처음 보여 주는 날(2026-12-09, 기존 카드의 당일 = rank-chart-axis.js sessionDay와 같은 규칙):
+    // 거래일 08:00부터는 오늘, 그 전이나 휴장일에는 직전 거래일. 그 날 자료가 아직 없으면 자료가 있는 가장 가까운 지난 거래일.
+    const openDay = day => openDate(day) !== false && ![0, 6].includes(new Date(day + 'T00:00:00Z').getUTCDay());
+    function previousOpenDay(day) {
+        for (let i = 1; i <= 14; i++) {
+            const past = new Date(Date.parse(day + 'T00:00:00Z') - i * 86400000).toISOString().slice(0, 10);
+            if (openDay(past)) return past;
+        }
+        return day;
+    }
+    function shownDay(codes, today, minute) {
+        const first = openDay(today) && minute >= OPEN ? today : previousOpenDay(today);
+        const hasData = day => codes.some(code => safe(() => strength.stored(code, day)).length || safe(() => supplyDays(code)).includes(day));
+        for (let day = first, i = 0; i < 10; i++, day = previousOpenDay(day)) if (hasData(day)) return day;
+        return first;
+    }
     function overview() {
         const config = supply.store.config(), today = kstDay(now()), minute = kstMinute(now());
         const registered = new Set(config.stocks.map(stock => stock.code));
         const items = rankItems(registered);
-        const dates = savedDates([...new Set([...registered, ...items.map(item => item.code)])], today);
-        const trading = openDate(today) !== false && ![0, 6].includes(new Date(today + 'T00:00:00Z').getUTCDay());
-        return { success: true, today, minute, trading, live: trading && minute >= OPEN && minute <= CLOSE + 1,
+        const codes = [...new Set([...registered, ...items.map(item => item.code)])];
+        const dates = savedDates(codes, today), trading = openDay(today), sessionDay = shownDay(codes, today, minute);
+        return { success: true, today, sessionDay, minute, trading, live: trading && minute >= OPEN && minute <= CLOSE + 1,
             revision: config.revision,
             stocks: config.stocks.map(stock => ({ code: stock.code, name: stock.name, theme: stock.theme || '', keep: !!stock.keep })),
             rank: { turnoverAt: ranks.turnover?.at || null, viewsAt: ranks.views?.at || null, items },
-            dates, openDelays: openDelays([...dates, today]) };
+            dates, openDelays: openDelays([...dates, sessionDay, today]) };
     }
     // ---- 한 종목의 하루: 파일만 읽는다
     const strengthRows = (code, day) => safe(() => strength.stored(code, day))

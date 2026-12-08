@@ -125,9 +125,9 @@
         busy = true;
         try {
             const next = await request('/api/multi-tracking/overview');
-            if (overview && overview.today !== next.today) { cache.clear(); received.clear(); days = []; zoom = null; }
+            if (overview && (overview.today !== next.today || overview.sessionDay !== next.sessionDay)) { cache.clear(); received.clear(); days = []; zoom = null; }
             overview = next;
-            if (!days.length) days = [overview.today];
+            if (!days.length) days = [overview.sessionDay];
             const full = kind === 'full' || Date.now() - fullAt >= FULL_EVERY;
             if (kind === 'full') cache.clear();
             await loadData(full);
@@ -264,7 +264,7 @@
         return has ? '미등록 · 다른 카드에서 본 일부 자료' : '미등록 · 저장 자료 없음';
     }
     function lastPrice(code) {
-        const part = dataOf(code, overview.today), row = part?.price.rows.at(-1);
+        const part = dataOf(code, overview.sessionDay), row = part?.price.rows.at(-1);
         return row ? won(row.at(-1)) : '—';
     }
     const at = f => 'calc((100% - ' + AXIS + 'px) * ' + f + ')';
@@ -487,7 +487,7 @@
     }
     function stampText() {
         if (!overview) return;
-        const range = days.length === 1 ? '당일 ' + days[0] : days[0] + ' ~ ' + days.at(-1);
+        const range = days.length === 1 ? (days[0] === overview.today ? '당일 ' : '직전 장 ') + days[0] : days[0] + ' ~ ' + days.at(-1);
         const label = u => { const { i, m } = pointAt(u); return (days.length > 1 ? days[i].slice(5) + ' ' : '') + hhmm(m); };
         $('stamp').textContent = (tab === 'rank' ? '순위 기준 대금 ' + stamp(overview.rank.turnoverAt) + ' · 조회 ' + stamp(overview.rank.viewsAt) + ' · ' : '')
             + range + (zoom ? ' · 확대 ' + label(zoom[0]) + '~' + label(zoom[1]) : '') + (overview.live ? ' · 1분마다 갱신' : ' · 자동 갱신 멈춤');
@@ -500,7 +500,7 @@
         document.querySelectorAll('[data-tab]').forEach(other => other.classList.toggle('on', other === button));
         $('filter').value = ''; hover = null; scrollTo(0, 0); paint(); void reload('view');
     }));
-    $('today').addEventListener('click', () => { if (!overview) return; days = [overview.today]; zoom = null; paint(); void reload('view'); });
+    $('today').addEventListener('click', () => { if (!overview) return; days = [overview.sessionDay]; zoom = null; paint(); void reload('view'); });
     $('unzoom').addEventListener('click', () => setZoom(null));
     $('more').addEventListener('click', () => {
         const older = overview?.dates.filter(day => day < days[0]).at(-1);

@@ -329,6 +329,35 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.click('#refresh');
         await page.waitForFunction(() => /자동 갱신 멈춤/.test(document.getElementById('stamp').textContent));
 
+        // ---- 다음 날 장 시작 전에는 직전 장을 보여 주고, 08:00이 되면 당일로 넘어간다(2026-12-09)
+        await page.click('[data-tab="reg"]');
+        clock.t = at('2026-12-09T07:30:00');
+        await page.click('#refresh');
+        await page.waitForFunction(() => /직전 장 2026-12-08/.test(document.getElementById('stamp').textContent));
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .price')?.textContent === '63,456', null, { timeout: 5000 });
+        await page.waitForTimeout(500);
+        painted = await paintOf('100001');
+        assert.ok(painted.priceLine > 50 && painted.strengthRed + painted.strengthBlue > 40, '직전 장 그림 ' + JSON.stringify(painted));
+        await page.click('#more');
+        await page.waitForFunction(() => /2026-12-07 ~ 2026-12-08/.test(document.getElementById('stamp').textContent));
+        await page.click('#today');
+        await page.waitForFunction(() => /직전 장 2026-12-08/.test(document.getElementById('stamp').textContent));
+        clock.t = at('2026-12-09T08:00:10'); // 08:00이 지나도 오늘 자료가 아직 없으면 직전 장 그대로
+        await page.click('#refresh');
+        await page.waitForTimeout(1000);
+        assert.match(await page.textContent('#stamp'), /직전 장 2026-12-08/);
+        fs.mkdirSync(path.join(root, 'kiwoom-strength-live', '2026-12-09'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-09', '100001_AL.jsonl'), JSON.stringify(['p', '20261209080000', 100, 64567, 1]) + '\n');
+        clock.t = at('2026-12-09T08:01:10');
+        await hide(false);
+        await page.waitForFunction(() => /당일 2026-12-09/.test(document.getElementById('stamp').textContent), null, { timeout: 5000 });
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .price')?.textContent === '64,567', null, { timeout: 5000 });
+        assert.equal(await page.locator('.tile[data-code="100002"] .price').textContent(), '—', '장이 시작하면 오늘 자료만');
+        fs.rmSync(path.join(root, 'kiwoom-strength-live', '2026-12-09'), { recursive: true });
+        clock.t = at('2026-12-08T21:00:00');
+        await page.click('#refresh');
+        await page.waitForFunction(() => /당일 2026-12-08/.test(document.getElementById('stamp').textContent));
+
         // ---- 서버가 연결을 잊으면(재시작) 안내
         await page.evaluate(() => sessionStorage.setItem('multi-tracking-token', 'f'.repeat(64)));
         await page.reload();
