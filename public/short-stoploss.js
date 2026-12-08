@@ -6,17 +6,18 @@
     // 방향이 다른 고정 문구는 HTML의 sd-short · sd-spot 중 설정란 방향 것만 보인다(body.side-spot). 처음에는 마지막에 고른 방향(이 PC에 저장).
     const $ = id => document.getElementById(id);
     const fmt = n => Number(n || 0).toLocaleString('ko-KR');
-    const tick = p => p < 2000 ? 1 : p < 5000 ? 5 : p < 20000 ? 10 : p < 50000 ? 50 : p < 200000 ? 100 : p < 500000 ? 500 : 1000;
-    const floorTick = p => Math.floor(p / tick(p)) * tick(p);
-    const ceilTick = p => { const t = tick(p), c = Math.ceil(p / t) * t; return tick(c) === t ? c : Math.ceil(p / tick(c)) * tick(c); };
+    // ETF 호가단위는 2,000원 미만 1원 · 이상 5원(서버 short-stoploss-service.js와 같은 규칙)
+    const tick = (p, etf) => etf ? (p < 2000 ? 1 : 5) : p < 2000 ? 1 : p < 5000 ? 5 : p < 20000 ? 10 : p < 50000 ? 50 : p < 200000 ? 100 : p < 500000 ? 500 : 1000;
+    const floorTick = (p, etf) => Math.floor(p / tick(p, etf)) * tick(p, etf);
+    const ceilTick = (p, etf) => { const t = tick(p, etf), c = Math.ceil(p / t) * t; return tick(c, etf) === t ? c : Math.ceil(p / tick(c, etf)) * tick(c, etf); };
     // 청산 조건(2026-11-28, 서버 short-stoploss-service.js와 같은 규칙): 손절 · 익절 목표가 · 익절 트레일링. 예전 건은 손절 · 원만 켠 건
     const stopActive = w => w.stopOn !== false && w.trigger > 0;
     const targetActive = w => !!(w.profitOn && w.targetOn && w.target > 0);
     const trailActive = w => !!(w.profitOn && w.trailOn && w.trailMin > 0 && w.trailMa > 0);
     const pctNum = s => { const v = Math.abs(Number(String(s ?? '').normalize('NFKC').replace(/[^0-9.]/g, ''))); return Number.isFinite(v) ? Math.round(v * 10) / 10 : 0; };
     // 한 호가 위 · 아래(2026-11-23): 가격대 경계에서는 단위가 바뀐다(1,999 ↑ 2,000 ↑ 2,005 / 5,000 ↓ 4,995). 호가 단위에 안 맞는 값은 먼저 맞는 호가로 간다
-    const tickUp = p => { const a = floorTick(p); return a + tick(a); };
-    const tickDown = p => { const a = floorTick(p); return Math.max(1, a < p ? a : p - tick(p - 1)); };
+    const tickUp = (p, etf) => { const a = floorTick(p, etf); return a + tick(a, etf); };
+    const tickDown = (p, etf) => { const a = floorTick(p, etf); return Math.max(1, a < p ? a : p - tick(p - 1, etf)); };
     // 숫자 읽기: 한글 입력기 전각 모드로 친 숫자(７３５０)도 받는다. 예전에는 칸에 숫자가 보여도 0으로 읽혀 조건 추가가 꺼지고 추격 한도가 "-원"이었다
     const num = s => Number(String(s ?? '').normalize('NFKC').replace(/[^0-9]/g, ''));
     const el = (tag, props = {}, ...children) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(props)) { if (k === 'class') n.className = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v === true ? '' : v); } for (const c of children.flat()) if (c != null) n.append(c instanceof Node ? c : String(c)); return n; };
@@ -298,7 +299,7 @@
         return { n, base, lot, os };
     }
     function qtyText(w, lots = state.lots) {
-        if (w.entry) { if (w.qtyMode === 'shares') return `예정 ${fmt(w.qtyValue)}주`; const p = (w.plan?.estEntry || 0) ? addTicksC(w.plan.estEntry, w.ticks || 10) : 0; return p ? `예정 약 ${fmt(Math.floor(w.qtyValue / p))}주` : '예정'; }
+        if (w.entry) { if (w.qtyMode === 'shares') return `예정 ${fmt(w.qtyValue)}주`; const p = (w.plan?.estEntry || 0) ? addTicksC(w.plan.estEntry, w.ticks || 10, w.etf) : 0; return p ? `예정 약 ${fmt(Math.floor(w.qtyValue / p))}주` : '예정'; }
         const { n, base } = watchQty(w, lots);
         if (n == null) return w.qtyMode === 'pct' ? `- (${pctLabel(w.qtyValue)})` : '-';
         return `${fmt(n)}주${base > 0 ? ` (${Math.min(100, Math.round(n / base * 100))}%)` : ''}`;
@@ -461,7 +462,7 @@
             $('enBase').value = w.base; $('enOp').value = w.op; $('enCmp').value = w.cmp; enPct = (w.pct >= 0 ? '+' : '') + Number(w.pct).toFixed(1); enPrice = w.refPrice || 0; setEnMode(w.cmp);
             document.querySelector(`input[name="enQtyMode"][value="${w.qtyMode}"]`).checked = true; if (w.qtyMode === 'amount') $('enAmt').value = fmt(w.qtyValue); else $('enShares').value = String(w.qtyValue);
             $('enTicks').value = String(w.ticks); $('enUpper').checked = !!w.upperLimit; $('enUntil').value = w.until; $('enSearch').value = `${w.name} ${w.code}`;
-            enTarget = { code: w.code, name: w.name, nxt: w.nxt, prev: w.prevClose || 0, price: 0, upper: 0, lower: 0, open: 0 }; loadEntryTarget(w.code, true);
+            enTarget = { code: w.code, name: w.name, etf: w.etf, nxt: w.nxt, prev: w.prevClose || 0, price: 0, upper: 0, lower: 0, open: 0 }; loadEntryTarget(w.code, true);
         } else { $('enOn').checked = false; enTarget = null; }
         fillLotInfo(w.entry ? null : currentLot());
         $('trigger').value = src.trigger ? fmt(src.trigger) : ''; setExit(src); fillTarget(currentLot()); $('ticks').value = src.ticks; $('upperLimit').checked = !!src.upperLimit; $('fix').checked = src.fix !== false; $('chasePct').value = src.chasePct || 10;
@@ -485,7 +486,7 @@
     // 2026-11-29 사용자 결정: 대주 매입단가 −3%(호가 내림), 현물 매입단가 +3%(호가 올림)
     function fillTarget(lot) {
         if (num($('targetPrice').value)) return;
-        const avg = avgOf(lot), p = avg ? (SPOT() ? ceilTick(avg * 1.03) : floorTick(avg * 0.97)) : lot?.price || 0;
+        const avg = avgOf(lot), p = avg ? (SPOT() ? ceilTick(avg * 1.03, lot.etf) : floorTick(avg * 0.97, lot.etf)) : lot?.price || 0;
         $('targetPrice').value = p ? fmt(p) : '';
     }
     function formValue() {
@@ -514,7 +515,7 @@
         // 추격 한도 미리보기: 손절 감시가, 손절을 껐으면 목표가, 둘 다 없으면 현재가로 계산
         const capBase = ex.stop ? ex.stopPrice : ex.target ? ex.targetPrice : ex.trail ? lot?.price || 0 : 0;
         // 대주: 기준가 + %를 내림, 상한가를 넘으면 상한가. 현물: 기준가 − %를 올림, 하한가보다 낮으면 하한가(서버 주문도 같음)
-        const cap = !capBase ? 0 : SPOT() ? ceilTick(capBase * (1 - v.chasePct / 100)) : floorTick(capBase * (1 + v.chasePct / 100));
+        const cap = !capBase ? 0 : SPOT() ? ceilTick(capBase * (1 - v.chasePct / 100), lot?.etf) : floorTick(capBase * (1 + v.chasePct / 100), lot?.etf);
         const limitName = SPOT() ? '하한가' : '상한가', atLimit = SPOT() ? low && cap <= low : up && cap >= up;
         $('chaseNote').textContent = range || (!v.fix || v.upperLimit ? (v.upperLimit ? `${limitName} 주문` : '정정 안 함') : !cap ? '-원' : atLimit ? `${fmt(SPOT() ? low : up)}원(${limitName})` : `${fmt(cap)}원`);
         $('chaseNote').classList.toggle('warn', !!range); $('chaseNote').classList.toggle('warnfloat', !!range);
@@ -537,10 +538,10 @@
         // 화살표: 상한가에 닿으면 ↑, 하한가(없으면 1원)에 닿으면 ↓를 더 누를 수 없다
         const base = v.trigger || lot?.price || 0, floor = Math.max(1, low), stopPriceOn = v.stopOn && v.stopMode === 'price';
         $('trigUp').disabled = !stopPriceOn || !lot || !base || (up > 0 && base >= up);
-        $('trigDown').disabled = !stopPriceOn || !lot || !base || (v.trigger ? v.trigger <= floor : floorTick(base) < floor);
+        $('trigDown').disabled = !stopPriceOn || !lot || !base || (v.trigger ? v.trigger <= floor : floorTick(base, lot.etf) < floor);
         const tBase = v.target || lot?.price || 0, targetPriceOn = v.profitOn && v.targetOn && v.targetMode === 'price';
         $('tgUp').disabled = !targetPriceOn || !lot || !tBase || (up > 0 && tBase >= up);
-        $('tgDown').disabled = !targetPriceOn || !lot || !tBase || (v.target ? v.target <= floor : floorTick(tBase) < floor);
+        $('tgDown').disabled = !targetPriceOn || !lot || !tBase || (v.target ? v.target <= floor : floorTick(tBase, lot.etf) < floor);
         renderExit(v, lot, ex); placeWarns();
     }
     // 켠 조건 · 원 단위 값 · 등록 가능 여부
@@ -548,8 +549,8 @@
         const basis = b => b === 'reg' ? regOf(lot) : avgOf(lot);
         // % → 원(서버와 같은 계산): 대주 손절 올림(+%) · 목표가 내림(−%), 현물 손절 내림(−%) · 목표가 올림(+%)
         const okPct = (b, p) => basis(b) && p >= 0.1 && p <= 50;
-        const stopPrice = v.stopMode === 'pct' ? (okPct(v.stopBasis, v.stopPct) ? (SPOT() ? floorTick(basis(v.stopBasis) * (1 - v.stopPct / 100)) : ceilTick(basis(v.stopBasis) * (1 + v.stopPct / 100))) : 0) : v.trigger;
-        const targetPrice = v.targetMode === 'pct' ? (okPct(v.targetBasis, v.targetPct) ? (SPOT() ? ceilTick(basis(v.targetBasis) * (1 + v.targetPct / 100)) : floorTick(basis(v.targetBasis) * (1 - v.targetPct / 100))) : 0) : v.target;
+        const stopPrice = v.stopMode === 'pct' ? (okPct(v.stopBasis, v.stopPct) ? (SPOT() ? floorTick(basis(v.stopBasis) * (1 - v.stopPct / 100), lot?.etf) : ceilTick(basis(v.stopBasis) * (1 + v.stopPct / 100), lot?.etf)) : 0) : v.trigger;
+        const targetPrice = v.targetMode === 'pct' ? (okPct(v.targetBasis, v.targetPct) ? (SPOT() ? ceilTick(basis(v.targetBasis) * (1 + v.targetPct / 100), lot?.etf) : floorTick(basis(v.targetBasis) * (1 - v.targetPct / 100), lot?.etf)) : 0) : v.target;
         const stop = v.stopOn && stopPrice > 0, target = v.profitOn && v.targetOn && targetPrice > 0, trail = v.profitOn && v.trailOn;
         // 켠 조건은 값이 있어야 하고, 하나 이상 켜져 있어야 한다
         const valid = (!v.stopOn || stop) && (!(v.profitOn && v.targetOn) || target) && (stop || target || trail);
@@ -607,7 +608,7 @@
     function stepTrigger(dir) {
         const lot = currentLot(), v = num($('trigger').value), p = v || lot?.price || 0; if (!p) return; triggerAuto = false;
         const up = lot?.upper || 0, floor = Math.max(1, lot?.lower || 0);
-        let next = v ? (dir > 0 ? tickUp(v) : tickDown(v)) : (dir > 0 ? tickUp(p) : floorTick(p));
+        let next = v ? (dir > 0 ? tickUp(v, lot?.etf) : tickDown(v, lot?.etf)) : (dir > 0 ? tickUp(p, lot?.etf) : floorTick(p, lot?.etf));
         if (up && next > up) next = up; if (next < floor) next = floor; // 범위 밖 값에서 누르면 가까운 끝으로
         $('trigger').value = fmt(next);
         updateForm();
@@ -617,7 +618,7 @@
     function stepTarget(dir) {
         const lot = currentLot(), v = num($('targetPrice').value), p = v || lot?.price || 0; if (!p || $('targetPrice').disabled) return;
         const up = lot?.upper || 0, floor = Math.max(1, lot?.lower || 0);
-        let next = v ? (dir > 0 ? tickUp(v) : tickDown(v)) : (dir > 0 ? tickUp(p) : floorTick(p));
+        let next = v ? (dir > 0 ? tickUp(v, lot?.etf) : tickDown(v, lot?.etf)) : (dir > 0 ? tickUp(p, lot?.etf) : floorTick(p, lot?.etf));
         if (up && next > up) next = up; if (next < floor) next = floor;
         $('targetPrice').value = fmt(next); updateForm();
     }
@@ -803,7 +804,7 @@
             ['꺼져 있던 동안의 시세는 볼 수 없습니다. 그사이 감시가를 넘었다가 다시 내려왔다면 발동하지 않습니다.']],
         ['안전장치 · 기록', ['발동은 한 번만: 주문 전에 "발동"을 파일에 기록합니다', '주문 직전에 잔고를 다시 조회합니다', '접수 3초 안에 "+상환대주"가 확인되지 않으면 즉시 취소하고 전체 감시를 멈춥니다(빨간 띠, "확인했습니다"를 눌러야 닫힘)', '발동 · 주문 · 정정 · 체결 · 감시 켬/끔은 바로 저장하고, 30초마다 감시 건의 마지막 판정 · 실시간 수신 건수를 확인용으로 따로 남깁니다(발동 시점과는 무관)', '자동 주문은 SHORT_STOPLOSS=on인 서버에서만 냅니다(지금은 로컬 PC만). 관리자 계정만 이 창을 쓸 수 있습니다']],
         ['화면', ['탭은 "잔고" 하나이고 현물 · 대주 · 신용(융자)을 한 표에 보여 줍니다(2026-12-05). 대주 행은 옅은 파랑 · 이름 앞 /, 신용 행은 옅은 빨강 · 이름 앞 *. 잔고와 감시 목록 사이 띠를 끌어 높이를 바꿉니다. 감시 목록 판정 · 결과 끝에 매입단가 대비 손익률(+/-, 소수 첫째 자리)이 붙습니다', '처음 창 크기는 1304×880(2026-11-28 1220×840, 2026-11-29 탭 줄만큼 880, 2026-12-02 금액 열만큼 폭 1304. 창이 이보다 좁거나 설정란이 넘치면 열 때 그만큼 창을 늘림). 잔고 · 감시 건이 늘면 각 칸 안에서만 스크롤되고, 열 너비도 고정입니다', '안내 문구(주황)와 전체 중지 띠(빨강)는 맨 위 띠 아래에 겹쳐 뜨고 "확인"을 눌러야 닫힙니다. 아래 칸을 밀지 않습니다', '감시 체크박스: 켜면 감시, 끄면 중지(실시간 등록도 해지) · 전체 감시 체크박스', '판정 · 결과: 감시 중이면 마지막 판정 시세, 주의가 필요하면 그 이유, 끝났으면 한 줄 결과 · 기록: 처리 과정 전체']],
-        ['아직 시험하지 않은 것', ['시간표의 ? 칸(장 전 08:00~08:50 SOR 체결 거래소), SOR 정정, 여러 대출일 동시 상환, VI 중 접수, ETF · ETN 호가단위, 대주 우선으로 VI 등록을 해지하는 경우']]
+        ['아직 시험하지 않은 것', ['시간표의 ? 칸(장 전 08:00~08:50 SOR 체결 거래소), SOR 정정, 여러 대출일 동시 상환, VI 중 접수, ETF 실계좌 주문 · ETN 호가단위, 대주 우선으로 VI 등록을 해지하는 경우']]
     ];
     // 현물 탭 정책(2026-11-29 사용자 결정). 시간표 · 확인 주기 · 계좌 · 서버 재시작 동작은 대주와 같다
     const SPOT_POLICY = [
@@ -855,7 +856,7 @@
 
     // ---- 진입(2026-12-05 사용자 결정, docs/KIWOOM_ENTRY_ORDER_POLICY.md): 현물만 · 조건이 맞으면 매수하고 체결되면 아래 청산 조건으로 이어진다 ----
     const EN_OPS = { le: ['≦', '이하'], lt: ['<', '미만'], ge: ['≧', '이상'], gt: ['>', '초과'] };
-    const addTicksC = (p, n) => { for (let i = 0; i < n; i++) p += tick(p); return p; };
+    const addTicksC = (p, n, etf) => { for (let i = 0; i < n; i++) p += tick(p, etf); return p; };
     for (let i = 10; i >= 1; i--) $('enTicks').append(el('option', { value: i, selected: i === 10 }, `+${i}틱`));
     const entryActive = () => SPOT() && $('enOn').checked;
     let enPct = '+3.0', enPrice = 0, enQuoteSeq = 0, enQuoteAt = 0, enWasActive = false;
@@ -863,15 +864,15 @@
     // 비교에 쓰는 호가 값(서버와 같은 규칙): ≦ · > 는 내림, ≧ · < 는 올림
     function enThreshold(prev) {
         const op = $('enOp').value, raw = $('enCmp').value === 'price' ? enPrice : prev * (1 + (parseFloat(enPct) || 0) / 100);
-        return op === 'le' || op === 'gt' ? floorTick(raw) : ceilTick(raw);
+        return op === 'le' || op === 'gt' ? floorTick(raw, enTarget?.etf) : ceilTick(raw, enTarget?.etf);
     }
     const enThr = () => $('enCmp').value === 'price' ? (enPrice > 0 ? enThreshold(0) : 0) : enPrev() ? enThreshold(enPrev()) : 0;
     // 예상 진입가: 시가 기준은 환산가, 현재가 기준은 지금 현재가(없으면 환산가). 청산 % 미리 보기의 매입단가로 쓴다
     const enEst = () => { const thr = enThr(); return $('enBase').value === 'open' ? thr : (enTarget?.price || thr); };
-    const enOrderPrice = () => { const ref = enEst(); if (!ref) return 0; const upper = enTarget?.upper || 0; return $('enUpper').checked && upper ? upper : Math.min(addTicksC(ref, +$('enTicks').value || 10), upper || Infinity); };
+    const enOrderPrice = () => { const ref = enEst(); if (!ref) return 0; const upper = enTarget?.upper || 0; return $('enUpper').checked && upper ? upper : Math.min(addTicksC(ref, +$('enTicks').value || 10, enTarget?.etf), upper || Infinity); };
     function entryLot() {
         const t = enTarget; if (!t) return null;
-        return { key: 'entry|' + t.code, rawKey: '', side: 'spot', entry: true, code: t.code, name: t.name, kind: entryCredit() ? 'loan' : 'cash', nxt: t.nxt, price: t.price, sellPrice: enEst(), upper: t.upper, lower: t.lower, loanDt: '', maturity: '', acct: entryAcct() };
+        return { key: 'entry|' + t.code, rawKey: '', side: 'spot', entry: true, code: t.code, name: t.name, kind: entryCredit() ? 'loan' : 'cash', nxt: t.nxt, etf: t.etf, price: t.price, sellPrice: enEst(), upper: t.upper, lower: t.lower, loanDt: '', maturity: '', acct: entryAcct() };
     }
     // 진입 계좌: 계좌가 하나면 그 계좌, 둘 이상이면 진입 박스의 '계좌' 칸(2026-12-05). 처음에는 잔고 위 계좌 고르기를 따라간다
     const entryAcct = () => accounts().length === 1 ? accounts()[0].id : ($('enAcct').value || '');
@@ -990,7 +991,7 @@
     function setEnMode(m) { $('enCmp').value = m; $('enVal').value = m === 'prev' ? enPct : (enPrice ? fmt(enPrice) : ''); $('enUnit').textContent = m === 'prev' ? '%' : '원'; updateForm(); }
     function stepEn(d) {
         if ($('enCmp').value === 'prev') { const v = Math.round(((parseFloat(enPct) || 0) + d * 0.5) * 10) / 10; enPct = (v >= 0 ? '+' : '') + v.toFixed(1); $('enVal').value = enPct; }
-        else { const v = num($('enVal').value) || enPrice || enPrev() || enTarget?.price || 0; if (!v) return; enPrice = d > 0 ? tickUp(v) : tickDown(v); $('enVal').value = fmt(enPrice); }
+        else { const v = num($('enVal').value) || enPrice || enPrev() || enTarget?.price || 0; if (!v) return; enPrice = d > 0 ? tickUp(v, enTarget?.etf) : tickDown(v, enTarget?.etf); $('enVal').value = fmt(enPrice); }
         updateForm();
     }
     $('enCmp').addEventListener('change', () => setEnMode($('enCmp').value));

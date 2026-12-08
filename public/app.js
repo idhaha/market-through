@@ -961,6 +961,9 @@ const globalRefreshBtn = document.getElementById('globalRefreshBtn');
 const transactionBody = document.getElementById('transactionBody');
 const mrktTpSelect = document.getElementById('mrktTp');
 const stexTpSelect = document.getElementById('stexTp');
+// 순위 목록(거래대금 상위 · 실시간 조회 · 관심종목)의 'ETF 포함'(2026-12-08)
+const rankEtfBox = document.getElementById('rankIncludeEtf');
+const rankEtfQuery = () => rankEtfBox?.checked ? '&etf=1' : '';
 
 const watchlistBody = document.getElementById('watchlistBody');
 const watchlistGroupSelect = document.getElementById('watchlistGroupSelect');
@@ -1144,7 +1147,7 @@ function renderTable(data) {
         let trdeAmtNum = parseInt(trdeAmtRaw) || 0;
         const trdeAmtMillion = trdeAmtNum;
 
-        const marketLabel = stock.mkt_type || '-';
+        const marketLabel = stock.etf ? 'E' : stock.mkt_type || '-';
 
         return `
             <tr class="fade-in" ${window.rankChartRowAttributes(stock)}>
@@ -1250,7 +1253,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
     console.log(`fetching Transaction Rank (mrkt=${mrktTp}, stex=${stexTp})...`);
 
     try {
-        const response = await fetch(`/api/transaction_rank?mrkt_tp=${mrktTp}&stex_tp=${stexTp}`);
+        const response = await fetch(`/api/transaction_rank?mrkt_tp=${mrktTp}&stex_tp=${stexTp}${rankEtfQuery()}`);
         const result = await response.json();
         if (request !== transactionRankRequest) return;
 
@@ -1280,7 +1283,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
                 const trdeAmtNum = parseInt(String(trdeAmtRaw).replace(/[^0-9]/g, '')) || 0;
                 const trdeAmtMillion = (trdeAmtNum > 100000000) ? Math.round(trdeAmtNum / 1000000) : trdeAmtNum;
 
-                const marketLabel = stock.mkt_type || '-';
+                const marketLabel = stock.etf ? 'E' : stock.mkt_type || '-';
 
                 return `
                     <tr class="fade-in" ${window.rankChartRowAttributes(stock)}>
@@ -1363,7 +1366,7 @@ function renderWatchlistTable(stocks) {
         let trdeAmtNum = parseInt(String(trdeAmtRaw).replace(/[^0-9]/g, '')) || 0;
         const trdeAmtMillion = (trdeAmtNum > 100000000) ? Math.round(trdeAmtNum / 1000000) : trdeAmtNum;
 
-        const marketLabel = stock.mkt_type || '-';
+        const marketLabel = stock.etf ? 'E' : stock.mkt_type || '-';
 
         return `
             <tr class="fade-in">
@@ -1436,7 +1439,7 @@ async function loadWatchlistRank() {
     console.log(`[Watchlist] Fetching Watchlist Rank (grp_id=${grpId})...`);
 
     try {
-        const response = await fetch(`/api/watchlist_rank?grp_id=${encodeURIComponent(grpId)}`);
+        const response = await fetch(`/api/watchlist_rank?grp_id=${encodeURIComponent(grpId)}${rankEtfQuery()}`);
         
         if (!response.ok) {
             let errorMsg = `HTTP ${response.status}`;
@@ -1539,7 +1542,7 @@ async function loadData({ refreshLendable = true, ranking = true } = {}) {
         updateStatus('loading', '데이터 로딩 중...');
 
         // ranking false: only the 대주가능 종목 [한투] table (kiwoom=0); 실시간 조회 순위 [키움] refreshes on its own cycle.
-        const rankingQuery = ranking ? `qry_tp=${rankQueryValue()}` : 'kiwoom=0';
+        const rankingQuery = ranking ? `qry_tp=${rankQueryValue()}${rankEtfQuery()}` : 'kiwoom=0';
 
 console.log('[TEST] /api/stock 호출 직전:', `${API_URL}?${rankingQuery}`); //Andrew
 
@@ -1982,7 +1985,7 @@ function getSerializedState(sourceData = null) {
         contents: dataToSerialize,
         rankInterval: refreshIntervalSelect ? refreshIntervalSelect.value : "2",
         rankQueryTp: rankQueryValue(),
-        rankSources: { market: mrktTpSelect?.value || '000', exchange: stexTpSelect?.value || '3' },
+        rankSources: { market: mrktTpSelect?.value || '000', exchange: stexTpSelect?.value || '3', etf: !!rankEtfBox?.checked },
         watchlistGroupId: watchlistGroupId,
         tabSidebar: { ...tabSidebarState },
         rankChartDisplay: window.getConcentrationDisplaySettings?.() || { debugOpen: false, candleOpen: false, mode: 'day', interval: 1 },
@@ -2125,6 +2128,7 @@ function applyData(data) {
         window.applyConcentrationDisplaySettings?.(data.rankChartDisplay);
         if(['000','001','101'].includes(data.rankSources?.market))mrktTpSelect.value=data.rankSources.market;
         if(['1','2','3'].includes(data.rankSources?.exchange))stexTpSelect.value=data.rankSources.exchange;
+        if(rankEtfBox)rankEtfBox.checked=data.rankSources?.etf===true;
         ensurePermanentTabs(); // Always ensure permanent tabs first
         resetDynamicTabs();
         tabData = data.contents || {};
@@ -5910,6 +5914,7 @@ function applyFullStateBackup(data) {
     // 4. 전역 설정 복구
     if(['000','001','101'].includes(data.rankSources?.market))mrktTpSelect.value=data.rankSources.market;
     if(['1','2','3'].includes(data.rankSources?.exchange))stexTpSelect.value=data.rankSources.exchange;
+    if(rankEtfBox)rankEtfBox.checked=data.rankSources?.etf===true;
     if ((data.rankInterval || data.rankQueryTp) && refreshIntervalSelect) {
         applyRankRefreshSettings(data);
         startAutoRefresh();
@@ -6056,6 +6061,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (mrktTpSelect) mrktTpSelect.addEventListener('change', () => {loadTransactionRank();void saveAppData();});
     if (stexTpSelect) stexTpSelect.addEventListener('change', () => {loadTransactionRank();void saveAppData();});
+    if (rankEtfBox) rankEtfBox.addEventListener('change', () => {loadTransactionRank();loadWatchlistRank();loadData({ refreshLendable: false });void saveAppData();});
 
     // --- Custom Chart Modal Handlers ---
     const modal = document.getElementById('customChartModal');

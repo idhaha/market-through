@@ -299,6 +299,7 @@
             if (rowLimit) fitTableRows();
             for (const [key, value] of Object.entries(snapshot.conditions || {})) {
                 const select = document.getElementById(key); if (!select) continue;
+                if (select.type === 'checkbox') { select.checked = value === '1'; continue; }
                 if (![...select.options].some(option => option.value === value)) select.add(new Option(value === '0' ? '수동' : `${Number(value) / 1000}초`, value));
                 select.value = value;
             }
@@ -310,6 +311,7 @@
             refreshLocalCharts();
         });
         for (const key of ['mrktTp', 'stexTp', 'refreshInterval']) document.getElementById(key).addEventListener('change', event => { enqueue({ type: 'conditions', values: { [key]: event.target.value } }); });
+        document.getElementById('rankIncludeEtf')?.addEventListener('change', event => { enqueue({ type: 'conditions', values: { rankIncludeEtf: event.target.checked ? '1' : '0' } }); });
         function formatServerRefreshTime(timestamp) {
             const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
                 timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -340,7 +342,7 @@
                     const rate = Number(stock.fluc_rt || stock.base_comp_chgr || 0);
                     const amount = parseInt(String(stock.trde_amt || stock.acml_tr_pbmn || 0).replace(/[^0-9]/g, '')) || 0;
                     const attributes = /^[0-9A-Za-z]{6}$/.test(code) ? `data-chart-code="${code}" data-chart-name="${encodeURIComponent(name)}" data-chart-market="${escape(stock.mkt_type)}" tabindex="0" role="button"` : '';
-                    return `<tr ${attributes}><td class="align-right">${escape(stock.rank || index + 1)}</td><td class="market-type">${escape(stock.mkt_type || '-')}</td><td>${escape(name)}</td><td class="align-right num-cell ${rate > 0 ? 'price-up' : rate < 0 ? 'price-down' : ''}">${Number.isFinite(rate) ? rate.toFixed(2) + '%' : '-'}</td><td class="align-right num-cell">${(amount > 100000000 ? Math.round(amount / 1000000) : amount).toLocaleString()}</td><td class="align-right num-cell">${stock.concentration_rate != null && Number.isFinite(Number(stock.concentration_rate)) ? Number(stock.concentration_rate) + '%' : '-'}</td></tr>`;
+                    return `<tr ${attributes}><td class="align-right">${escape(stock.rank || index + 1)}</td><td class="market-type">${escape(stock.etf ? 'E' : stock.mkt_type || '-')}</td><td>${escape(name)}</td><td class="align-right num-cell ${rate > 0 ? 'price-up' : rate < 0 ? 'price-down' : ''}">${Number.isFinite(rate) ? rate.toFixed(2) + '%' : '-'}</td><td class="align-right num-cell">${(amount > 100000000 ? Math.round(amount / 1000000) : amount).toLocaleString()}</td><td class="align-right num-cell">${stock.concentration_rate != null && Number.isFinite(Number(stock.concentration_rate)) ? Number(stock.concentration_rate) + '%' : '-'}</td></tr>`;
                 }).join('') || '<tr><td colspan="6">데이터가 없습니다.</td></tr>';
                 apply({ ...lastSnapshot, rows, chart: info.data.chart || lastSnapshot.chart,
                     supply: info.data.supply || lastSnapshot.supply,

@@ -658,7 +658,7 @@
             lookupVersion++; hideSuggestions();
             state.selection = { code: stock.code, name: stock.name };
             rememberSelection();
-            name.value = stock.name; market.textContent = stock.market === 'K' ? '코스피' : stock.market === 'Q' ? '코스닥' : '-';
+            name.value = stock.name; market.textContent = stock.etf ? 'ETF' : stock.market === 'K' ? '코스피' : stock.market === 'Q' ? '코스닥' : '-';
             panel.querySelector('.rank-selection-history-notice')?.remove();
             selectedRows(); void load().then(()=>{if(state.selection?.code===stock.code)return window.RankChartAxis.restoreHistoryRange(chartKey,restoreRange);});
             document.dispatchEvent(new CustomEvent('rank-concentration-selection', { detail: { source: chartKey, stock } }));
@@ -690,7 +690,7 @@
                     suggestionRows.forEach((stock, i) => {
                         const item = document.createElement('div'); item.id = `${chartKey}-stock-suggestion-${i}`;
                         item.setAttribute('role', 'option'); item.setAttribute('aria-selected', 'false');
-                        item.textContent = `${stock.name} (${stock.code}) · ${stock.market === 'K' ? '코스피' : '코스닥'}`;
+                        item.textContent = `${stock.name} (${stock.code}) · ${stock.etf ? 'ETF' : stock.market === 'K' ? '코스피' : '코스닥'}`;
                         item.addEventListener('mousedown', event => { event.preventDefault(); chooseStock(stock); });
                         suggestions.appendChild(item);
                     });

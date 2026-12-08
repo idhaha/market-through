@@ -19,12 +19,12 @@ const abs = v => Math.abs(num(v));
 const code6 = v => String(v || '').replace(/^A/, '').replace(/_(NX|AL)$/, '').trim();
 const ymd = s => String(s || '').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
 
-// KRX 주식 호가단위(2023-01 개편). ETF · ETN은 다르므로 1차 범위에서 제외(화면에서 막지 않지만 문서에 적음).
-function tick(p) { return p < 2000 ? 1 : p < 5000 ? 5 : p < 20000 ? 10 : p < 50000 ? 50 : p < 200000 ? 100 : p < 500000 ? 500 : 1000; }
-function addTicks(price, n) { let p = price; for (let i = 0; i < n; i++) p += tick(p); return p; }
-function floorTick(p) { const t = tick(p); return Math.floor(p / t) * t; }
+// KRX 호가단위(2023-01 개편). ETF는 2,000원 미만 1원 · 이상 5원(2026-12-08 추가, 069500 · 252670 호가로 확인). ETN은 다루지 않는다.
+function tick(p, etf) { if (etf) return p < 2000 ? 1 : 5; return p < 2000 ? 1 : p < 5000 ? 5 : p < 20000 ? 10 : p < 50000 ? 50 : p < 200000 ? 100 : p < 500000 ? 500 : 1000; }
+function addTicks(price, n, etf) { let p = price; for (let i = 0; i < n; i++) p += tick(p, etf); return p; }
+function floorTick(p, etf) { const t = tick(p, etf); return Math.floor(p / t) * t; }
 // 호가단위로 올림(가격대 경계를 넘으면 위 가격대의 단위로 다시 올림)
-function ceilTick(p) { const t = tick(p), c = Math.ceil(p / t) * t; return tick(c) === t ? c : Math.ceil(p / tick(c)) * tick(c); }
+function ceilTick(p, etf) { const t = tick(p, etf), c = Math.ceil(p / t) * t; return tick(c, etf) === t ? c : Math.ceil(p / tick(c, etf)) * tick(c, etf); }
 // 청산 조건(2026-11-28 사용자 결정, docs/KIWOOM_SHORT_STOPLOSS.md): 손절(현재가 ≥ 감시가) · 익절 목표가(현재가 ≤ 목표가) · 익절 트레일링(N분봉 종가 ≥ M이평).
 // 켠 것 중 먼저 맞는 쪽으로 같은 주문 방식(체결가 +틱 지정가 · 추격 정정)으로 상환한다. 각자 자기 조건만 본다(손절을 끄면 오르는 쪽은 아무도 안 봄).
 // 예전 건(2026-11-28 이전)은 stopOn이 없어 손절 · 원만 켠 건으로 본다.
@@ -49,18 +49,18 @@ function minuteBars(rows) {
     }).filter(b => Number.isFinite(b.t) && b.close > 0).sort((a, b) => a.t - b.t);
 }
 // 추격 한도 가격: 발동가 × (1 + %)를 호가단위로 내림, 상한가 이하.
-function chaseCap(firePrice, pct, upper) { const cap = floorTick(firePrice * (1 + pct / 100)); return upper ? Math.min(upper, cap) : cap; }
+function chaseCap(firePrice, pct, upper, etf) { const cap = floorTick(firePrice * (1 + pct / 100), etf); return upper ? Math.min(upper, cap) : cap; }
 // 정정 차례별 가격(1회: 매도1호가 + N틱, 2회: + 2N틱, 3회: 한도). 항상 한도 이하.
-function repriceFor(attempt, ask, ticks, cap) {
+function repriceFor(attempt, ask, ticks, cap, etf) {
     if (attempt >= 3 || !ask) return cap;
-    return Math.min(cap, addTicks(ask, attempt === 1 ? ticks : ticks * 2));
+    return Math.min(cap, addTicks(ask, attempt === 1 ? ticks : ticks * 2, etf));
 }
 // 현물 매도(2026-11-29): 위 셋의 거울. N틱 아래 · 추격 하한(발동가 × (1 − %)를 호가단위로 올림, 하한가 이상) · 정정가(매수1호가 − N틱, 하한 이상)
-function subTicks(price, n) { let p = price; for (let i = 0; i < n && p > 1; i++) p -= tick(p - 1); return Math.max(1, p); }
-function chaseFloor(firePrice, pct, lower) { const cap = ceilTick(firePrice * (1 - pct / 100)); return lower ? Math.max(lower, cap) : cap; }
-function repriceDown(attempt, bid, ticks, cap) {
+function subTicks(price, n, etf) { let p = price; for (let i = 0; i < n && p > 1; i++) p -= tick(p - 1, etf); return Math.max(1, p); }
+function chaseFloor(firePrice, pct, lower, etf) { const cap = ceilTick(firePrice * (1 - pct / 100), etf); return lower ? Math.max(lower, cap) : cap; }
+function repriceDown(attempt, bid, ticks, cap, etf) {
     if (attempt >= 3 || !bid) return cap;
-    return Math.max(cap, subTicks(bid, attempt === 1 ? ticks : ticks * 2));
+    return Math.max(cap, subTicks(bid, attempt === 1 ? ticks : ticks * 2, etf));
 }
 // KRX 시가 단일가 랜덤엔드(09:00:00~09:00:30): 09:00 정각 SOR 매도가 09:00:21 · 09:00:27에야 체결되는 동안
 // 정정 3회가 한도까지 내려간 일이 있어(2026-12-02 실계좌) 이 30초에는 정정하지 않는다. NXT 메인마켓도 09:00:30에 연다.
@@ -101,7 +101,7 @@ function adjustUntil(value, { today, maturity, openDate, label = '대주 만기�
 function addMonth(day) { const d = new Date(day + 'T00:00:00Z'); const m = d.getUTCMonth(); d.setUTCMonth(m + 1); if (d.getUTCMonth() !== (m + 1) % 12) d.setUTCDate(0); return d.toISOString().slice(0, 10); }
 
 // realtime: VI 모니터의 공용 키움 웹소켓(vi-monitor-service sharedRealtime). 있으면 0B(체결)로 바로 판정하고 조회는 5초 간격 보조로 줄인다.
-function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}, enabled = () => false, openDate = () => null, now = Date.now, log = () => {}, wait = ms => new Promise(r => setTimeout(r, ms)), tickMs = 1000, balanceMs = 30000, realtime = null, testCodes = () => [], realtimeLogMs = 30000, rtGroups = { quote: '3', account: '4' }, side = 'short', entryEnabled = () => false, nxtOpenEnabled = () => false }) {
+function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}, enabled = () => false, openDate = () => null, now = Date.now, log = () => {}, wait = ms => new Promise(r => setTimeout(r, ms)), tickMs = 1000, balanceMs = 30000, realtime = null, testCodes = () => [], realtimeLogMs = 30000, rtGroups = { quote: '3', account: '4' }, side = 'short', entryEnabled = () => false, nxtOpenEnabled = () => false, isEtf = async () => false }) {
     fs.mkdirSync(directory, { recursive: true });
     const spot = side === 'spot', NAME = spot ? '현물 StopLoss' : '대주 StopLoss', ACT = spot ? '매도' : '대주상환';
     // 발동 판정: 대주는 손절 ≥ · 목표가 ≤, 현물은 손절 ≤ · 목표가 ≥
@@ -140,7 +140,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         if (!seg || seg.auction || !enabled() || state.halted) return;
         if (seg.ex !== ex && !(seg.dual && ex === 'NXT')) return;
         for (const w of state.watches) {
-            if (w.code !== code || w.status !== '감시중' || !w.enabled || running.has(w.id) || (ex === 'NXT' && !w.nxt)) continue;
+            if (w.code !== code || w.status !== '감시중' || !w.enabled || running.has(w.id) || (ex === 'NXT' && !w.nxt) || etfOff(w, seg)) continue;
             if (!stopActive(w) && !targetActive(w)) continue; // 트레일링만 켠 건은 봉이 끝날 때 판정
             w.lastCheck = { at: now(), ex, price, live: true, text: `${ex} ${price.toLocaleString('ko-KR')} ${condText(w, price, price, spot)} · 실시간` };
             const reason = stopActive(w) && stopHit(w, price) ? '손절' : targetActive(w) && targetHit(w, price) ? '목표가' : '';
@@ -216,6 +216,12 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         if (r.acctNo) { const a = String(r.acctNo).trim(); account = a.slice(0, 4) + '-' + a.slice(4, 8) + (a.length > 8 ? '-' + a.slice(8) : ''); }
         return account;
     }
+    // ETF 여부(2026-12-08): 호가 단위가 다르고, KRX 애프터마켓 대상이 아니라 16:00 이후에는 판정 · 주문하지 않는다.
+    const etfCache = new Map();
+    async function etfOf(code) { if (!etfCache.has(code)) etfCache.set(code, !!await isEtf(code)); return etfCache.get(code); }
+    const requireEtf = code => etfOf(code).catch(() => { throw Object.assign(Error('종목 구분(ETF 여부)을 확인하지 못했습니다. 잠시 뒤 다시 시도하세요'), { status: 503 }); });
+    const etfOff = (x, seg) => !!(x.etf && seg && !['KRX', 'KRX_CLOSE', 'HOLD'].includes(seg.id));
+    const ETF_OFF_TEXT = 'ETF · KRX 정규장에만 판정';
     async function nxtEligible(code) {
         const day = kstParts(now()).day, hit = nxtCache.get(code);
         if (hit && hit.day === day) return hit.value;
@@ -265,7 +271,11 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             if (same) { same.qty += row.qty; same.able += row.able; same.pl += row.pl; same.purAmt += row.purAmt; if (same.qty) same.sellPrice = Math.round(same.purAmt / same.qty) || same.sellPrice; }
             else next.push(row);
         }
-        for (const lot of next) { lot.nxt = await nxtEligible(lot.code); Object.assign(lot, await priceLimits(lot.code)); lot.priceEx = 'KRX'; }
+        for (const lot of next) { lot.nxt = await nxtEligible(lot.code); lot.etf = await etfOf(lot.code).catch(() => undefined); Object.assign(lot, await priceLimits(lot.code)); lot.priceEx = 'KRX'; }
+        // 이 기능 전에 등록한 감시 건에도 ETF 여부를 채운다(호가 단위)
+        let filled = false;
+        for (const w of state.watches) if (w.etf === undefined) { const l = next.find(x => x.code === w.code); if (l && l.etf !== undefined) { w.etf = l.etf; filled = true; } }
+        if (filled) save();
         // 현재가 · 평가손익 · 수익률은 영웅문 0345(실시간잔고 통합)처럼 마지막 체결 시장 기준(2026-11-26 사용자 요청: 삼성E&A 대주창 1.50% · 0345 1.48%).
         // kt00018은 시장구분이 KRX · NXT뿐이고(통합 없음, 2026-11-26 확인) 평가손익에 수수료 · 세금이 이미 빠져 있다(28 계좌 삼성SDI: 500 - 840 - 840 - 1,684 = -2,864).
         // KRX 정규장(09:00~15:30) 밖은 NXT 체결이 마지막이라 NXT 대상 종목은 NXT 기준 행으로 바꾼다(밤 21시 삼성SDI KRX 421,000 · NXT 421,500).
@@ -338,7 +348,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
     function exitConditions(input, lot, prev = {}) {
         const bad = m => { throw Object.assign(Error(m), { status: 400 }); };
         const legacy = input.stopOn === undefined && input.profitOn === undefined;
-        const avgPrice = abs(lot?.sellPrice) || abs(prev.avgPrice), regPrice = abs(prev.regPrice) || abs(lot?.price);
+        const avgPrice = abs(lot?.sellPrice) || abs(prev.avgPrice), regPrice = abs(prev.regPrice) || abs(lot?.price), etf = !!(lot?.etf ?? prev.etf);
         const basisOf = b => b === 'reg' ? regPrice : avgPrice;
         const pct = v => Math.round(Math.abs(num(String(v ?? '').normalize('NFKC'))) * 10) / 10;
         const stopOn = legacy ? true : !!input.stopOn, stopMode = input.stopMode === 'pct' ? 'pct' : 'price', stopBasis = input.stopBasis === 'reg' ? 'reg' : 'avg';
@@ -346,7 +356,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         if (stopOn && stopMode === 'pct') {
             if (!(stopPct >= 0.1 && stopPct <= 50)) bad('손절 %는 0.1~50%입니다');
             if (!basisOf(stopBasis)) bad('손절 % 기준가(매입단가 · 등록 시 현재가)를 알 수 없습니다');
-            trigger = spot ? floorTick(basisOf(stopBasis) * (1 - stopPct / 100)) : ceilTick(basisOf(stopBasis) * (1 + stopPct / 100));
+            trigger = spot ? floorTick(basisOf(stopBasis) * (1 - stopPct / 100), etf) : ceilTick(basisOf(stopBasis) * (1 + stopPct / 100), etf);
         }
         if (stopOn && !(trigger > 0)) bad('감시가를 입력하세요');
         const profitOn = !legacy && !!input.profitOn, targetOn = !!input.targetOn, trailOn = !!input.trailOn;
@@ -355,7 +365,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         if (profitOn && targetOn && targetMode === 'pct') {
             if (!(targetPct >= 0.1 && targetPct <= 50)) bad('목표가 %는 0.1~50%입니다');
             if (!basisOf(targetBasis)) bad('목표가 % 기준가(매입단가 · 등록 시 현재가)를 알 수 없습니다');
-            target = spot ? ceilTick(basisOf(targetBasis) * (1 + targetPct / 100)) : floorTick(basisOf(targetBasis) * (1 - targetPct / 100));
+            target = spot ? ceilTick(basisOf(targetBasis) * (1 + targetPct / 100), etf) : floorTick(basisOf(targetBasis) * (1 - targetPct / 100), etf);
         }
         if (profitOn && targetOn && !(target > 0)) bad('목표가를 입력하세요');
         const trailMin = Math.round(num(input.trailMin)) || 15, trailMa = Math.round(num(input.trailMa)) || 10;
@@ -389,8 +399,9 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         if (!lotsAt) await loadLots();
         const lot = lots.find(l => l.key === input.lotKey);
         if (!lot) throw Object.assign(Error(`${spot ? '현물' : '대주'} 잔고에서 그 행을 찾지 못했습니다`), { status: 404 });
-        const w = { id: crypto.randomBytes(6).toString('hex'), lotKey: lot.key, code: lot.code, name: lot.name, kind: lot.kind, loanDt: lot.loanDt, loanRaw: lot.loanRaw, maturity: lot.maturity, nxt: lot.nxt,
-            ...validate(input, lot, remainingFor(lot)), enabled: input.enabled !== false, status: '감시중', createdAt: now(), trailFrom: now(), trailLast: 0, lastCheck: null, note: '', orders: [], log: [] };
+        const etf = lot.etf ?? await requireEtf(lot.code);
+        const w = { id: crypto.randomBytes(6).toString('hex'), lotKey: lot.key, code: lot.code, name: lot.name, kind: lot.kind, loanDt: lot.loanDt, loanRaw: lot.loanRaw, maturity: lot.maturity, nxt: lot.nxt, etf,
+            ...validate(input, { ...lot, etf }, remainingFor(lot)), enabled: input.enabled !== false, status: '감시중', createdAt: now(), trailFrom: now(), trailLast: 0, lastCheck: null, note: '', orders: [], log: [] };
         if (!w.enabled) w.status = '중지';
         event(w, '등록', `${exitLabel(w)} · ${spot ? '-' : '+'}${w.ticks}틱${w.upperLimit ? (spot ? ' · 하한가' : ' · 상한가') : ''} · 정정 ${w.fix ? '켜짐(한도 ' + w.chasePct + '%)' : '꺼짐'} · ${w.qtyMode === 'pct' ? pctLabel(w.qtyValue) : w.qtyValue + '주'} · ~${w.until}`);
         state.watches.push(w); save();
@@ -547,7 +558,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             const q = await quote(w.code, seg.ex);
             // 추격 한도: 대주는 위쪽(상한가까지), 현물은 아래쪽(하한가까지). 정정하지 않으면 가격제한폭만 둔다
             const upper = q.upper || 0, lower = q.lower || 0;
-            const cap = spot ? (w.fix ? chaseFloor(firePrice, w.chasePct, lower) : lower) : (w.fix ? chaseCap(firePrice, w.chasePct, upper) : (upper || Infinity));
+            const cap = spot ? (w.fix ? chaseFloor(firePrice, w.chasePct, lower, w.etf) : lower) : (w.fix ? chaseCap(firePrice, w.chasePct, upper, w.etf) : (upper || Infinity));
             w.orders = [];
             for (const lot of targets) {
                 // 이 건의 대출일 묶음은 등록 때 정한 주 수(그때 가능수량까지), 함께 상환하는 다른 묶음은 예전처럼 % · 주로 계산
@@ -559,8 +570,8 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
                 w.orders.push(o);
                 // 상한가로(현물은 하한가로): 처음부터 그 가격(2026-11-29 수정: 예전에는 화면에서 잠긴 '미체결 추격 한도' 체크가 켜진 채 넘어와
                 // 상한가 대신 추격 한도 가격으로 냈다). 그 밖에는 체결가 ± 틱을 가격제한폭 · 추격 한도 안으로
-                const price = spot ? (w.upperLimit && lower ? lower : Math.max(subTicks(firePrice, w.ticks), lower || 0, w.fix ? cap : 0))
-                    : (w.upperLimit && upper ? upper : Math.min(addTicks(firePrice, w.ticks), upper || Infinity, w.fix ? cap : Infinity));
+                const price = spot ? (w.upperLimit && lower ? lower : Math.max(subTicks(firePrice, w.ticks, w.etf), lower || 0, w.fix ? cap : 0))
+                    : (w.upperLimit && upper ? upper : Math.min(addTicks(firePrice, w.ticks, w.etf), upper || Infinity, w.fix ? cap : Infinity));
                 const ordNo = await sendCover(w, o, price);
                 if (state.halted) break;
                 if (!ordNo) o.state = '실패';
@@ -597,14 +608,14 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
                     // 정규장 · 종가 단일가 주문이 15:30 마감으로 없어지면: NXT 종목은 15:30부터 NXT로(15:30~15:40은 미리 접수),
                     // NXT 비대상은 KRX 애프터마켓이 열리는 16:00까지 기다렸다가 KRX로 다시 낸다(2026-11-24)
                     const afterClose = seg && ['NXT_SINGLE', 'NXT_AFTER', 'AFTER'].includes(seg.id);
-                    if ((o.ex === 'KRX' || o.ex === 'SOR') && afterClose && !o.rerouted && (!o.seg || o.seg === 'KRX' || o.seg === 'KRX_CLOSE')) {
+                    if ((o.ex === 'KRX' || o.ex === 'SOR') && afterClose && !w.etf && !o.rerouted && (!o.seg || o.seg === 'KRX' || o.seg === 'KRX_CLOSE')) {
                         const target = w.nxt ? 'NXT' : seg.id === 'AFTER' ? 'KRX' : '';
                         if (!target) {
                             if (!o.waitAfter) { o.waitAfter = true; event(w, '알림', `KRX 마감 뒤 남은 ${o.qty - o.filled}주 · NXT 비대상이라 16:00 KRX 애프터마켓에 다시 냅니다`); }
                             pending = true; continue;
                         }
                         const was = o.ex; o.rerouted = true; o.ex = target; o.qty -= o.filled; o.filled = 0; o.ordNos = []; o.attempts = 0;
-                        const ask = await bestAsk(w.code, target); const price = w.upperLimit && (spot ? o.lower : o.upper) ? (spot ? o.lower : o.upper) : spot ? Math.max(o.cap || 0, subTicks(ask || w.firePrice, w.ticks)) : Math.min(o.cap, addTicks(ask || w.firePrice, w.ticks));
+                        const ask = await bestAsk(w.code, target); const price = w.upperLimit && (spot ? o.lower : o.upper) ? (spot ? o.lower : o.upper) : spot ? Math.max(o.cap || 0, subTicks(ask || w.firePrice, w.ticks, w.etf)) : Math.min(o.cap, addTicks(ask || w.firePrice, w.ticks, w.etf));
                         event(w, '재주문', `${was === 'SOR' ? 'SOR 주문이 정규장 마감 뒤 남아' : 'KRX 마감 뒤'} 남은 ${o.qty}주를 ${target}로 다시 냅니다`);
                         if (!await sendCover(w, o, price)) o.state = '실패';
                         pending = true; continue;
@@ -635,7 +646,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
                 if (w.fix && !w.upperLimit && o.attempts < 3 && seg && seg.id !== 'HOLD' && seg.id !== 'NXT_SINGLE') {
                     o.attempts++;
                     const ask = await bestAsk(w.code, o.ex);
-                    const price = spot ? repriceDown(o.attempts, ask, w.ticks, o.cap) : repriceFor(o.attempts, ask, w.ticks, o.cap);
+                    const price = spot ? repriceDown(o.attempts, ask, w.ticks, o.cap, w.etf) : repriceFor(o.attempts, ask, w.ticks, o.cap, w.etf);
                     if (spot ? price < o.price : price > o.price) {
                         w.status = '정정중';
                         const last = o.ordNos[o.ordNos.length - 1], credit = creditOf(o);
@@ -678,7 +689,8 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             // 공용 실시간이 붙어 있으면 0B가 바로 판정하므로 조회는 5초 간격 보조(종가 단일가 15:20~15:30은 0B가 없어 1초 조회).
             if (realtime?.connected() && !seg.auction && now() - lastPollAt < 5000) return;
             lastPollAt = now();
-            const priced = watching.filter(w => stopActive(w) || targetActive(w));
+            for (const w of watching) if (etfOff(w, seg) && (stopActive(w) || targetActive(w))) w.lastCheck = { at: t, text: ETF_OFF_TEXT };
+            const priced = watching.filter(w => (stopActive(w) || targetActive(w)) && !etfOff(w, seg));
             const codes = [...new Set(priced.filter(w => seg.ex === 'KRX' || w.nxt).map(w => w.code))];
             for (const w of priced) if (seg.ex === 'NXT' && !w.nxt) w.lastCheck = { at: t, text: `NXT 비대상 · ${seg.id === 'NXT_PRE' ? '09:00' : '16:00'} KRX 대기` };
             for (const code of codes) {
@@ -745,7 +757,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             const info = { close, ma }, maText = `${w.trailMin}분봉 ${hm(bar)} 종가 ${won(close)} ${spot ? (close <= ma ? '≤' : '>') : (close >= ma ? '≥' : '<')} ${w.trailMa}이평 ${won(ma)}`;
             if (spot ? close > ma : close < ma) { judged(maText, info); continue; }
             if (w.avgPrice && (spot ? close <= w.avgPrice : close >= w.avgPrice)) { const why = `매입단가 ${won(w.avgPrice)} ${spot ? '이하' : '이상'}`; judged(maText + ` · ${why}이라 ${spot ? '매도' : '상환'} 안 함`, info); event(w, '트레일링', maText + ` · ${why}이라 ${spot ? '매도' : '상환'}하지 않습니다(손절 조건에 맡김)`); continue; }
-            if (!seg || !seg.ex || seg.id === 'HOLD' || seg.ex === 'NXT' && !w.nxt) { const why = seg ? seg.label : '장 마감'; judged(maText + ` · ${why}이라 주문 안 함`, info); event(w, '트레일링', maText + ` · ${why}이라 주문하지 않았습니다`); continue; }
+            if (!seg || !seg.ex || seg.id === 'HOLD' || seg.ex === 'NXT' && !w.nxt || etfOff(w, seg)) { const why = etfOff(w, seg) ? ETF_OFF_TEXT : seg ? seg.label : '장 마감'; judged(maText + ` · ${why}이라 주문 안 함`, info); event(w, '트레일링', maText + ` · ${why}이라 주문하지 않았습니다`); continue; }
             judged(maText, info);
             const e = seg.auction ? await expectedPrice(w.code, seg.ex) : null, expected = !!(e && e.ok && e.exp);
             const q = expected ? null : await quote(w.code, seg.ex);
@@ -778,7 +790,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
     // 비교에 쓰는 호가 값: ≦ 내림 · ≧ 올림 · < 올림 값 미만 · > 내림 값 초과(호가 위의 가격끼리 비교하면 원 값 비교와 같다)
     function entryThreshold(e, prev) {
         const raw = e.cmp === 'price' ? e.refPrice : prev * (1 + e.pct / 100);
-        return e.op === 'le' || e.op === 'gt' ? floorTick(raw) : ceilTick(raw);
+        return e.op === 'le' || e.op === 'gt' ? floorTick(raw, e.etf) : ceilTick(raw, e.etf);
     }
     const entryHit = (op, price, thr) => op === 'le' ? price <= thr : op === 'lt' ? price < thr : op === 'ge' ? price >= thr : price > thr;
     const entryText = e => `${e.base === 'open' ? 'KRX 시가' : e.base === 'nxtopen' ? 'NXT 시가' : '현재가'} ${ENTRY_OPS[e.op][0]} ${e.cmp === 'price' ? won(e.refPrice) + '원' : '전일종가 ' + (e.pct >= 0 ? '+' : '') + e.pct.toFixed(1) + '%'}`;
@@ -796,7 +808,8 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         // NXT 시가(2026-12-08): 측정으로 확인하기 전에는 시험 스크립트(nxtOpenEnabled)만 쓴다. 서버 · 화면에서는 잠겨 있다.
         if (base === 'nxtopen' && !nxtOpenEnabled()) entryBad('NXT 시가 진입은 아직 켜지 않았습니다(측정 뒤)');
         if (base === 'nxtopen' && !await nxtEligible(code)) entryBad('NXT에서 거래하지 않는 종목입니다');
-        const e = { base, op, cmp, pct: cmp === 'prev' ? pct : 0, refPrice: cmp === 'price' ? refPrice : 0 };
+        const etf = await requireEtf(code);
+        const e = { base, op, cmp, pct: cmp === 'prev' ? pct : 0, refPrice: cmp === 'price' ? refPrice : 0, etf };
         const thr = entryThreshold(e, q.base);
         if (q.upper && thr > q.upper) entryBad(`환산가 ${won(thr)}원이 상한가 ${won(q.upper)}원보다 높습니다`);
         if (q.lower && thr < q.lower) entryBad(`환산가 ${won(thr)}원이 하한가 ${won(q.lower)}원보다 낮습니다`);
@@ -816,9 +829,9 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         let plan = null;
         if (input.stopOn || input.profitOn) {
             const exitInput = { ...input, lotKey: undefined };
-            plan = validate(exitInput, { maturity: '', key: 'plan', qty: 1e9, able: 1e9, sellPrice: est, price: q.cur || est }, null, { avgPrice: est, regPrice: q.cur || est });
+            plan = validate(exitInput, { maturity: '', key: 'plan', qty: 1e9, able: 1e9, sellPrice: est, price: q.cur || est, etf }, null, { avgPrice: est, regPrice: q.cur || est });
         }
-        return { code, name: q.name || prev?.name || code, nxt: await nxtEligible(code), credit: !!input.entryCredit, base, op, cmp, pct: e.pct, refPrice: e.refPrice, qtyMode, qtyValue, ticks, upperLimit: !!input.entryUpper,
+        return { code, name: q.name || prev?.name || code, etf, nxt: await nxtEligible(code), credit: !!input.entryCredit, base, op, cmp, pct: e.pct, refPrice: e.refPrice, qtyMode, qtyValue, ticks, upperLimit: !!input.entryUpper,
             until: until.value, untilNote: until.note, exitInput: plan ? Object.fromEntries(['stopOn', 'stopMode', 'stopPct', 'stopBasis', 'trigger', 'profitOn', 'targetOn', 'targetMode', 'targetPct', 'targetBasis', 'target', 'trailOn', 'trailMin', 'trailMa', 'ticks', 'upperLimit', 'fix', 'chasePct', 'qtyMode', 'qtyValue', 'allLots', 'cancelPending', 'until'].map(k => [k, input[k]])) : null,
             plan: plan ? { stopOn: plan.stopOn, trigger: plan.trigger, stopMode: plan.stopMode, stopPct: plan.stopPct, profitOn: plan.profitOn, targetOn: plan.targetOn, target: plan.target, targetMode: plan.targetMode, targetPct: plan.targetPct, trailOn: plan.trailOn, trailMin: plan.trailMin, trailMa: plan.trailMa, estEntry: est } : null,
             threshold: thr, prevClose: q.base };
@@ -858,7 +871,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         if (!/^[0-9A-Z]{6}$/.test(code)) entryBad('종목코드가 잘못됐습니다');
         const q = await quote(code, 'KRX');
         if (!q.ok) throw Object.assign(new Error('종목 시세를 읽지 못했습니다'), { status: 404 });
-        return { code, name: q.name, prev: q.base, price: q.cur, upper: q.upper, lower: q.lower, open: q.open, nxt: await nxtEligible(code), now: now() };
+        return { code, name: q.name, prev: q.base, price: q.cur, upper: q.upper, lower: q.lower, open: q.open, nxt: await nxtEligible(code), etf: await requireEtf(code), now: now() };
     }
     async function sendBuy(e, o, price) {
         // 현금 매수 kt10000, 신용 매수 kt10006(공식 명세에 신용구분 · 대출일 칸이 없다. 실계좌 시험 전에는 켜지 않는다)
@@ -885,7 +898,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             event(e, '발동', `${why || `${srcEx} ${expected ? '예상체결가' : '체결가'} ${won(ref)}`} · ${via} 판정 · 주문 거래소 ${orderEx}`);
             save();
             const q = await quote(e.code, seg.ex), upper = q.upper || 0;
-            const price = e.upperLimit && upper ? upper : Math.min(addTicks(ref, e.ticks), upper || Infinity);
+            const price = e.upperLimit && upper ? upper : Math.min(addTicks(ref, e.ticks, e.etf), upper || Infinity);
             const qty = e.qtyMode === 'amount' ? Math.floor(e.qtyValue / price) : e.qtyValue;
             if (!(qty >= 1)) { e.status = '실패'; e.note = `금액 ${won(e.qtyValue)}원으로는 1주(${won(price)}원)도 살 수 없습니다`; event(e, '결과', e.note); save(); return; }
             await loadLots(); e.qtyBefore = entryHolding(e);
@@ -951,8 +964,8 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         const key = lot.key;
         for (const w of state.watches) if (w.lotKey === key && w.qtyMode === 'pct' && w.baseQty > 0 && ALLOC.has(w.status)) w.baseQty += e.filled;
         try {
-            const planLot = { ...lot, sellPrice: e.avgFill || lot.sellPrice };
-            const w = { id: crypto.randomBytes(6).toString('hex'), lotKey: lot.key, code: lot.code, name: lot.name, kind: lot.kind, loanDt: lot.loanDt, loanRaw: lot.loanRaw, maturity: lot.maturity, nxt: lot.nxt,
+            const planLot = { ...lot, etf: !!(lot.etf ?? e.etf), sellPrice: e.avgFill || lot.sellPrice };
+            const w = { id: crypto.randomBytes(6).toString('hex'), lotKey: lot.key, code: lot.code, name: lot.name, kind: lot.kind, loanDt: lot.loanDt, loanRaw: lot.loanRaw, maturity: lot.maturity, nxt: lot.nxt, etf: !!(lot.etf ?? e.etf),
                 ...validate({ ...e.exitInput, until: e.exitInput.until || addMonth(today()) }, planLot, remainingFor(lot)), enabled: true, status: '감시중', createdAt: now(), trailFrom: now(), trailLast: 0, lastCheck: null, note: '', orders: [], log: [], fromEntry: e.id };
             event(w, '등록', `진입 체결(${e.filled}주 · 평균 ${won(e.avgFill)})로 자동 등록 · ${exitLabel(w)} · ${w.qtyMode === 'pct' ? pctLabel(w.qtyValue) : w.qtyValue + '주'} · ~${w.until}`);
             state.watches.push(w); e.handoffId = w.id; event(e, '청산', `청산 감시 건을 만들었습니다(${exitLabel(w)})`); save();
@@ -989,6 +1002,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             }
             // 현재가 기준: 3초 간격(실시간 구독은 하지 않음 — 청산 감시의 호출 간격을 밀어내지 않게)
             if (t - (e.polledAt || 0) < 3000) continue; e.polledAt = t;
+            if (etfOff(e, seg)) { e.lastCheck = { at: t, text: ETF_OFF_TEXT }; continue; }
             if (seg.ex === 'NXT' && !e.nxt) { e.lastCheck = { at: t, text: `NXT 비대상 · ${seg.id === 'NXT_PRE' ? '09:00' : '16:00'} KRX 대기` }; continue; }
             const randomEnd = seg.id === 'KRX' && openingRandomEnd(t), sources = [seg.ex]; if (seg.dual && !randomEnd && e.nxt) sources.push('NXT');
             const seen = []; let prevClose = 0, noExp = '';

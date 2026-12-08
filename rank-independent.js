@@ -198,7 +198,7 @@ function createRankIndependentRelay({ now = Date.now, refresh, request, schedule
                     }
                     if (command.type === 'conditions') {
                         for (const [key, value] of Object.entries(command.values || {})) {
-                            const allowed = { mrktTp: ['000', '001', '101'], stexTp: ['1', '2', '3'], refreshInterval: Object.keys(intervals) };
+                            const allowed = { mrktTp: ['000', '001', '101'], stexTp: ['1', '2', '3'], refreshInterval: Object.keys(intervals), rankIncludeEtf: ['0', '1'] };
                             if (allowed[key]?.includes(value)) channel.overrides[key] = value;
                         }
                         if (channel.snapshot) channel.snapshot.conditions = { ...channel.snapshot.conditions, ...channel.overrides };

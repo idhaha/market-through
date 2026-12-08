@@ -15,7 +15,7 @@ assert.match(html, /<option value="4" selected>당일누적<\/option>/, '당일�
 assert.match(app, /: '4';\n\s*if \(rankQuerySelect\) rankQuerySelect\.value = query;/, 'no saved choice → 당일누적');
 assert.ok(html.indexOf('id="rankQueryTp"') > html.indexOf('실시간 조회 순위 [키움]') && html.indexOf('id="rankQueryTp"') < html.indexOf('id="dataContainer"'), 'selector sits in the ranking table header');
 // The page asks the ranking with its own choice; the tab refresh asks only the 대주가능 종목 [한투] table (kiwoom=0).
-assert.match(app, /const rankingQuery = ranking \? `qry_tp=\$\{rankQueryValue\(\)\}` : 'kiwoom=0';/);
+assert.match(app, /const rankingQuery = ranking \? `qry_tp=\$\{rankQueryValue\(\)\}\$\{rankEtfQuery\(\)\}` : 'kiwoom=0';/);
 assert.match(app, /if\(session\.spot\)\{\n\s*loadData\(\{ ranking: false \}\);/);
 // Saved settings: old '4' (당일누적 at 30 s) → tab 30초; the table uses its saved choice, else 당일누적.
 const start = app.indexOf('const RANK_QUERY_PERIODS'), end = app.indexOf('\n}\n', app.indexOf('function applyRankRefreshSettings')) + 3;

@@ -55,7 +55,7 @@ const { promisify } = require('node:util');
         const loader = appSource.slice(appSource.indexOf('let transactionRankRequest = 0;'), appSource.indexOf('/**', appSource.indexOf('let transactionRankRequest = 0;')));
         await main.addScriptTag({ content: `
             const isCapturing = false, PERM_TAB_ID = 'tab_rank';
-            const mrktTpSelect = document.getElementById('mrktTp'), stexTpSelect = document.getElementById('stexTp');
+            const mrktTpSelect = document.getElementById('mrktTp'), stexTpSelect = document.getElementById('stexTp'), rankEtfQuery = () => '';
             const statusText = document.getElementById('statusText');
             const transactionBody = document.getElementById('transactionBody'), lastUpdate = document.getElementById('lastUpdate');
             const formatTime = date => date.toISOString(), formatNumber = value => String(value);

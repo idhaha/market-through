@@ -36,10 +36,10 @@ function buildJobs(settings={},now=Date.now()){
  };
  const valid=code=>typeof code==='string'&&/^[0-9A-Za-z]{6}$/.test(code);
  const stock=display.selection?.code,stocks=settings.backgroundSupply?.stocks||[];
- const query=rankQuery(settings);
- add('종목조회 순위','/api/stock',{qry_tp:query,efriend_refresh:'0'},'spot','GET',rankQueryPeriods[query]);
+ const query=rankQuery(settings),etf=settings.rankSources?.etf===true?{etf:'1'}:{};
+ add('종목조회 순위','/api/stock',{qry_tp:query,efriend_refresh:'0',...etf},'spot','GET',rankQueryPeriods[query]);
  add('대주가능 종목','/api/stock',{kiwoom:'0'});
- add('거래대금 순위','/api/transaction_rank',{mrkt_tp:['000','001','101'].includes(settings.rankSources?.market)?settings.rankSources.market:'000',stex_tp:['1','2','3'].includes(settings.rankSources?.exchange)?settings.rankSources.exchange:'3'});
+ add('거래대금 순위','/api/transaction_rank',{mrkt_tp:['000','001','101'].includes(settings.rankSources?.market)?settings.rankSources.market:'000',stex_tp:['1','2','3'].includes(settings.rankSources?.exchange)?settings.rankSources.exchange:'3',...etf});
  // 관심종목 순위 is not refreshed in the background (collection stopped by request, 2026-11-07); the card queries it on screen.
  if(valid(stock)){
   const params={code:stock,mode,interval:[1,3,5,10,15,30,45,60].includes(Number(display.interval))?Number(display.interval):1};

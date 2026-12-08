@@ -50,6 +50,7 @@ const { createSupplyService } = require('./supply-service');
 
 // 전역 시장구분 캐시 (종목코드: 'K'/'Q') - 429 에러 방지용
 const marketCache = {};
+const rankEtf = require('./rank-etf');
 
 function resolveKiwoomMarketType(basicInfo, fallback = 'Q') {
     const marketName = String(basicInfo?.marketName || basicInfo?.mkt_nm || '').toUpperCase();
@@ -238,7 +239,7 @@ createRankIndependentRelay({
     marketAlerts: { snapshot: user => marketAlertService.snapshot(user) },
     refresh: async (snapshot, email) => {
         const data = await new Promise((resolve, reject) => {
-            transactionRankHandler({ query: { mrkt_tp: snapshot.conditions?.mrktTp, stex_tp: snapshot.conditions?.stexTp } },
+            transactionRankHandler({ query: { mrkt_tp: snapshot.conditions?.mrktTp, stex_tp: snapshot.conditions?.stexTp, etf: snapshot.conditions?.rankIncludeEtf } },
                 { status() { return this; }, json: resolve }).catch(reject);
         });
         if (!data.success) throw new Error(data.error || '거래대금 조회 실패');
@@ -435,7 +436,9 @@ const lsFuturesEvents = require('./ls-futures-events').createLsFuturesEvents({
 viMonitorService.onRegistrations(() => void lsFuturesEvents.sync());
 viWindowAccess.mount(app, viMonitorService);
 // 대주 StopLoss (2026-11-19, docs/KIWOOM_SHORT_STOPLOSS.md): 관리자 계정만, 자동 주문은 SHORT_STOPLOSS=on인 서버에서만.
+const stockIsEtf = code => concentrationChartService.isEtf(code);
 const shortStopLoss = require('./short-stoploss-service').createShortStopLoss({
+    isEtf: stockIsEtf,
     directory: path.join(__dirname, 'data', 'short-stoploss'), http: axios,
     getToken: () => getAccessToken((process.env.KIWOOM_APPKEY || '').trim(), (process.env.KIWOOM_SECRETKEY || '').trim()),
     rejectToken: () => rejectMainKiwoomToken(),
@@ -457,7 +460,7 @@ const spotStopLossOn = () => /^(on|true|1)$/i.test(String(process.env.SPOT_STOPL
 // 조건 진입(2026-12-05): 매수 주문(kt10000)은 자동 청산 스위치(SPOT_STOPLOSS)와 따로 ENTRY_ORDER=on인 서버에서만 낸다. 기본 꺼짐(오라클 포함) — 실계좌 시험 전에는 켜지 않는다.
 const entryOrderOn = () => /^(on|true|1)$/i.test(String(process.env.ENTRY_ORDER || '').trim());
 const spotStopLossAccounts = [{ id: 'main', svc: require('./short-stoploss-service').createShortStopLoss({
-    side: 'spot', directory: path.join(__dirname, 'data', 'spot-stoploss'), http: axios,
+    side: 'spot', directory: path.join(__dirname, 'data', 'spot-stoploss'), http: axios, isEtf: stockIsEtf,
     getToken: () => getAccessToken((process.env.KIWOOM_APPKEY || '').trim(), (process.env.KIWOOM_SECRETKEY || '').trim()),
     rejectToken: () => rejectMainKiwoomToken(), enabled: spotStopLossOn, entryEnabled: entryOrderOn, openDate: date => tradingSession.openDate(date), log: fileLog,
     realtime: viMonitorService.sharedRealtime, rtGroups: { quote: '5', account: '4' }
@@ -470,12 +473,12 @@ for (const suffix of ['28']) {
     const realtime = require('./kiwoom-realtime').createKiwoomRealtime({ getToken: token.get, rejectToken: token.reject, active: () => shortStopLossOn() || spotStopLossOn(), log: fileLog, label: `대주 · 현물 StopLoss ${suffix} 계좌 실시간` });
     realtime.start();
     shortStopLossAccounts.push({ id: suffix, svc: require('./short-stoploss-service').createShortStopLoss({
-        directory: path.join(__dirname, 'data', 'short-stoploss-' + suffix), http: axios, getToken: token.get, rejectToken: token.reject,
+        directory: path.join(__dirname, 'data', 'short-stoploss-' + suffix), http: axios, isEtf: stockIsEtf, getToken: token.get, rejectToken: token.reject,
         enabled: shortStopLossOn, openDate: date => tradingSession.openDate(date), log: fileLog,
         realtime, rtGroups: { quote: '1', account: '2' }
     }) });
     spotStopLossAccounts.push({ id: suffix, svc: require('./short-stoploss-service').createShortStopLoss({
-        side: 'spot', directory: path.join(__dirname, 'data', 'spot-stoploss-' + suffix), http: axios, getToken: token.get, rejectToken: token.reject,
+        side: 'spot', directory: path.join(__dirname, 'data', 'spot-stoploss-' + suffix), http: axios, isEtf: stockIsEtf, getToken: token.get, rejectToken: token.reject,
         enabled: spotStopLossOn, entryEnabled: entryOrderOn, openDate: date => tradingSession.openDate(date), log: fileLog,
         realtime, rtGroups: { quote: '3', account: '2' }
     }) });
@@ -492,7 +495,7 @@ const shortStopLossAll = require('./short-stoploss-accounts').createShortStopLos
 shortStopLossWindow.mount(app);
 shortStopLossAll.mount(app, { allowed: req => req.authUser?.email === AUTH_ADMIN_EMAIL });
 shortStopLossAll.start();
-const spotStopLossAll = require('./short-stoploss-accounts').createShortStopLossAccounts(spotStopLossAccounts, { base: '/api/short-stoploss/spot', name: '현물 StopLoss', searchStocks: async q => (await concentrationChartService.searchStocksReady(q)).map(r => ({ code: r.code, name: r.name, market: r.market === 'K' ? '코스피' : r.market === 'Q' ? '코스닥' : String(r.market || '') })) });
+const spotStopLossAll = require('./short-stoploss-accounts').createShortStopLossAccounts(spotStopLossAccounts, { base: '/api/short-stoploss/spot', name: '현물 StopLoss', searchStocks: async q => (await concentrationChartService.searchStocksReady(q)).map(r => ({ code: r.code, name: r.name, market: r.etf ? 'ETF' : r.market === 'K' ? '코스피' : r.market === 'Q' ? '코스닥' : String(r.market || '') })) });
 spotStopLossAll.mount(app, { allowed: req => req.authUser?.email === AUTH_ADMIN_EMAIL });
 spotStopLossAll.start();
 app.get('/api/market-alerts', (req, res) => res.set('Cache-Control', 'no-store').json(marketAlertService.snapshot(req.authUser.email)));
@@ -773,6 +776,7 @@ app.get('/api/stock', async (req, res) => {
         const qryTp = ["1", "2", "3", "4", "5"].includes(rawQryTp) ? rawQryTp : "1";
         // kiwoom=0: only the 대주가능 종목 [한투] table refreshes (trading tab auto refresh); 실시간 조회 순위 [키움] keeps its own cycle.
         const includeRanking = req.query.kiwoom !== '0';
+        const includeEtf = req.query.etf === '1'; // 순위 목록의 'ETF 포함'
 
         let totalResp = null;
         let efriendStocks = [];
@@ -930,20 +934,19 @@ app.get('/api/stock', async (req, res) => {
 
                 try {
                     // 0. 이름 기반 필터링 (최우선 및 비용 없음)
-                    const isEtfName = (stock.stk_nm || "").startsWith("KODEX") || (stock.stk_nm || "").startsWith("TIGER");
-                    if (isEtfName) {
-                        return null;
-                    }
+                    if (rankEtf.nameExcluded(stock.stk_nm, includeEtf)) return null;
+                    let etf = false;
 
                     // 1. 주식기본정보요청 (ka10100) - 시장구분 (marketName)
                     const cachedMarket = marketCache[stock.stk_cd];
                     if (cachedMarket && cachedMarket.code != null && String(cachedMarket.code) !== '') {
                         const cached = cachedMarket;
                         // 시장코드 필터링 (0, 10만 허용)
-                        if (!['0', '10'].includes(String(cached.code))) {
+                        if (!rankEtf.allowed(cached.code, includeEtf)) {
                             return null;
                         }
-                        marketType = ['K', 'Q'].includes(cached.type) ? cached.type : resolveKiwoomMarketType(cached, marketType);
+                        etf = rankEtf.isEtf(cached.code);
+                        marketType = etf ? 'K' : ['K', 'Q'].includes(cached.type) ? cached.type : resolveKiwoomMarketType(cached, marketType);
                     } else {
                         try {
                             const basicInfoResponse = await axios.post(
@@ -962,13 +965,14 @@ app.get('/api/stock', async (req, res) => {
                             const mktCode = String(basicInfo.marketCode || basicInfo.mkt_cd || "");
 
                             // marketCode 필터링 (0:KOSPI, 10:KOSDAQ)
-                            if (!['0', '10'].includes(mktCode)) {
+                            if (!rankEtf.allowed(mktCode, includeEtf)) {
                                 fileLog(`[Filter] Excluding ${stock.stk_nm} (${stock.stk_cd}) - marketCode: ${mktCode}`);
                                 marketCache[stock.stk_cd] = { type: '?', code: mktCode };
                                 return null;
                             }
 
-                            marketType = resolveKiwoomMarketType(basicInfo, marketType);
+                            etf = rankEtf.isEtf(mktCode);
+                            marketType = etf ? 'K' : resolveKiwoomMarketType(basicInfo, marketType);
                             marketCache[stock.stk_cd] = { type: marketType, code: mktCode };
                         } catch (e) {
                             fileLog(`[Warning] ka10100 failed for ${stock.stk_nm}: ${e.message}`);
@@ -1000,6 +1004,7 @@ app.get('/api/stock', async (req, res) => {
                         bigd_rank: stock.bigd_rank || stock.rank || 0,
                         base_comp_chgr: stock.base_comp_chgr || stock.flu_rt || stock.fluc_rt || stock.prdy_ctrt || '0',
                         mkt_type: marketType, // Explicit market type from ka10100
+                        etf,
                         trde_amt: trdeAmtMillion // 기존 로직 호환 (클라이언트가 /100 할수도, 확인 필요. 일단 ka10007은 백만단위 trde_prica 리턴함. 클라이언트에서 그대로 쓰도록 수정했으니 여기선 *100 안하고 그대로 줘야함? 아님 클라이언트가 백만단위 기대?)
                         // [Fix] 클라이언트 renderTable: const trdeAmtMillion = trdeAmtNum; (백만단위 그대로 사용)
                         // ka10007 trde_prica: "누적거래대금(백만)"
@@ -1060,6 +1065,7 @@ async function transactionRankHandler(req, res) {
     // 파라미터 추출 (기본값 설정)
     const mrkt_tp = req.query.mrkt_tp || "000"; // 000:전체, 001:코스피, 101:코스닥
     const stex_tp = req.query.stex_tp || "3";   // 1:KRX, 2:NXT, 3:통합
+    const includeEtf = req.query.etf === '1';     // 'ETF 포함'
 
     try {
         if (!appKey || !secretKey) {
@@ -1119,17 +1125,18 @@ async function transactionRankHandler(req, res) {
 
                 try {
                     // 0. 이름 기반 필터링 (최우선)
-                    const isEtfName = (item.stk_nm || "").startsWith("KODEX") || (item.stk_nm || "").startsWith("TIGER");
-                    if (isEtfName) return null;
+                    if (rankEtf.nameExcluded(item.stk_nm, includeEtf)) return null;
+                    let etf = false;
 
                     // 1. 시장구분 및 marketCode 필터링 (캐시 확인)
                     const cachedMarket = marketCache[stockCode];
                     if (cachedMarket && cachedMarket.code != null && String(cachedMarket.code) !== '') {
                         const cached = cachedMarket;
-                        if (!['0', '10'].includes(String(cached.code))) {
+                        if (!rankEtf.allowed(cached.code, includeEtf)) {
                             return null;
                         }
-                        marketType = ['K', 'Q'].includes(cached.type) ? cached.type : resolveKiwoomMarketType(cached, marketType);
+                        etf = rankEtf.isEtf(cached.code);
+                        marketType = etf ? 'K' : ['K', 'Q'].includes(cached.type) ? cached.type : resolveKiwoomMarketType(cached, marketType);
                     } else {
                         // 캐시에 없는 경우, 정확한 필터링을 위해 무조건 ka10100 호출
                         // (KODEX 등이 marketCode 0으로 들어오는 경우를 거르기 위함)
@@ -1150,12 +1157,13 @@ async function transactionRankHandler(req, res) {
                             const mktCode = String(basicInfo.marketCode || basicInfo.mkt_cd || "");
 
                             // marketCode 필터링 (0: KOSPI, 10: KOSDAQ)
-                            if (!['0', '10'].includes(mktCode)) {
+                            if (!rankEtf.allowed(mktCode, includeEtf)) {
                                 marketCache[stockCode] = { type: '?', code: mktCode };
                                 return null;
                             }
 
-                            marketType = resolveKiwoomMarketType(basicInfo, marketType);
+                            etf = rankEtf.isEtf(mktCode);
+                            marketType = etf ? 'K' : resolveKiwoomMarketType(basicInfo, marketType);
                             marketCache[stockCode] = { type: marketType, code: mktCode };
                         } catch (e) {
                             // API 실패 시엔 이름 필터링만 적용된 채로 진행 (최소한의 안전장치)
@@ -1165,6 +1173,7 @@ async function transactionRankHandler(req, res) {
                     return {
                         ...item,
                         mkt_type: marketType,
+                        etf,
                         fluc_rt: item.flu_rt,
                         trde_amt: item.trde_prica,
                     };
@@ -1304,6 +1313,7 @@ app.get('/api/watchlist_rank', async (req, res) => {
     const appKey = (process.env.KIWOOM_APPKEY || "").trim();
     const secretKey = (process.env.KIWOOM_SECRETKEY || "").trim();
     const grpId = req.query.grp_id || "074";
+    const includeEtf = req.query.etf === '1';
 
     try {
         if (!appKey || !secretKey) {
@@ -1481,9 +1491,10 @@ app.get('/api/watchlist_rank', async (req, res) => {
                         }
                     }
 
-                    // 0. 이름 기반 ETF 필터링
-                    const isEtfName = (stockName || "").startsWith("KODEX") || (stockName || "").startsWith("TIGER");
-                    if (isEtfName) return null;
+                    // 0. ETF 필터링: 'ETF 포함'을 끄면 이름(KODEX · TIGER)과 시장 코드(8)로 뺀다
+                    if (rankEtf.nameExcluded(stockName, includeEtf)) return null;
+                    const etf = rankEtf.isEtf(marketCache[stockCode]?.code);
+                    if (etf) { if (!includeEtf) return null; marketType = 'K'; }
 
                     // 2. 만약 batchMap에 없었던 경우만 개별 ka10007 호출 (시세표성정보요청)
                     if (!batchMap[stockCode] || (!trdeAmtMillion && flucRt === '0')) {
@@ -1520,6 +1531,7 @@ app.get('/api/watchlist_rank', async (req, res) => {
                         stk_cd: stockCode,
                         stk_nm: stockName || stockCode,
                         mkt_type: marketType,
+                        etf,
                         fluc_rt: flucRt,
                         trde_amt: trdeAmtMillion
                     };

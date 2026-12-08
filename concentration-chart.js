@@ -137,6 +137,9 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
     const sessions = new Map();
     let stockDirectory = null;
     let directoryPromise = null;
+    // ETF(marketCode 8, 2026-12-08 사용자 요청: 카드에서 고를 수 있게). 유가증권시장 상장이라 시장 비교는 코스피(001)로 한다.
+    // 공용 marketCache에는 ETF를 코스피 종목으로 적지 않는다: 순위 표가 그 캐시의 '0' · '10'으로 ETF를 걸러낸다.
+    const etfCodes = new Set();
     async function refreshStockDirectory() {
             if (!directoryPromise) directoryPromise = (async () => {
                 const token = await getAccessToken(process.env.KIWOOM_APPKEY, process.env.KIWOOM_SECRETKEY);
@@ -152,8 +155,8 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
                         for (const row of response.data.list) {
                             const code = String(row.stk_cd || row.code || '').replace(/_(AL|NX)$/i,'');
                             const actualMarket = String(row.marketCode ?? market);
-                            if (/^[0-9A-Za-z]{6}$/.test(code) && (row.stk_nm || row.name) && ['0','10'].includes(actualMarket))
-                                stocks.set(code, { code, name: row.stk_nm || row.name, market: actualMarket === '0' ? 'K' : 'Q' });
+                            if (/^[0-9A-Za-z]{6}$/.test(code) && (row.stk_nm || row.name) && ['0','10','8'].includes(actualMarket))
+                                stocks.set(code, { code, name: row.stk_nm || row.name, market: actualMarket === '10' ? 'Q' : 'K', ...(actualMarket === '8' ? { etf: true } : {}) });
                         }
                         await pause(220);
                         if (String(response.headers?.['cont-yn']).toUpperCase() !== 'Y') break;
@@ -164,7 +167,10 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
                 }
                 if (!stocks.size) throw new Error('종목 마스터가 비어 있습니다.');
                 stockDirectory = [...stocks.values()];
-                for (const row of stockDirectory) marketCache[row.code] = { name: row.name, code: row.market === 'K' ? '0' : '10', type: row.market };
+                for (const row of stockDirectory) {
+                    if (row.etf) etfCodes.add(row.code);
+                    else marketCache[row.code] = { name: row.name, code: row.market === 'K' ? '0' : '10', type: row.market };
+                }
                 if (directoryFile) try { fs.mkdirSync(path.dirname(directoryFile), { recursive: true }); fs.writeFileSync(directoryFile, JSON.stringify(stockDirectory)); } catch (error) { console.warn('[StockMaster] 저장 실패:', error.message); }
             })().finally(() => { directoryPromise = null; });
             await directoryPromise;
@@ -179,15 +185,18 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
             try { saved = JSON.parse(fs.readFileSync(directoryFile, 'utf8')); } catch { throw error; }
             if (!Array.isArray(saved) || !saved.length) throw error;
             stockDirectory = saved;
+            for (const row of saved) if (row.etf) etfCodes.add(row.code);
         }
     }
     const normalizeName = value => String(value).replace(/\s/g, '').toLocaleLowerCase();
+    // 같은 조건이면 일반 종목을 ETF보다 앞에 둬 30건 제한에서 밀리지 않게 한다.
     function searchStocks(input) {
         const query = normalizeName(input || '');
         if (!query || query.length > 80) return [];
         if (!stockDirectory) throw Object.assign(new Error('종목 목록을 준비 중입니다. 잠시 후 다시 입력하세요.'), { status: 503 });
         return stockDirectory.filter(row => normalizeName(row.name).includes(query) || row.code.toLowerCase().includes(query))
-            .sort((a,b) => Number(!normalizeName(a.name).startsWith(query)) - Number(!normalizeName(b.name).startsWith(query)) || a.name.localeCompare(b.name, 'ko'))
+            .sort((a,b) => Number(!normalizeName(a.name).startsWith(query)) - Number(!normalizeName(b.name).startsWith(query))
+                || Number(!!a.etf) - Number(!!b.etf) || a.name.localeCompare(b.name, 'ko'))
             .slice(0, 30);
     }
     async function searchStocksReady(input){
@@ -203,6 +212,20 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
         const matches = stockDirectory.filter(row => row.code.toLowerCase() === text.toLowerCase() || normalizeName(row.name) === normalizeName(text));
         if (matches.length !== 1) throw Object.assign(new Error(matches.length ? '종목코드를 선택하세요.' : '종목을 찾을 수 없습니다.'), { status: 404 });
         return matches[0];
+    }
+    // 주문 호가 단위에 쓰는 ETF 판정(2026-12-08). 목록에 없으면(ETF가 없던 예전 저장본 포함) ka10100으로 확인하고, 확인하지 못하면 오류를 낸다.
+    async function isEtf(code) {
+        if (etfCodes.has(code)) return true;
+        let listed = null;
+        try { await ensureDirectory(); listed = stockDirectory.find(row => row.code === code); } catch {}
+        if (listed) return !!listed.etf;
+        const token = await getAccessToken((process.env.KIWOOM_APPKEY || '').trim(), (process.env.KIWOOM_SECRETKEY || '').trim());
+        const response = await axios.post('https://api.kiwoom.com/api/dostk/stkinfo', { stk_cd: code }, {
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'api-id': 'ka10100' }, timeout: 5000 });
+        const market = String(response.data?.marketCode ?? '');
+        if (!market || (response.data?.return_code != null && Number(response.data.return_code) !== 0)) throw new Error('종목 구분을 확인하지 못했습니다.');
+        if (market === '8') etfCodes.add(code);
+        return market === '8';
     }
     function startStockDirectorySchedule() {
         const run = () => {
@@ -249,6 +272,7 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
         return response;
     }
     async function marketFor(code, token) {
+        if (etfCodes.has(code)) return 'K';
         const cached = marketCache[code] || marketCache[`${code}_AL`];
         const marketCode = String(cached?.code ?? '');
         if (['0', '10'].includes(marketCode)) return marketCode === '0' ? 'K' : 'Q';
@@ -256,9 +280,10 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'api-id': 'ka10100' }, timeout: 5000
         });
         const actualCode = String(response.data?.marketCode ?? response.data?.mkt_cd ?? '');
-        if (!['0', '10'].includes(actualCode) || (response.data?.return_code != null && Number(response.data.return_code) !== 0)) {
+        if (!['0', '10', '8'].includes(actualCode) || (response.data?.return_code != null && Number(response.data.return_code) !== 0)) {
             throw Object.assign(new Error('시장구분을 확인할 수 없어 쏠림율을 계산할 수 없습니다.'), { status: 422 });
         }
+        if (actualCode === '8') { etfCodes.add(code); return 'K'; }
         const type = actualCode === '0' ? 'K' : 'Q';
         marketCache[code] = { type, code: actualCode };
         return type;
@@ -459,7 +484,7 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
             };
         } finally { session.busy = false; }
     }
-    return { query, collectMinuteDay, resolveStock, searchStocks, searchStocksReady, refreshStockDirectory, startStockDirectorySchedule };
+    return { query, collectMinuteDay, resolveStock, searchStocks, searchStocksReady, isEtf, refreshStockDirectory, startStockDirectorySchedule };
 }
 
 module.exports = { createConcentrationChartService, calculatePoints, dailyTurnover, barKey, MINUTE_SCOPES, recentCompletedFiveBars, alignedFiveBarDebug };

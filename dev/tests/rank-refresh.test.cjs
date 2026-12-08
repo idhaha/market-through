@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
     const requests = [], refreshed = [], selected = [], body = { innerHTML: '' };
     let selection = null;
     const context = vm.createContext({
-        isCapturing: false, mrktTpSelect: { value: '000' }, stexTpSelect: { value: '3' }, transactionBody: body,
+        isCapturing: false, mrktTpSelect: { value: '000' }, stexTpSelect: { value: '3' }, transactionBody: body, rankEtfQuery: () => '',
         console: { log() {}, warn() {}, error() {} },
         fetch: () => new Promise(resolve => requests.push(resolve)),
         window: {

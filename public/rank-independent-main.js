@@ -69,7 +69,7 @@
                 refreshStatus: { time: document.getElementById('lastUpdate')?.textContent || '-', text: document.getElementById('statusText')?.textContent || '대기 중' },
                 typography: { rootFontSize: getComputedStyle(document.documentElement).fontSize, family: getComputedStyle(document.body).fontFamily,
                     pixelRatio: devicePixelRatio, cellFont: style?.fontSize, cellPadding: style && parseFloat(style.paddingTop), rowHeight: cell?.parentElement.getBoundingClientRect().height },
-                conditions: Object.fromEntries(['mrktTp', 'stexTp', 'refreshInterval'].map(id => [id, document.getElementById(id)?.value])) };
+                conditions: { ...Object.fromEntries(['mrktTp', 'stexTp', 'refreshInterval'].map(id => [id, document.getElementById(id)?.value])), rankIncludeEtf: document.getElementById('rankIncludeEtf')?.checked ? '1' : '0' } };
         }
         async function execute(command) {
             try {
@@ -85,6 +85,7 @@
                 if (command.type === 'server-chart') { window.applyRankChartState?.(command.chart); dirty = true; return; }
                 if (command.type === 'conditions') {
                     for (const [id, value] of Object.entries(command.values || {})) {
+                        if (id === 'rankIncludeEtf') { const box = document.getElementById(id); if (box && box.checked !== (value === '1')) { box.checked = value === '1'; box.dispatchEvent(new Event('change')); } continue; }
                         if (!['mrktTp', 'stexTp', 'refreshInterval'].includes(id)) continue;
                         const select = document.getElementById(id);
                         if ([...select.options].some(option => option.value === value) && select.value !== value) { select.value = value; select.dispatchEvent(new Event('change')); }
@@ -169,7 +170,7 @@
             if (key !== chartKey) { chartKey = key; dirty = true; }
         });
         document.addEventListener('rank-supply-state', () => { dirty = true; });
-        for (const id of ['mrktTp', 'stexTp', 'refreshInterval']) document.getElementById(id)?.addEventListener('change', () => { dirty = true; });
+        for (const id of ['mrktTp', 'stexTp', 'refreshInterval', 'rankIncludeEtf']) document.getElementById(id)?.addEventListener('change', () => { dirty = true; });
         window.addEventListener('resize', () => { dirty = true; });
         window.addEventListener('pagehide', () => { if (channel) rawFetch(`/api/rank-independent/${channel.id}/owner`, { method: 'DELETE', headers: { 'X-Rank-Owner': channel.ownerKey }, keepalive: true }); });
     });

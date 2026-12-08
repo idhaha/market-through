@@ -370,7 +370,7 @@
                     suggestionRows.forEach((stock, i) => {
                         const item = document.createElement('div'); item.id = `strength-stock-suggestion-${i}`;
                         item.setAttribute('role', 'option'); item.setAttribute('aria-selected', 'false');
-                        item.textContent = `${stock.name} (${stock.code}) · ${stock.market === 'K' ? '코스피' : '코스닥'}`;
+                        item.textContent = `${stock.name} (${stock.code}) · ${stock.etf ? 'ETF' : stock.market === 'K' ? '코스피' : '코스닥'}`;
                         item.addEventListener('mousedown', event => { event.preventDefault(); choose(stock); });
                         suggestions.appendChild(item);
                     });
