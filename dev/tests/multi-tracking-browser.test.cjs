@@ -53,6 +53,9 @@ stocks.slice(0, 24).forEach((stock, i) => { // 마지막 종목은 자료 없음
     fill('2026-12-04', stock.code, i, 1200); fill('2026-12-07', stock.code, i + 1, 1200); fill('2026-12-08', stock.code, i + 2, 870);
 });
 
+// 장 초반에 체결강도가 600%까지 튄 종목
+fs.appendFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-08', '100004_AL.jsonl'), Array.from({ length: 20 }, (_, i) => JSON.stringify(['p', '20261208' + hm(480 + i) + '00', 600, 50000, i])).join(String.fromCharCode(10)) + String.fromCharCode(10));
+
 const session = req => /sid=admin/.test(req.headers.cookie || '') ? { email: 'admin@x' } : /sid=user/.test(req.headers.cookie || '') ? { email: 'user@x' } : null;
 const tracking = createMultiTracking({
     supply: { get store() { return supply.store; }, configure: (...args) => supply.configure(...args) },
@@ -114,6 +117,33 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         for (const key of ['strengthRed', 'strengthBlue', 'strengthBase', 'foreign', 'institution', 'program', 'supplyBase']) assert.ok(painted[key] > 20, key + ' ' + JSON.stringify(painted));
         assert.equal(await page.locator('.tile[data-code="100025"] .info').textContent(), '저장 자료 없음');
         await shot(page, '1-reg-today');
+
+        // 체결강도 세로축은 모든 종목이 같다(2026-12-08): 튄 종목이 있어도 50~150%, 범위를 넘는 부분은 그리지 않는다
+        const axisLabels = () => page.evaluate(() => {
+            const seen = new Map(), original = CanvasRenderingContext2D.prototype.fillText;
+            CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { if (String(text).endsWith('%')) seen.set(this.canvas, [...(seen.get(this.canvas) || []), text]); return original.call(this, text, ...rest); };
+            window.dispatchEvent(new Event('resize'));
+            CanvasRenderingContext2D.prototype.fillText = original;
+            return [...new Set([...seen.values()].map(list => list.join()))];
+        });
+        assert.deepEqual(await axisLabels(), ['100%,150%,50%'], '모든 칸이 같은 눈금');
+        const edge = await page.evaluate(() => {
+            const canvas = document.querySelector('.tile[data-code="100004"] canvas'), ratio = devicePixelRatio, third = (canvas.clientHeight - 12) / 3;
+            const data = canvas.getContext('2d').getImageData(0, Math.floor((third + 3) * ratio), Math.floor(7 * ratio), Math.ceil(8 * ratio)).data;
+            let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i] > 180 && data[i + 1] < 90 && data[i + 2] < 90 && data[i + 3] > 150) n++;
+            return n;
+        });
+        assert.equal(edge, 0, '범위를 넘은 구간(600%)은 끝선에도 선을 긋지 않는다');
+        await page.selectOption('#range', '100');
+        assert.deepEqual(await axisLabels(), ['100%,200%,0%']);
+        await page.selectOption('#range', '50');
+        // 높이 선택: 모든 칸이 함께 바뀌고 차트를 다시 그린다
+        const plotHeights = () => page.locator('.plot').evaluateAll(list => [...new Set(list.map(el => el.clientHeight))]);
+        assert.deepEqual(await plotHeights(), [312]);
+        await page.selectOption('#height', '420');
+        assert.deepEqual(await plotHeights(), [420]);
+        assert.equal(await page.locator('.tile[data-code="100001"] canvas').evaluate(el => el.height === Math.round(el.clientHeight * devicePixelRatio)), true, '새 높이로 다시 그림');
+        await page.selectOption('#height', '312');
 
         // 마우스 세로선은 화면의 모든 칸에 같은 시각
         const box = await page.locator('.tile[data-code="100001"] .plot').boundingBox();
@@ -224,6 +254,10 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.evaluate(() => sessionStorage.setItem('multi-tracking-token', 'f'.repeat(64)));
         await page.reload();
         await page.waitForFunction(() => /다시 누르세요/.test(document.getElementById('message').textContent));
+        await page.selectOption('#height', '540'); await page.selectOption('#range', '30');
+        await page.reload();
+        assert.deepEqual([await page.inputValue('#height'), await page.inputValue('#range')], ['540', '30'], '선택은 이 PC에 남는다');
+
         await context.close();
 
         // ---- 메인 화면 버튼: 관리자 · 일반 사용자 모두에게 보이고, 누르면 여는 토큰을 받는다(Windows)

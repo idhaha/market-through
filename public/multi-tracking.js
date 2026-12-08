@@ -173,13 +173,12 @@
                 }
             });
         } else empty(areas.price);
-        // 체결강도: 100%가 늘 영역 가운데
+        // 체결강도: 모든 종목이 같은 세로축(강도 축 선택), 100%가 늘 영역 가운데. 범위를 넘는 부분은 그리지 않는다(영역에서 잘림. 세로선 값은 실제 값).
         const strong = data.flatMap(part => part ? part.strength.map(row => row[1]) : []);
         if (strong.length) {
-            let far = 0; for (const v of strong) far = Math.max(far, Math.abs(v - 100));
-            const gap = Math.max(10, Math.ceil(far / 10) * 10), lo = 100 - gap, hi = 100 + gap, y = scaleY(areas.strength, [lo, hi]), base = y(100);
+            const gap = Number($('range').value), lo = 100 - gap, hi = 100 + gap, y = scaleY(areas.strength, [lo, hi]), base = y(100);
             const [top, height] = areas.strength;
-            for (const [from, to, color, fill] of [[top - 2, base, '#dc2626', 'rgba(220,38,38,.18)'], [base, top + height + 2, '#2563eb', 'rgba(37,99,235,.18)']]) {
+            for (const [from, to, color, fill] of [[top - 1, base, '#dc2626', 'rgba(220,38,38,.18)'], [base, top + height + 1, '#2563eb', 'rgba(37,99,235,.18)']]) {
                 c.save(); c.beginPath(); c.rect(0, from, pw, to - from); c.clip();
                 data.forEach((part, i) => {
                     const rows = part?.strength;
@@ -398,12 +397,19 @@
         days = [older, ...days]; paint(); toast('이전 거래일 ' + older + ' 을 붙였습니다'); void reload('view');
     });
     $('refresh').addEventListener('click', () => void reload('full'));
-    $('cols').value = localStorage.getItem('multi-tracking-cols') || '4';
-    $('cols').addEventListener('change', () => { localStorage.setItem('multi-tracking-cols', $('cols').value); layout(); for (const tile of tiles.values()) { tile.drawn = false; if (tile.visible) draw(tile); } });
+    const redraw = () => { for (const tile of tiles.values()) { tile.drawn = false; if (tile.visible) draw(tile); } };
+    const applyHeight = () => main.style.setProperty('--plot', $('height').value + 'px');
+    // 열 · 높이 · 강도 축 선택은 이 PC의 창에 기억한다
+    for (const [id, apply] of [['cols', () => layout()], ['height', applyHeight], ['range', () => {}]]) {
+        const select = $(id), saved = localStorage.getItem('multi-tracking-' + id);
+        if (saved && [...select.options].some(option => option.value === saved)) select.value = saved;
+        select.addEventListener('change', () => { localStorage.setItem('multi-tracking-' + id, select.value); apply(); redraw(); });
+    }
+    applyHeight();
     $('filter').addEventListener('input', paint);
     $('sortRank').addEventListener('click', () => { rankOrder = []; paint(); });
     document.addEventListener('dragover', event => { if (!dragging) return; if (event.clientY < 120) scrollBy(0, -18); else if (event.clientY > innerHeight - 70) scrollBy(0, 18); });
-    addEventListener('resize', () => { layout(); for (const tile of tiles.values()) { tile.drawn = false; if (tile.visible) draw(tile); } });
+    addEventListener('resize', () => { layout(); redraw(); });
     const topmost = $('topmost');
     topmost.checked = localStorage.getItem('multi-tracking-topmost') === 'true';
     const sendTopmost = () => window.chrome?.webview?.postMessage('topmost:' + topmost.checked);
