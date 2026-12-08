@@ -29,6 +29,11 @@ class RankNativeSmoke {
             catch (TargetInvocationException) { }
             try { validate.Invoke(null, new object[] { "marketthrough://open?url=" + Uri.EscapeDataString(target.Replace("/rank-independent.html", "/")) }); throw new Exception("Untrusted page accepted"); }
             catch (TargetInvocationException) { }
+            // 멀티 트래킹 창(2026-12-08): #token= 주소만 허용한다
+            string tracking = origin + "/multi-tracking.html#token=" + new string('c', 64);
+            Check((string)validate.Invoke(null, new object[] { "marketthrough://open?url=" + Uri.EscapeDataString(tracking) }) == tracking, "Multi tracking page rejected");
+            try { validate.Invoke(null, new object[] { "marketthrough://open?url=" + Uri.EscapeDataString(tracking.Replace("#token=", "#id=")) }); throw new Exception("Multi tracking page without token accepted"); }
+            catch (TargetInvocationException) { }
             string state = Path.Combine(Environment.CurrentDirectory, "native-test-state", "bounds.json");
             Directory.CreateDirectory(Path.GetDirectoryName(state)); string previous = File.Exists(state) ? File.ReadAllText(state) : null;
             try {

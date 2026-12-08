@@ -167,6 +167,15 @@ const quickNoteGrants = new Map();
 const viWindowAccess = require('./vi-monitor-routes').createViWindowAccess({ session: req => getSessionFromRequest(req) });
 // 대주 StopLoss 독립창(2026-11-20): 데스크톱 앱 안의 대주창은 메인 화면이 받은 토큰(X-SS-Token)으로 대주 API를 쓴다.
 const shortStopLossWindow = require('./short-stoploss-window').createShortStopLossWindowAccess({ session: req => getSessionFromRequest(req), allowed: req => req.authUser?.email === AUTH_ADMIN_EMAIL });
+// 멀티 트래킹 독립창(2026-12-08, docs/MULTI_TRACKING_POLICY.md): 저장 파일만 읽는다. 서비스들은 아래에서 만들어지므로 늦게 가져다 쓴다.
+const multiTracking = require('./multi-tracking').createMultiTracking({
+    supply: { get store() { return supplyService.store; }, configure: (...args) => supplyService.configure(...args) },
+    supplyMinute: query => kisStockSupplyService.query(query), supplyDays: code => kisStockSupplyService.store.dates(code),
+    strength: { listDays: code => strengthService.listDays(code), stored: (code, day) => strengthService.stored(code, day) },
+    minuteStore: { read: (symbol, day) => kiwoomMinuteStore.read(symbol, day), days: symbol => kiwoomMinuteStore.days(symbol) },
+    openDate: date => tradingSession.openDate(date), openDelays: days => require('./market-open-delay').openDelayMap(days),
+    session: req => getSessionFromRequest(req), log: message => fileLog(message)
+});
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
@@ -192,6 +201,7 @@ app.use('/api', (req, res, next) => {
     if (req.method === 'OPTIONS' || ['/auth/login', '/auth/session', '/auth/logout'].includes(req.path)) return next();
     if (viWindowAccess.handles(req)) return viWindowAccess.authorize(req, res, next);
     if (shortStopLossWindow.handles(req)) return shortStopLossWindow.authorize(req, res, next);
+    if (multiTracking.handles(req)) return multiTracking.authorize(req, res, next);
     // This single endpoint uses a short-lived, scoped capability instead of browser cookies.
     if (req.method === 'POST' && /^\/rank-independent\/peer\/[a-f0-9]{32}(\/exchange)?$/.test(req.path)) return next();
     if (req.path === '/quick-note' && ['GET', 'POST'].includes(req.method) && req.headers['x-note-token']) {
@@ -493,6 +503,7 @@ if (stopLossAccountsOnly.length) for (const list of [shortStopLossAccounts, spot
 if (stopLossAccountsOnly.length) fileLog(`[주문창] STOPLOSS_ACCOUNTS=${stopLossAccountsOnly.join(',')} 계좌만 둡니다`);
 const shortStopLossAll = require('./short-stoploss-accounts').createShortStopLossAccounts(shortStopLossAccounts);
 shortStopLossWindow.mount(app);
+multiTracking.mount(app);
 shortStopLossAll.mount(app, { allowed: req => req.authUser?.email === AUTH_ADMIN_EMAIL });
 shortStopLossAll.start();
 const spotStopLossAll = require('./short-stoploss-accounts').createShortStopLossAccounts(spotStopLossAccounts, { base: '/api/short-stoploss/spot', name: '현물 StopLoss', searchStocks: async q => (await concentrationChartService.searchStocksReady(q)).map(r => ({ code: r.code, name: r.name, market: r.etf ? 'ETF' : r.market === 'K' ? '코스피' : r.market === 'Q' ? '코스닥' : String(r.market || '') })) });
@@ -1050,6 +1061,7 @@ app.get('/api/stock', async (req, res) => {
 
         console.log("Step 5: 데이터 보정 및 병합 완료");
         fileLog(`[Rank] /api/stock response counts: kiwoom=${enrichedStocks.length}, efriend=${efriendStocks.length}`);
+        if (includeRanking && req.authUser?.isAdmin) multiTracking.setRank('views', watchStocksWithConcentration);
         res.json({
             success: true,
             data: {
@@ -1216,6 +1228,7 @@ async function transactionRankHandler(req, res) {
         void viMonitorService.checkSamsungAmount(dataWithConcentration.find(item => String(item.stk_cd).startsWith('005930'))?.trde_prica);
 
         fileLog(`[Rank] /api/transaction_rank response counts: items=${dataWithConcentration.length}`);
+        if (req.authUser?.isAdmin) multiTracking.setRank('turnover', dataWithConcentration); // 다른 사용자의 조회 조건이 관리자 창의 순위를 바꾸지 않게
 
         res.json({
             success: true,

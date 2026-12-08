@@ -1,0 +1,425 @@
+(() => {
+    'use strict';
+    // 멀티 트래킹 창(2026-12-08, docs/MULTI_TRACKING_POLICY.md). 서버는 저장 파일만 읽어 답하며 이 화면은 증권사를 부르는 API를 쓰지 않는다.
+    const OPEN = 480, CLOSE = 1200, SPAN = CLOSE - OPEN, AXIS = 36, BATCH = 20, FULL_EVERY = 10 * 60000;
+    const PALETTE = ['#7c3aed', '#0891b2', '#d97706', '#15803d', '#db2777', '#4f46e5', '#a16207', '#0f766e', '#9f1239', '#475569'];
+    const $ = id => document.getElementById(id);
+    const main = $('main');
+
+    // ---- 로그인 연결: 주소의 #token=은 여는 토큰(한 번)이고, 창 토큰으로 바꿔 X-MT-Token으로 보낸다. 브라우저 쿠키 로그인도 그대로 된다.
+    let token = sessionStorage.getItem('multi-tracking-token') || '', linkError = '';
+    async function exchange(launch) {
+        try {
+            const response = await fetch('/api/multi-tracking/window-exchange', { method: 'POST', headers: { 'X-MT-Launch': launch } });
+            const body = await response.json().catch(() => ({}));
+            if (!response.ok) throw Error(body.error || '연결하지 못했습니다. 메인 화면에서 다시 여세요.');
+            token = body.token; linkError = ''; sessionStorage.setItem('multi-tracking-token', token);
+        } catch (error) { if (!token) linkError = error.message; }
+    }
+    const launch = new URLSearchParams(location.hash.slice(1)).get('token');
+    if (launch) history.replaceState(null, '', location.pathname);
+    let ready = launch ? exchange(launch) : Promise.resolve();
+    async function request(url, options = {}) {
+        await ready;
+        if (linkError) throw Error(linkError);
+        const response = await fetch(url, { cache: 'no-store', ...options, headers: { ...(options.headers || {}), ...(token ? { 'X-MT-Token': token } : {}) } });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw Object.assign(Error(body.error || (response.status === 401 ? '로그인이 필요합니다.' : '서버 조회에 실패했습니다.')), { status: response.status });
+        return body;
+    }
+
+    // ---- 상태
+    let tab = 'reg', overview = null, days = [], hover = null, dragging = null, busy = false, again = null, fullAt = 0, structureKey = '';
+    const cache = new Map();        // 날짜 → 종목 → { price, strength, supply }
+    const received = new Map();     // 종목 → 오늘 자료를 마지막으로 받은 분
+    let rankOrder = [];             // 순위 탭에서 보던 칸 순서(순위가 바뀌어도 제자리)
+    const tiles = new Map();
+    const dataOf = (code, day) => cache.get(day)?.get(code) || null;
+    const say = text => { const box = $('message'); box.textContent = text || ''; box.hidden = !text; };
+    const toast = text => { const box = $('toast'); box.textContent = text; box.style.display = 'block'; clearTimeout(box.timer); box.timer = setTimeout(() => box.style.display = 'none', 2500); };
+    const kstNow = () => new Date(Date.now() + 9 * 3600000);
+    const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+    const stamp = t => t ? new Date(t + 9 * 3600000).toISOString().slice(11, 16) : '—';
+    const won = v => Math.round(v).toLocaleString('ko-KR');
+    const qty = v => v == null ? '—' : Math.abs(v) >= 1000 ? Math.trunc(v / 1000).toLocaleString('ko-KR') + '천' : String(v);
+
+    function colorOf(theme) {
+        if (!theme) return '#94a3b8';
+        let colors = {};
+        try { colors = JSON.parse(localStorage.getItem('multi-tracking-theme-colors')) || {}; } catch {}
+        if (colors[theme] == null) {
+            const used = PALETTE.map((_, i) => Object.values(colors).filter(value => value === i).length);
+            colors[theme] = used.indexOf(Math.min(...used));
+            localStorage.setItem('multi-tracking-theme-colors', JSON.stringify(colors));
+        }
+        return PALETTE[colors[theme] % PALETTE.length];
+    }
+
+    // ---- 지금 탭의 종목
+    function stocksOfTab() {
+        if (!overview) return [];
+        if (tab === 'reg') return overview.stocks.map(stock => ({ ...stock, registered: true }));
+        const items = new Map(overview.rank.items.map((item, index) => [item.code, { ...item, no: index + 1 }]));
+        rankOrder = rankOrder.filter(code => items.has(code));
+        for (const code of items.keys()) if (!rankOrder.includes(code)) rankOrder.push(code);
+        return rankOrder.map(code => items.get(code));
+    }
+    const groupsOf = stocks => {
+        const themes = [...new Set(stocks.map(stock => stock.theme).filter(Boolean))];
+        return [...themes, ''].map(theme => ({ theme, list: stocks.filter(stock => stock.theme === theme) })).filter(group => group.list.length);
+    };
+
+    // ---- 자료 받기: 지난날은 한 번, 오늘은 바뀐 분만(10분마다 전체)
+    function merge(code, day, part, since) {
+        if (!cache.has(day)) cache.set(day, new Map());
+        const old = since ? dataOf(code, day) : null;
+        const join = (before, after) => [...(before || []).filter(row => row[0] < since), ...after];
+        cache.get(day).set(code, old ? {
+            price: old.price.type === part.price.type ? { type: part.price.type, rows: join(old.price.rows, part.price.rows) } : part.price,
+            strength: join(old.strength, part.strength), supply: join(old.supply, part.supply)
+        } : part);
+    }
+    async function fetchCodes(day, codes, since) {
+        for (let i = 0; i < codes.length; i += BATCH) {
+            const part = codes.slice(i, i + BATCH);
+            const body = await request('/api/multi-tracking/data?' + new URLSearchParams({ date: day, codes: part.join(','), since: String(since) }));
+            for (const [code, value] of Object.entries(body.stocks)) merge(code, day, value, since);
+        }
+    }
+    async function loadData(full) {
+        const codes = stocksOfTab().map(stock => stock.code);
+        if (!codes.length) return;
+        const today = overview.today;
+        for (const day of days) {
+            const missing = codes.filter(code => !dataOf(code, day));
+            if (day !== today) { await fetchCodes(day, missing, 0); continue; }
+            if (missing.length) await fetchCodes(day, missing, 0);
+            const known = codes.filter(code => !missing.includes(code));
+            // 다른 탭을 보는 동안 받지 않은 종목이 있을 수 있으므로, 함께 받는 종목 중 가장 오래된 분부터 받는다.
+            const since = full ? 0 : Math.max(0, Math.min(...known.map(code => received.get(code) || 0)) - 5);
+            if (known.length) await fetchCodes(day, known, since);
+            for (const code of codes) received.set(code, overview.minute);
+        }
+    }
+    // kind: 'tick'(장중 1분) · 'full'(새로고침) · 'view'(탭 · 날짜를 바꿈)
+    async function reload(kind = 'tick') {
+        if (busy) { again = again === 'full' ? again : kind; return; }
+        busy = true;
+        try {
+            const next = await request('/api/multi-tracking/overview');
+            if (overview && overview.today !== next.today) { cache.clear(); received.clear(); days = []; }
+            overview = next;
+            if (!days.length) days = [overview.today];
+            const full = kind === 'full' || Date.now() - fullAt >= FULL_EVERY;
+            if (kind === 'full') cache.clear();
+            await loadData(full);
+            if (full) fullAt = Date.now();
+            say('');
+            paint();
+        } catch (error) { say(error.message); }
+        finally {
+            busy = false;
+            if (again) { const next = again; again = null; void reload(next); }
+        }
+    }
+
+    // ---- 그리기
+    const rowAt = (rows, minute) => rows?.find(row => row[0] === minute) || null;
+    function draw(tile) {
+        const { code, canvas } = tile, w = canvas.clientWidth, h = canvas.clientHeight, ratio = devicePixelRatio || 1;
+        if (!w || !overview) return;
+        canvas.width = w * ratio; canvas.height = h * ratio;
+        const c = canvas.getContext('2d'); c.scale(ratio, ratio); c.clearRect(0, 0, w, h);
+        const pw = w - AXIS, dw = pw / days.length, plot = h - 12, third = plot / 3;
+        const areas = { price: [3, third - 6], strength: [third + 6, third - 11], supply: [third * 2 + 3, third - 6] };
+        const x = (i, m) => i * dw + (m - OPEN) / SPAN * dw;
+        const data = days.map(day => dataOf(code, day));
+        const range = values => { let lo = Infinity, hi = -Infinity; for (const v of values) { if (v < lo) lo = v; if (v > hi) hi = v; } if (lo > hi) return [0, 1]; return lo === hi ? [lo - 1, hi + 1] : [lo, hi]; };
+        const scaleY = ([top, height], [lo, hi]) => v => top + height - (v - lo) / (hi - lo) * height;
+        // 체결강도 100% 선과 수급 중심선(0)은 같은 점선
+        const baseline = py => { c.save(); c.strokeStyle = '#64748b'; c.lineWidth = 1; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(0, Math.round(py) + .5); c.lineTo(pw, Math.round(py) + .5); c.stroke(); c.restore(); };
+        const empty = area => { c.fillStyle = '#94a3b8'; c.textAlign = 'center'; c.fillText('저장 자료 없음', pw / 2, area[0] + area[1] / 2 + 3); c.textAlign = 'left'; };
+        c.font = '10px sans-serif'; c.lineWidth = 1; c.strokeStyle = '#e2e8f0';
+        for (const y of [third, third * 2, plot]) { c.beginPath(); c.moveTo(0, y); c.lineTo(pw, y); c.stroke(); }
+        days.forEach((day, i) => {
+            if (i) { c.strokeStyle = '#94a3b8'; c.beginPath(); c.moveTo(i * dw, 0); c.lineTo(i * dw, plot); c.stroke(); }
+            const open = 540 + (overview.openDelays?.[day] || 0);
+            c.save(); c.setLineDash([2, 3]); c.strokeStyle = '#94a3b8'; c.beginPath(); c.moveTo(x(i, open), 0); c.lineTo(x(i, open), plot); c.stroke(); c.restore();
+            c.fillStyle = '#64748b';
+            if (days.length === 1) for (const [m, label] of [[480, '08'], [720, '12'], [960, '16'], [1200, '20']]) c.fillText(label, Math.min(pw - 12, x(i, m)), h - 2);
+            else if (dw >= 30 || i % Math.ceil(30 / dw) === 0) c.fillText(day.slice(5), i * dw + 2, h - 2);
+        });
+        // 가격: 선(오늘) 또는 캔들(지난날)
+        const priceValues = data.flatMap(part => !part ? [] : part.price.type === 'candle' ? part.price.rows.flatMap(row => [row[2], row[3]]) : part.price.rows.map(row => row[1]));
+        if (priceValues.length) {
+            const y = scaleY(areas.price, range(priceValues));
+            data.forEach((part, i) => {
+                if (!part?.price.rows.length) return;
+                const rows = part.price.rows;
+                if (part.price.type === 'line') {
+                    c.strokeStyle = '#334155'; c.lineWidth = 1.3; c.beginPath();
+                    rows.forEach((row, k) => k ? c.lineTo(x(i, row[0]), y(row[1])) : c.moveTo(x(i, row[0]), y(row[1])));
+                    c.stroke(); c.lineWidth = 1;
+                    return;
+                }
+                // 폭이 좁으면 몇 분씩 묶어 그린다(약 2px마다 한 봉)
+                const size = Math.max(1, Math.ceil(SPAN / Math.max(1, dw / 2))), groups = new Map();
+                for (const row of rows) { const key = Math.floor((row[0] - OPEN) / size); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(row); }
+                for (const group of groups.values()) {
+                    const o = group[0][1], close = group.at(-1)[4], px = x(i, group[0][0]);
+                    c.strokeStyle = c.fillStyle = close >= o ? '#dc2626' : '#2563eb';
+                    c.beginPath(); c.moveTo(px + .7, y(Math.max(...group.map(row => row[2])))); c.lineTo(px + .7, y(Math.min(...group.map(row => row[3])))); c.stroke();
+                    c.fillRect(px, Math.min(y(o), y(close)), 1.5, Math.max(1, Math.abs(y(o) - y(close))));
+                }
+            });
+        } else empty(areas.price);
+        // 체결강도: 100%가 늘 영역 가운데
+        const strong = data.flatMap(part => part ? part.strength.map(row => row[1]) : []);
+        if (strong.length) {
+            let far = 0; for (const v of strong) far = Math.max(far, Math.abs(v - 100));
+            const gap = Math.max(10, Math.ceil(far / 10) * 10), lo = 100 - gap, hi = 100 + gap, y = scaleY(areas.strength, [lo, hi]), base = y(100);
+            const [top, height] = areas.strength;
+            for (const [from, to, color, fill] of [[top - 2, base, '#dc2626', 'rgba(220,38,38,.18)'], [base, top + height + 2, '#2563eb', 'rgba(37,99,235,.18)']]) {
+                c.save(); c.beginPath(); c.rect(0, from, pw, to - from); c.clip();
+                data.forEach((part, i) => {
+                    const rows = part?.strength;
+                    if (!rows?.length) return;
+                    const path = () => { c.beginPath(); rows.forEach((row, k) => k ? c.lineTo(x(i, row[0]), y(row[1])) : c.moveTo(x(i, row[0]), y(row[1]))); };
+                    path(); c.lineTo(x(i, rows.at(-1)[0]), base); c.lineTo(x(i, rows[0][0]), base); c.closePath(); c.fillStyle = fill; c.fill();
+                    path(); c.strokeStyle = color; c.stroke();
+                });
+                c.restore();
+            }
+            baseline(base);
+            const label = (value, py, color) => { c.fillStyle = color; c.fillText(Math.round(value) + '%', pw + 4, py + 3); };
+            label(100, base, '#0f172a'); label(hi, y(hi), '#dc2626'); label(lo, y(lo), '#2563eb');
+        } else empty(areas.strength);
+        // 종목수급: 0은 그리지 않고 선을 끊는다(종목 수급 카드와 같은 정책)
+        const flows = data.flatMap(part => part ? part.supply.flatMap(row => [row[1], row[2], row[3]]).filter(v => v != null) : []);
+        if (flows.length) {
+            const y = scaleY(areas.supply, range([...flows, 0]));
+            baseline(y(0));
+            for (const [index, color] of [[1, '#e11d48'], [2, '#16a34a'], [3, '#7c3aed']]) data.forEach((part, i) => {
+                if (!part) return;
+                c.strokeStyle = color; c.lineWidth = 1.2; c.beginPath(); let on = false;
+                for (const row of part.supply) {
+                    const value = row[index];
+                    if (value === 0) { on = false; continue; }
+                    if (value == null) continue;
+                    if (on) c.lineTo(x(i, row[0]), y(value)); else c.moveTo(x(i, row[0]), y(value));
+                    on = true;
+                }
+                c.stroke(); c.lineWidth = 1;
+            });
+        } else empty(areas.supply);
+        tile.drawn = true;
+    }
+    function idleText(stock) {
+        const has = days.some(day => { const part = dataOf(stock.code, day); return part && (part.price.rows.length || part.strength.length || part.supply.length); });
+        if (stock.registered) return has ? '' : '저장 자료 없음';
+        return has ? '미등록 · 다른 카드에서 본 일부 자료' : '미등록 · 저장 자료 없음';
+    }
+    function lastPrice(code) {
+        const part = dataOf(code, overview.today), row = part?.price.rows.at(-1);
+        return row ? won(row.at(-1)) : '—';
+    }
+    // 마우스 세로선: 모든 칸의 같은 날짜 · 시각. 겹친 선만 옮기고 차트는 다시 그리지 않는다.
+    function showHover() {
+        for (const tile of tiles.values()) {
+            if (!tile.visible) continue;
+            if (!hover) { tile.cross.style.display = 'none'; tile.info.textContent = tile.idle; continue; }
+            const i = Math.min(days.length - 1, Math.floor(hover.f * days.length));
+            const m = OPEN + Math.round((hover.f * days.length - i) * SPAN);
+            tile.cross.style.display = 'block';
+            tile.cross.style.left = 'calc((100% - ' + AXIS + 'px) * ' + ((i + (m - OPEN) / SPAN) / days.length) + ')';
+            const part = dataOf(tile.code, days[i]), time = days[i].slice(5) + ' ' + hhmm(m);
+            const priceRow = rowAt(part?.price.rows, m), strengthRow = rowAt(part?.strength, m), supplyRow = rowAt(part?.supply, m);
+            const texts = [priceRow ? won(priceRow.at(-1)) : null, strengthRow ? '강도 ' + strengthRow[1].toFixed(1) : null,
+                supplyRow ? '외 ' + qty(supplyRow[1]) + ' 기 ' + qty(supplyRow[2]) + ' 프 ' + qty(supplyRow[3]) : null].filter(Boolean);
+            tile.info.textContent = time + ' · ' + (texts.join(' · ') || '자료 없음');
+        }
+    }
+    const observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+            const tile = tiles.get(entry.target);
+            if (!tile) continue;
+            tile.visible = entry.isIntersecting;
+            if (tile.visible && !tile.drawn) draw(tile);
+        }
+        showHover();
+    }, { rootMargin: '200px' });
+
+    // ---- 칸 만들기
+    const element = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
+    const clearMarks = () => document.querySelectorAll('.before,.over').forEach(node => node.classList.remove('before', 'over'));
+    const filterWord = () => $('filter').value.trim();
+    function makeTile(stock) {
+        const el = element('div', 'tile'), head = element('div', 'th'), info = element('div', 'info'), plot = element('div', 'plot');
+        const canvas = element('canvas'), cross = element('div', 'cross'), price = element('span', 'price');
+        el.dataset.code = stock.code;
+        if (tab === 'reg') head.append(Object.assign(element('span', 'grip', '⠿'), { title: '끌어서 이동' }));
+        else head.append(Object.assign(element('span', 'no', stock.no), { title: '순번' }));
+        head.append(element('span', 'name', stock.name || stock.code), price);
+        if (tab === 'reg') {
+            if (stock.keep) head.append(element('span', 'keep', '계속'));
+            const select = element('select'); select.title = '테마 선택';
+            for (const theme of [...new Set(overview.stocks.map(item => item.theme).filter(Boolean)), '']) select.add(new Option(theme || '테마 없음', theme, false, theme === stock.theme));
+            select.add(new Option('＋ 새 테마…', '__new'));
+            select.addEventListener('change', () => {
+                let theme = select.value;
+                if (theme === '__new') { theme = (prompt('새 테마 이름(60자까지)') || '').trim().slice(0, 60); if (!theme) { select.value = stock.theme; return; } }
+                select.blur();
+                void move(stock.code, theme, null);
+            });
+            head.append(select);
+        } else {
+            const tail = element('span', 'tail'), rank = n => n == null ? '—' : n + '위';
+            tail.append(element('span', 'badge', '대금 ' + rank(stock.turnover) + ' · 조회 ' + rank(stock.views)), ' ', element('span', 'badge', stock.registered ? '등록' : '미등록'));
+            head.append(tail);
+        }
+        plot.append(canvas, cross);
+        el.append(head, info, plot);
+        const tile = { code: stock.code, stock, el, canvas, cross, info, price, idle: '', drawn: false, visible: false };
+        plot.addEventListener('mousemove', event => { const box = plot.getBoundingClientRect(); hover = { f: Math.max(0, Math.min(.99999, (event.clientX - box.left) / (box.width - AXIS))) }; showHover(); });
+        plot.addEventListener('mouseleave', () => { hover = null; showHover(); });
+        if (tab === 'reg' && !filterWord()) {
+            const grip = head.querySelector('.grip');
+            grip.addEventListener('mousedown', () => { el.draggable = true; });
+            grip.addEventListener('mouseup', () => { el.draggable = false; });
+            el.addEventListener('dragstart', event => { dragging = stock.code; el.classList.add('dragging'); event.dataTransfer.setData('text/plain', stock.code); event.dataTransfer.effectAllowed = 'move'; });
+            el.addEventListener('dragend', () => { dragging = null; el.draggable = false; el.classList.remove('dragging'); clearMarks(); paint(); });
+            el.addEventListener('dragover', event => { if (!dragging || dragging === stock.code) return; event.preventDefault(); event.stopPropagation(); clearMarks(); el.classList.add('before'); });
+            el.addEventListener('drop', event => { event.preventDefault(); event.stopPropagation(); if (dragging && dragging !== stock.code) void move(dragging, stock.theme, stock.code); });
+        }
+        tiles.set(el, tile);
+        return el;
+    }
+    // before가 있으면 그 종목 앞에, 없으면 그 테마 묶음의 맨 뒤에. 저장하는 순서는 묶음이 흩어지지 않게 화면 순서 그대로다.
+    async function move(code, theme, before) {
+        const list = overview.stocks.map(stock => ({ ...stock })), moved = list.find(stock => stock.code === code);
+        if (!moved) return;
+        const themes = [...new Set(list.map(stock => stock.theme).filter(Boolean))];
+        const changed = moved.theme !== theme;
+        const rest = list.filter(stock => stock.code !== code);
+        moved.theme = theme;
+        if (theme && !themes.includes(theme)) themes.push(theme);
+        const order = [...themes, ''].flatMap(name => {
+            const members = rest.filter(stock => stock.theme === name);
+            if (name === theme) {
+                const at = before ? members.findIndex(stock => stock.code === before) : -1;
+                members.splice(at < 0 ? members.length : at, 0, moved);
+            }
+            return members;
+        });
+        dragging = null;
+        try {
+            const next = await request('/api/multi-tracking/arrange', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ revision: overview.revision, order: order.map(stock => stock.code), themes: { [code]: theme } }) });
+            overview = next; say(''); paint();
+            toast(moved.name + (changed ? ' → ' + (theme || '테마 없음') : ' 순서를 옮겼습니다'));
+        } catch (error) {
+            toast(error.message);
+            structureKey = ''; // 선택 상자를 서버 값으로 되돌린다
+            await reload('view');
+        }
+    }
+
+    function layout() {
+        const cols = Number($('cols').value);
+        main.style.setProperty('--cols', cols);
+        const unit = (main.clientWidth - 16) / cols;
+        // 묶음 폭은 종목 수만큼(열 수까지). 작은 테마는 같은 줄에 이어 놓는다.
+        main.querySelectorAll('.group').forEach(group => {
+            const n = Math.min(cols, Number(group.dataset.count));
+            group.style.setProperty('--cols', n);
+            group.style.width = Math.floor(n === cols ? main.clientWidth - 16 : unit * n - 8) + 'px';
+        });
+    }
+    function build(stocks) {
+        const y = scrollY;
+        observer.disconnect(); tiles.clear(); main.textContent = '';
+        if (!stocks.length) main.append(element('div', 'empty', filterWord() ? '거른 결과가 없습니다.' : tab === 'rank' ? '메인 화면이 받은 순위가 아직 없습니다. 메인 화면의 트레이딩 탭에서 순위를 조회하세요.' : '종목추가에 등록한 종목이 없습니다.'));
+        else if (tab === 'rank') { const grid = element('div', 'grid'); stocks.forEach(stock => grid.append(makeTile(stock))); main.append(grid); }
+        else {
+            const box = element('div', 'groups');
+            for (const { theme, list } of groupsOf(stocks)) {
+                const group = element('section', 'group'), title = element('h2'), grid = element('div', 'grid');
+                group.dataset.count = list.length; group.style.setProperty('--c', colorOf(theme));
+                title.append(element('span', '', theme || '테마 없음'), element('span', 'note', list.length + '종목'));
+                list.forEach(stock => grid.append(makeTile(stock)));
+                group.append(title, grid);
+                if (!filterWord()) {
+                    group.addEventListener('dragover', event => { if (!dragging) return; event.preventDefault(); clearMarks(); group.classList.add('over'); });
+                    group.addEventListener('drop', event => { event.preventDefault(); if (dragging) void move(dragging, theme, null); });
+                }
+                box.append(group);
+            }
+            main.append(box);
+        }
+        layout();
+        for (const el of tiles.keys()) observer.observe(el);
+        scrollTo(0, y);
+    }
+    // 구성이 같으면 값만 다시 그린다(1분 갱신이 선택 상자 · 끌기를 끊지 않게)
+    function paint() {
+        if (!overview || dragging) return;
+        const word = filterWord(), stocks = stocksOfTab().filter(stock => !word || (stock.name || '').includes(word) || (stock.theme || '').includes(word));
+        const key = JSON.stringify([tab, word, stocks.map(s => [s.code, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
+        const rebuild = key !== structureKey;
+        if (rebuild && document.activeElement?.closest?.('.tile select')) return;
+        if (rebuild) { structureKey = key; build(stocks); }
+        for (const tile of tiles.values()) {
+            tile.idle = idleText(tile.stock); tile.price.textContent = lastPrice(tile.code);
+            tile.drawn = false;
+            if (tile.visible) draw(tile);
+            if (!hover) tile.info.textContent = tile.idle;
+        }
+        showHover();
+        $('sortRank').hidden = tab !== 'rank';
+        $('hint').textContent = tab !== 'reg' ? '· 순번: 거래대금 순위, 이어서 조회순위에만 있는 종목(왼쪽에서 오른쪽, 위에서 아래)'
+            : word ? '· 거르는 중에는 이동할 수 없습니다' : '· ⠿를 끌어 순서 · 테마 이동';
+        $('today').classList.toggle('on', days.length === 1);
+        $('more').disabled = !overview.dates.some(day => day < days[0]);
+        const range = days.length === 1 ? '당일 ' + days[0] : days[0] + ' ~ ' + days.at(-1);
+        $('stamp').textContent = (tab === 'rank' ? '순위 기준 대금 ' + stamp(overview.rank.turnoverAt) + ' · 조회 ' + stamp(overview.rank.viewsAt) + ' · ' : '')
+            + range + (overview.live ? ' · 1분마다 갱신' : ' · 자동 갱신 멈춤');
+    }
+
+    // ---- 조작
+    document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => {
+        tab = button.dataset.tab;
+        document.querySelectorAll('[data-tab]').forEach(other => other.classList.toggle('on', other === button));
+        $('filter').value = ''; hover = null; scrollTo(0, 0); paint(); void reload('view');
+    }));
+    $('today').addEventListener('click', () => { if (!overview) return; days = [overview.today]; paint(); void reload('view'); });
+    $('more').addEventListener('click', () => {
+        const older = overview?.dates.filter(day => day < days[0]).at(-1);
+        if (!older) return;
+        days = [older, ...days]; paint(); toast('이전 거래일 ' + older + ' 을 붙였습니다'); void reload('view');
+    });
+    $('refresh').addEventListener('click', () => void reload('full'));
+    $('cols').value = localStorage.getItem('multi-tracking-cols') || '4';
+    $('cols').addEventListener('change', () => { localStorage.setItem('multi-tracking-cols', $('cols').value); layout(); for (const tile of tiles.values()) { tile.drawn = false; if (tile.visible) draw(tile); } });
+    $('filter').addEventListener('input', paint);
+    $('sortRank').addEventListener('click', () => { rankOrder = []; paint(); });
+    document.addEventListener('dragover', event => { if (!dragging) return; if (event.clientY < 120) scrollBy(0, -18); else if (event.clientY > innerHeight - 70) scrollBy(0, 18); });
+    addEventListener('resize', () => { layout(); for (const tile of tiles.values()) { tile.drawn = false; if (tile.visible) draw(tile); } });
+    const topmost = $('topmost');
+    topmost.checked = localStorage.getItem('multi-tracking-topmost') === 'true';
+    const sendTopmost = () => window.chrome?.webview?.postMessage('topmost:' + topmost.checked);
+    topmost.addEventListener('change', () => { localStorage.setItem('multi-tracking-topmost', String(topmost.checked)); sendTopmost(); });
+    sendTopmost();
+    // 메인 화면에서 버튼을 다시 누르면 앱이 열린 창에 새 여는 토큰을 준다(앱이 항상 위를 끄므로 되돌린다)
+    window.refreshNativeMultiTrackingCredentials = next => { sendTopmost(); ready = exchange(next); void reload('full'); };
+    // 장중(평일 08:00~20:01)에만 1분마다. 서버가 휴장일이라고 하면 멈춘다. 날짜가 바뀌면 한 번 다시 읽는다.
+    setInterval(() => {
+        if (document.hidden || linkError) return;
+        const now = kstNow(), minute = now.getUTCHours() * 60 + now.getUTCMinutes(), today = now.toISOString().slice(0, 10);
+        const weekday = ![0, 6].includes(now.getUTCDay());
+        if (weekday && minute >= OPEN && minute <= CLOSE + 1 && !(overview?.today === today && !overview.trading)) void reload('tick');
+        else if (overview && overview.today !== today) void reload('view');
+    }, 60000);
+    // 숨어 있던 창이 다시 보이면 1분 주기를 기다리지 않고 바로 읽는다. 마감 뒤에 다시 봐도 놓친 구간이 채워진다.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && !linkError && overview) void reload('view'); });
+    void reload('full');
+})();

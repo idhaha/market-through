@@ -1,0 +1,246 @@
+'use strict';
+// 멀티 트래킹 창 화면(2026-12-08): 실제 서버 모듈 · 저장소(임시 폴더) · public 화면을 Chrome에서 확인한다. 증권사는 부르지 않는다.
+// 화면을 눈으로 보려면 MT_SHOT=<폴더>를 주면 그림 파일을 남긴다.
+const assert = require('node:assert/strict'), express = require('express'), { chromium } = require('playwright');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), zlib = require('node:zlib');
+const { createMultiTracking } = require('../../multi-tracking');
+const { createStrengthService } = require('../../strength-service');
+const { createKiwoomMinuteStore } = require('../../kiwoom-minute-store');
+const { createSupplyService } = require('../../supply-service');
+const { createBrokerStockSupply } = require('../../broker-stock-supply');
+
+const publicDir = path.join(__dirname, '..', '..', 'public');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-tracking-ui-'));
+const at = text => Date.parse(text + '+09:00');
+const clock = { t: at('2026-12-08T14:30:20') };
+const now = () => clock.t;
+const brokerCalls = [];
+const refuse = async (...args) => { brokerCalls.push(args[0]); throw new Error('증권사를 불렀습니다'); };
+const http = { get: refuse, post: refuse };
+const openDate = day => ![0, 6].includes(new Date(day + 'T00:00:00Z').getUTCDay());
+const minuteStore = createKiwoomMinuteStore({ directory: path.join(root, 'kiwoom-minute') });
+const strength = createStrengthService({ http, getToken: refuse, directory: path.join(root, 'kiwoom-strength'), now, openDate });
+const supply = createSupplyService({ directory: path.join(root, 'supply'), http, getToken: refuse, now, resolveStock: refuse, pause: async () => {}, log: () => {} });
+const kis = createBrokerStockSupply({ broker: 'kis', directory: path.join(root, 'kis-supply'), http, supply, now, getToken: refuse,
+    credentials: () => ({ domain: 'https://broker.test', appKey: 'x', secretKey: 'x' }), pause: async () => {}, log: () => {} });
+// 25종목(요청 묶음 20 초과) · 테마 3개와 테마 없음
+const themes = ['반도체', '반도체', '반도체', '반도체', '반도체', '2차전지', '2차전지', '2차전지', '조선', '조선'];
+const stocks = Array.from({ length: 25 }, (_, i) => ({ code: String(100001 + i), name: '시험종목' + (i + 1), ...(themes[i] ? { theme: themes[i] } : {}), keep: i === 0 }));
+supply.store.configure(stocks, 0);
+
+const hm = minute => String(Math.floor(minute / 60)).padStart(2, '0') + String(minute % 60).padStart(2, '0');
+const wave = (minute, seed) => Math.sin(minute / 37 + seed) + Math.sin(minute / 11 + seed * 3) / 3;
+function fill(day, code, seed, last) {
+    const stamp = day.replaceAll('-', '');
+    const points = [];
+    for (let m = 480; m <= last; m++) points.push({ time: stamp + hm(m) + '00', value: Math.round((100 + 25 * wave(m, seed)) * 10) / 10, price: Math.round(50000 + 900 * wave(m, seed + 1)), volume: m });
+    if (day === '2026-12-08') {
+        const file = path.join(root, 'kiwoom-strength-live', day, code + '_AL.jsonl');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, points.map(p => JSON.stringify(['p', p.time, p.value, p.price, p.volume])).join('\n') + '\n');
+    } else {
+        const file = path.join(root, 'kiwoom-strength', code, day + '.json.gz');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, zlib.gzipSync(JSON.stringify({ code, day, exchange: 'AL', points })));
+        minuteStore.save(code + '_AL', stamp, points.map(p => ({ cntr_tm: p.time, open_pric: String(p.price), cur_prc: String(p.price + (p.volume % 3 - 1) * 100), high_pric: String(p.price + 200), low_pric: String(p.price - 200), trde_qty: '1' })), null);
+    }
+    const flows = [];
+    for (let m = 570; m <= last; m += 5) flows.push({ t: at(day + 'T' + hm(m).replace(/(\d\d)(\d\d)/, '$1:$2') + ':00'),
+        foreign: Math.round(40000 * wave(m, seed + 2)), institution: Math.round(25000 * wave(m, seed + 4)), program: Math.round(30000 * wave(m, seed + 6)) });
+    kis.store.mergeMany(code, flows);
+}
+stocks.slice(0, 24).forEach((stock, i) => { // 마지막 종목은 자료 없음
+    fill('2026-12-04', stock.code, i, 1200); fill('2026-12-07', stock.code, i + 1, 1200); fill('2026-12-08', stock.code, i + 2, 870);
+});
+
+const session = req => /sid=admin/.test(req.headers.cookie || '') ? { email: 'admin@x' } : /sid=user/.test(req.headers.cookie || '') ? { email: 'user@x' } : null;
+const tracking = createMultiTracking({
+    supply: { get store() { return supply.store; }, configure: (...args) => supply.configure(...args) },
+    supplyMinute: query => kis.query(query), supplyDays: code => kis.store.dates(code),
+    strength, minuteStore, openDate, session, now
+});
+tracking.setRank('turnover', [{ stk_cd: '100003', stk_nm: '시험종목3' }, { stk_cd: '999999', stk_nm: '미등록종목' }, { stk_cd: '100001', stk_nm: '시험종목1' }]);
+tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_cd: '100007', stk_nm: '시험종목7' }]);
+
+(async () => {
+    const app = express(); app.use(express.json());
+    const requests = [];
+    app.use('/api', (req, res, next) => {
+        requests.push({ path: req.path, query: req.query });
+        if (req.path === '/auth/session') return res.json({ user: session(req) });
+        if (tracking.handles(req)) return tracking.authorize(req, res, next);
+        const user = session(req); if (!user) return res.status(401).json({ error: '로그인 필요' });
+        req.authUser = user; next();
+    });
+    tracking.mount(app);
+    app.get('/launch-test', (req, res) => res.send('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/quick-note.css"><div id="rankIndependentControls"><button data-independent="rank">순위 독립창</button></div><script src="/multi-tracking-launch.js"></script>'));
+    app.use(express.static(publicDir));
+    const server = app.listen(0), base = `http://127.0.0.1:${server.address().port}`;
+    const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+    const errors = [];
+    const shot = async (page, name) => { if (process.env.MT_SHOT) await page.screenshot({ path: path.join(process.env.MT_SHOT, name + '.png') }); };
+    try {
+        // ---- 쿠키 없는 앱 창: 주소의 여는 토큰으로 연결
+        const launch = (await (await fetch(base + '/api/multi-tracking/window', { method: 'POST', headers: { cookie: 'sid=admin', 'Content-Type': 'application/json' }, body: '{}' })).json()).token;
+        const context = await browser.newContext({ viewport: { width: 1500, height: 900 } });
+        const page = await context.newPage();
+        page.on('pageerror', error => errors.push(error.message));
+        page.on('console', message => { if (message.type() === 'error' && !/favicon|409|Failed to load resource/.test(message.text())) errors.push(message.text()); });
+        await page.goto(base + '/multi-tracking.html#token=' + launch);
+        await page.waitForFunction(() => document.querySelectorAll('.tile').length === 25 && /1분마다/.test(document.getElementById('stamp').textContent));
+        assert.equal(new URL(page.url()).hash, '', '주소의 토큰은 지운다');
+        assert.equal(await page.isVisible('#message'), false, await page.textContent('#message'));
+        assert.deepEqual(await page.locator('.group h2 span:first-child').allTextContents(), ['반도체', '2차전지', '조선', '테마 없음']);
+        const colors = await page.locator('.group').evaluateAll(list => list.map(el => getComputedStyle(el).borderTopColor));
+        assert.equal(new Set(colors).size, 4, '테마마다 다른 테두리 색');
+        const dataCalls = () => requests.filter(r => r.path === '/multi-tracking/data');
+        assert.deepEqual(dataCalls().map(r => r.query.codes.split(',').length), [20, 5], '20종목씩');
+
+        // 칸 높이 3등분 · 그려진 색(가격 · 체결강도 빨강/파랑 · 수급) · 점선 기준선 색
+        const paintOf = code => page.evaluate(code => {
+            const canvas = document.querySelector(`.tile[data-code="${code}"] canvas`), c = canvas.getContext('2d'), ratio = devicePixelRatio;
+            const third = (canvas.clientHeight - 12) / 3;
+            const count = (index, rgb) => {
+                const data = c.getImageData(0, Math.ceil((third * index + 2) * ratio), Math.floor((canvas.clientWidth - 36) * ratio), Math.floor((third - 4) * ratio)).data;
+                let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 150 && Math.abs(data[i] - rgb[0]) + Math.abs(data[i + 1] - rgb[1]) + Math.abs(data[i + 2] - rgb[2]) < 40) n++;
+                return n;
+            };
+            const dark = [51, 65, 85], red = [220, 38, 38], blue = [37, 99, 235], base = [100, 116, 139];
+            return { priceLine: count(0, dark), priceRed: count(0, red), strengthRed: count(1, red), strengthBlue: count(1, blue), strengthBase: count(1, base),
+                foreign: count(2, [225, 29, 72]), institution: count(2, [22, 163, 74]), program: count(2, [124, 58, 237]), supplyBase: count(2, base) };
+        }, code);
+        let painted = await paintOf('100001');
+        assert.ok(painted.priceLine > 100 && painted.priceRed < 10, '오늘 가격은 선 ' + JSON.stringify(painted));
+        for (const key of ['strengthRed', 'strengthBlue', 'strengthBase', 'foreign', 'institution', 'program', 'supplyBase']) assert.ok(painted[key] > 20, key + ' ' + JSON.stringify(painted));
+        assert.equal(await page.locator('.tile[data-code="100025"] .info').textContent(), '저장 자료 없음');
+        await shot(page, '1-reg-today');
+
+        // 마우스 세로선은 화면의 모든 칸에 같은 시각
+        const box = await page.locator('.tile[data-code="100001"] .plot').boundingBox();
+        await page.mouse.move(box.x + (box.width - 36) * ((600 - 480) / 720), box.y + 20);
+        const infos = await page.locator('.tile[data-code="100001"] .info, .tile[data-code="100002"] .info').allTextContents();
+        for (const text of infos) assert.match(text, /^12-08 10:00 · [\d,]+ · 강도 [\d.]+ · 외 /, text);
+        const crosses = await page.locator('.cross').evaluateAll(list => list.filter(el => el.style.display === 'block').map(el => el.style.left));
+        assert.ok(crosses.length >= 8 && new Set(crosses).size === 1, '보이는 칸 모두 같은 위치 ' + crosses.length);
+        await shot(page, '2-crosshair');
+        await page.mouse.move(5, 5);
+
+        // 더 불러오기: 하루씩 앞에 붙고 지난날은 캔들, 더 없으면 비활성 · 당일로 복귀
+        await page.click('#more');
+        await page.waitForFunction(() => /2026-12-07 ~ 2026-12-08/.test(document.getElementById('stamp').textContent));
+        await page.waitForTimeout(500);
+        painted = await paintOf('100001');
+        assert.ok(painted.priceRed > 20 && painted.priceLine > 50, '지난날 캔들 + 오늘 선 ' + JSON.stringify(painted));
+        await page.click('#more');
+        await page.waitForFunction(() => /2026-12-04 ~ 2026-12-08/.test(document.getElementById('stamp').textContent) && document.getElementById('more').disabled);
+        await page.waitForTimeout(500);
+        await shot(page, '3-three-days');
+        await page.click('#today');
+        await page.waitForFunction(() => /당일 2026-12-08/.test(document.getElementById('stamp').textContent));
+
+        // 1분 갱신(바뀐 분만): 파일에 줄이 늘면 값이 바뀐다
+        fs.appendFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-08', '100001_AL.jsonl'), JSON.stringify(['p', '20261208143100', 120, 61234, 9]) + '\n');
+        clock.t = at('2026-12-08T14:31:20');
+        const before = dataCalls().length;
+        await page.evaluate(() => window.refreshNativeMultiTrackingCredentials('x')); // 이미 연결된 창은 잘못된 새 토큰에도 계속 쓴다
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .price').textContent === '61,234');
+        assert.equal(await page.isVisible('#message'), false);
+        assert.ok(dataCalls().length > before);
+
+        // 다른 탭을 보는 사이에 쌓인 값은 탭으로 돌아오면 빠짐없이 보인다(2026-12-08: 마지막 받은 분을 종목마다 기억)
+        fs.appendFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-08', '100002_AL.jsonl'), JSON.stringify(['p', '20261208143500', 120, 62345, 9]) + '\n');
+        clock.t = at('2026-12-08T15:00:20');
+        await page.click('[data-tab="rank"]');
+        await page.waitForFunction(() => /순위 기준/.test(document.getElementById('stamp').textContent) && document.querySelectorAll('.tile .no').length === 4);
+        await page.waitForTimeout(800);
+        await page.click('[data-tab="reg"]');
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100002"] .price')?.textContent === '62,345', null, { timeout: 5000 });
+
+        // 테마 선택으로 이동 · 새 테마
+        await page.selectOption('.tile[data-code="100002"] select', '조선');
+        await page.waitForFunction(() => [...document.querySelectorAll('.group')].some(el => el.querySelector('h2 span').textContent === '조선' && !!el.querySelector('.tile[data-code="100002"]')));
+        assert.equal(supply.store.config().stocks.find(s => s.code === '100002').theme, '조선');
+        page.once('dialog', dialog => dialog.accept('로봇'));
+        await page.selectOption('.tile[data-code="100003"] select', '__new');
+        await page.waitForFunction(() => [...document.querySelectorAll('.group h2 span:first-child')].some(el => el.textContent === '로봇'));
+        assert.equal(supply.store.config().stocks.length, 25);
+        assert.equal(supply.store.config().stocks.find(s => s.code === '100001').keep, true);
+
+        // 끌어서 이동: 다른 테마의 칸 앞에 놓으면 그 테마 · 그 자리
+        const order = () => supply.store.config().stocks.map(s => s.code);
+        await page.locator('.tile[data-code="100005"] .grip').dragTo(page.locator('.tile[data-code="100006"] .th .name'));
+        await page.waitForFunction(() => /2차전지/.test(document.getElementById('toast').textContent));
+        assert.equal(supply.store.config().stocks.find(s => s.code === '100005').theme, '2차전지');
+        assert.equal(order().indexOf('100005') + 1, order().indexOf('100006'));
+        // 같은 테마 안에서 순서만
+        await page.locator('.tile[data-code="100004"] .grip').dragTo(page.locator('.tile[data-code="100001"] .th .name'));
+        await page.waitForFunction(() => /순서를 옮겼습니다/.test(document.getElementById('toast').textContent));
+        assert.equal(order()[0], '100004');
+
+        // 다른 창에서 먼저 바꾼 경우: 알리고 최신 목록을 다시 읽는다
+        await supply.configure(order(), supply.store.config().revision, undefined, { '100009': '해운' });
+        await page.selectOption('.tile[data-code="100010"] select', '');
+        await page.waitForFunction(() => [...document.querySelectorAll('.group h2 span:first-child')].some(el => el.textContent === '해운'));
+        assert.equal(supply.store.config().stocks.find(s => s.code === '100010').theme, '조선', '충돌한 변경은 저장하지 않음');
+
+        // 거르기 중에는 이동 못 함
+        await page.fill('#filter', '해운');
+        assert.equal(await page.locator('.tile').count(), 1);
+        assert.match(await page.textContent('#hint'), /이동할 수 없습니다/);
+        await page.fill('#filter', '');
+
+        // ---- 순위 탭: 순번 · 순위 표시 · 미등록
+        await page.click('[data-tab="rank"]');
+        await page.waitForFunction(() => document.querySelectorAll('.tile .no').length === 4);
+        await page.waitForTimeout(600);
+        const rows = () => page.locator('.tile').evaluateAll(list => list.map(el => [el.querySelector('.no').textContent, el.dataset.code, [...el.querySelectorAll('.badge')].map(b => b.textContent).join('/')]));
+        assert.deepEqual(await rows(), [['1', '100003', '대금 1위 · 조회 —/등록'], ['2', '999999', '대금 2위 · 조회 —/미등록'], ['3', '100001', '대금 3위 · 조회 1위/등록'], ['4', '100007', '대금 — · 조회 2위/등록']]);
+        assert.equal(await page.locator('.tile[data-code="999999"] .info').textContent(), '미등록 · 저장 자료 없음');
+        await shot(page, '4-rank');
+        // 순위가 바뀌어도 칸은 제자리, 순번만 바뀐다. 순위순 정렬로 다시 맞춘다.
+        tracking.setRank('turnover', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_cd: '100003', stk_nm: '시험종목3' }, { stk_cd: '100008', stk_nm: '시험종목8' }]);
+        await page.click('#refresh');
+        await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100008"]'));
+        assert.deepEqual((await rows()).map(r => [r[0], r[1]]), [['2', '100003'], ['1', '100001'], ['4', '100007'], ['3', '100008']]);
+        await page.click('#sortRank');
+        assert.deepEqual((await rows()).map(r => r[0]), ['1', '2', '3', '4']);
+
+        // ---- 장중에 숨겨 두고 마감 뒤에 다시 보면 1분 주기를 기다리지 않고 바로 읽는다(2026-12-08)
+        const hide = value => page.evaluate(value => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => value }); document.dispatchEvent(new Event('visibilitychange')); }, value);
+        const beforeHide = requests.length;
+        await hide(true); await page.waitForTimeout(500);
+        assert.equal(requests.length, beforeHide, '숨길 때는 읽지 않는다');
+        fs.appendFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-08', '100001_AL.jsonl'), JSON.stringify(['p', '20261208195900', 99, 63456, 9]) + '\n');
+        clock.t = at('2026-12-08T21:00:00');
+        await hide(false);
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .price').textContent === '63,456', null, { timeout: 5000 });
+
+        // ---- 장 마감 뒤: 자동 갱신 멈춤 표시
+        clock.t = at('2026-12-08T21:00:00');
+        await page.click('#refresh');
+        await page.waitForFunction(() => /자동 갱신 멈춤/.test(document.getElementById('stamp').textContent));
+
+        // ---- 서버가 연결을 잊으면(재시작) 안내
+        await page.evaluate(() => sessionStorage.setItem('multi-tracking-token', 'f'.repeat(64)));
+        await page.reload();
+        await page.waitForFunction(() => /다시 누르세요/.test(document.getElementById('message').textContent));
+        await context.close();
+
+        // ---- 메인 화면 버튼: 관리자 · 일반 사용자 모두에게 보이고, 누르면 여는 토큰을 받는다(Windows)
+        if (process.platform === 'win32') for (const cookie of ['admin', 'user']) {
+            const main = await browser.newContext();
+            await main.addCookies([{ name: 'sid', value: cookie, url: base }]);
+            const p = await main.newPage();
+            await p.goto(base + '/launch-test'); await p.waitForLoadState('networkidle');
+            const button = p.locator('button[data-independent="multi-tracking"]');
+            assert.equal(await button.isVisible(), true, cookie);
+            const issued = p.waitForResponse(r => r.url().endsWith('/api/multi-tracking/window'));
+            await button.click();
+            assert.equal((await issued).status(), 200, cookie);
+            await main.close();
+        }
+        assert.deepEqual(brokerCalls, [], '증권사를 부르지 않는다');
+        assert.deepEqual(errors, []);
+        console.log('multi-tracking-browser: 모든 확인 통과');
+    } finally { await browser.close(); server.close(); kis.stop(); strength.stop(); fs.rmSync(root, { recursive: true, force: true }); }
+})().catch(error => { console.error(error); process.exit(1); });

@@ -17,10 +17,12 @@ function transactionRank() {
     const axios = { post: async (url, body, { headers }) => ({ data: headers['api-id'] === 'ka10032'
         ? { return_code: 0, trde_prica_upper: items } : { return_code: 0, marketCode: market[body.stk_cd] } }) };
     const marketCache = {};
-    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'viMonitorService', 'rejectMainKiwoomToken', 'rankEtf', 'console',
+    let remembered = null;
+    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'viMonitorService', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'multiTracking',
         code + '\nreturn transactionRankHandler;')({ env: { KIWOOM_APPKEY: 'k', KIWOOM_SECRETKEY: 's' } }, async () => 'token', axios, () => {}, marketCache,
-        (info, fallback) => info.marketCode === '10' ? 'Q' : info.marketCode === '0' ? 'K' : fallback, async list => ({ items: list }), { checkSamsungAmount: async () => {} }, () => {}, rankEtf, { log() {}, warn() {}, error() {} });
-    return async query => { let out; await handler({ query }, { status() { return this; }, json: value => { out = value; } }); return out.items.map(x => [x.stk_cd, x.mkt_type, x.etf]); };
+        (info, fallback) => info.marketCode === '10' ? 'Q' : info.marketCode === '0' ? 'K' : fallback, async list => ({ items: list }), { checkSamsungAmount: async () => {} }, () => {}, rankEtf, { log() {}, warn() {}, error() {} },
+        { setRank: (kind, list) => { remembered = [kind, list.map(x => x.stk_cd)]; } });
+    return async (query, authUser = { isAdmin: true }) => { let out; remembered = null; await handler({ query, authUser }, { status() { return this; }, json: value => { out = value; } }); assert.deepEqual(remembered, authUser.isAdmin ? ['turnover', out.items.map(x => x.stk_cd)] : null, '멀티 트래킹 창이 읽는 순위는 관리자에게 준 목록만'); return out.items.map(x => [x.stk_cd, x.mkt_type, x.etf]); };
 }
 
 test('거래대금 상위: 기본은 ETF · ETN을 빼고, etf=1이면 ETF만 넣는다(캐시에 남은 뒤에도 같음)', async () => {
@@ -30,6 +32,7 @@ test('거래대금 상위: 기본은 ETF · ETN을 빼고, etf=1이면 ETF만 �
     assert.deepEqual(await run({ etf: '1' }), withEtf);
     assert.deepEqual(await run({}), plain);
     assert.deepEqual(await run({ etf: '0' }), plain);
+    assert.deepEqual(await run({ etf: '1' }, { isAdmin: false }), withEtf);
 });
 
 test("백그라운드 갱신은 'ETF 포함'을 켠 때만 순위 조회에 etf=1을 붙인다", () => {

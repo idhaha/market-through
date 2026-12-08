@@ -30,6 +30,10 @@ Windows x64와 .NET Framework 4.6.2 이상을 사용한다. WebView2 Runtime이 
 
 트레이딩 탭의 "주문" 버튼(2026-11-29 "대주StopLoss"에서 바꿈, 현물 · 대주 탭)도 같은 앱으로 연다(`/short-stoploss.html#token=<64자리>`, 창 제목 "MarketThrough 주문", 상태 폴더 `StateShortStopLoss`). 처음 크기는 화면 안쪽 1220×880(2026-11-29 탭 줄만큼 840에서 늘림, 화면 배율 반영, 2026-11-28)이고 이후에는 마지막 위치 · 크기로 연다. 열 때 설정란이 넘치거나 폭이 1220보다 좁으면 화면이 `resize-window`로 그만큼 늘려 달라고 하고, 앱은 아래 끝을 넘으면 창을 위로 올린다. 화면의 접기 · 펴기는 `resize-window` 메시지로 창 폭만 바꾸며, 다른 창과 달리 창 위치는 옮기지 않고 화면 오른쪽 끝까지만 늘린다. 새 설치 파일로 덮어 설치해야 적용된다. 자세한 내용은 [대주 StopLoss](../docs/KIWOOM_SHORT_STOPLOSS.md).
 
+## 멀티 트래킹 창(2026-12-08)
+
+트레이딩 탭의 "멀티 트래킹" 버튼(로그인한 사용자 누구나)도 같은 앱으로 연다(`/multi-tracking.html#token=<64자리>`, 창 제목 "MarketThrough 멀티 트래킹", 상태 폴더 `State\MultiTracking`). 창 토큰은 `POST /api/multi-tracking/window-exchange`(`X-MT-Launch`)로 바꿔 받는다. 새 설치 파일로 덮어 설치해야 적용된다. 자세한 내용은 [멀티 트래킹 정책](../docs/MULTI_TRACKING_POLICY.md).
+
 ## 여는 토큰과 창 토큰(2026-11-20)
 
 수급 · VI · 대주 창 주소의 토큰(`#token=`)은 '여는 토큰'이다. 이 주소는 앱 실행 인자로 넘어가 같은 PC의 다른 프로그램이 읽을 수 있으므로, 창이 열리자마자 서버에서 '창 토큰'으로 한 번 바꿔 받고(5분 안, 한 번만) 이후에는 창 토큰으로만 연결한다.

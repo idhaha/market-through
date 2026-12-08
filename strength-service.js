@@ -306,8 +306,17 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
         if (state.saved) return 'saved';
         return state.complete ? 'empty' : 'failed';
     }
+    // 파일만 읽는다(멀티 트래킹 창, 2026-12-08): 확정 파일, 없으면 그날 값 파일. 증권사를 부르지 않고 states(카드 상태)도 건드리지 않는다.
+    function stored(code, day) {
+        if (!CODE.test(String(code || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(day || ''))) return [];
+        const saved = readFile(code, day);
+        if (saved) return saved.points;
+        const state = newState(code, day);
+        loadLive(state);
+        return sorted(state.points);
+    }
     function stop() { states.clear(); daySets.clear(); }
-    return { query, collect, tick, poll, stop, sessionDay, listDays, _states: states };
+    return { query, collect, tick, poll, stop, sessionDay, listDays, stored, _states: states };
 }
 
 module.exports = { createStrengthService };

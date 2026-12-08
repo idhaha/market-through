@@ -59,7 +59,13 @@ function createKiwoomMinuteStore({ directory, log = console.warn }) {
         fs.renameSync(temp, file);
         return true;
     }
-    return { read, has, save, fileOf };
+    // 저장된 날(YYYY-MM-DD) 목록(멀티 트래킹 창의 더 불러오기, 2026-12-08)
+    function days(symbol) {
+        if (!SYMBOL.test(symbol)) return [];
+        try { return fs.readdirSync(path.join(directory, symbol)).map(name => /^(\d{4}-\d{2}-\d{2})\.json\.gz$/.exec(name)?.[1]).filter(Boolean).sort(); }
+        catch { return []; }
+    }
+    return { read, has, save, fileOf, days };
 }
 
 // 한 번 받은 응답(행 목록 + 연속조회 여부)에서 day를 저장해도 되는지와 그 종목의 바로 전 거래일을 구한다.

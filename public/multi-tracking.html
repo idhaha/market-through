@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>멀티 트래킹</title>
+<link rel="stylesheet" href="multi-tracking.css?v=20261208">
+<script src="multi-tracking.js?v=20261208_3" defer></script>
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1>멀티 트래킹</h1>
+    <button type="button" data-tab="rank">순위 종목</button>
+    <button type="button" data-tab="reg" class="on">등록 종목</button>
+    <span class="gap"></span>
+    <button type="button" id="today" class="on">당일</button>
+    <button type="button" id="more" disabled>더 불러오기</button>
+    <button type="button" id="refresh">새로고침</button>
+    <span class="gap"></span>
+    <label>열 <select id="cols"><option>3</option><option selected>4</option><option>5</option><option>6</option></select></label>
+    <input id="filter" placeholder="테마 · 종목 거르기" autocomplete="off">
+    <button type="button" id="sortRank" hidden>순위순 정렬</button>
+    <span class="sp"></span>
+    <span class="note" id="stamp"></span>
+    <label><input type="checkbox" id="topmost"> 항상 위</label>
+  </div>
+  <div class="legend">
+    가격: <b class="line"></b>오늘(분당 현재가 선) · 지난날 캔들
+    <b class="red"></b>체결강도 100 이상<b class="blue"></b>100 미만
+    <b class="foreign"></b>외국인<b class="institution"></b>기관<b class="program"></b>프로그램
+    <span class="note" id="hint"></span>
+  </div>
+  <div id="message" role="status" hidden></div>
+</header>
+<main id="main"></main>
+<div id="toast" role="status"></div>
+</body>
+</html>

@@ -14,9 +14,9 @@ test('거래대금 상위: 시장구분을 모두 아는 두 번째 조회는 �
     let basics = 0;
     const axios = { post: async (url, body, { headers }) => headers['api-id'] === 'ka10032' ? { data: { return_code: 0, trde_prica_upper: items } }
         : (basics++, { data: { return_code: 0, marketCode: Number(body.stk_cd) % 2 ? '8' : '0' } }) };
-    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'viMonitorService', 'rejectMainKiwoomToken', 'rankEtf', 'console',
+    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'viMonitorService', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'multiTracking',
         code + '\nreturn transactionRankHandler;')({ env: { KIWOOM_APPKEY: 'k', KIWOOM_SECRETKEY: 's' } }, async () => 't', axios, () => {}, {},
-        () => 'K', async list => ({ items: list }), { checkSamsungAmount: async () => {} }, () => {}, rankEtf, quiet);
+        () => 'K', async list => ({ items: list }), { checkSamsungAmount: async () => {} }, () => {}, rankEtf, quiet, { setRank() {} });
     const run = async () => { let out; const started = Date.now(); await handler({ query: { etf: '1' } }, { status() { return this; }, json: v => { out = v; } }); return [out.items.length, Date.now() - started]; };
     await run();
     const asked = basics, [count, ms] = await run();
