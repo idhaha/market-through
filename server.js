@@ -921,12 +921,27 @@ app.get('/api/stock', async (req, res) => {
         // ka10007 (시세표성정보요청) API를 사용하여 정확한 당일 누적 거래대금(trde_prica)을 가져옴
         console.log("Step 4: 종목별 상세 거래대금(ka10007) 조회 및 시장별 보정 시작...");
         const enrichedStocks = [];
+        // 거래대금은 ka10095 한 번으로 받는다(2026-12-08: 종목마다 ka10007을 부르면 키움 관문 초당 4건에 걸려 20종목에 5초). 빠진 종목만 ka10007.
+        const batchAmounts = new Map();
+        if (stocks.length) {
+            try {
+                const batch = await axios.post("https://api.kiwoom.com/api/dostk/stkinfo", { "stk_cd": stocks.map(stock => `${stock.stk_cd}_AL`).join('|') },
+                    { headers: { "Content-Type": "application/json", "Authorization": `Bearer ${accessToken}`, "api-id": "ka10095" }, timeout: 5000 });
+                for (const row of batch.data?.atn_stk_infr || []) {
+                    const amount = parseInt(row.trde_prica, 10);
+                    if (Number.isFinite(amount)) batchAmounts.set(String(row.stk_cd || '').replace(/_AL$/i, ''), amount);
+                }
+            } catch (e) {
+                fileLog(`[Warning] /api/stock ka10095 일괄 조회 실패, 개별 조회로 전환: ${e.message}`);
+            }
+        }
 
         const chunkSize = 1; // 429 에러 방지를 위해 1로 하향 (사용자 확인 완료)
         for (let i = 0; i < stocks.length; i += chunkSize) {
             const chunk = stocks.slice(i, i + chunkSize);
             // console.log(`Processing chunk ${i / chunkSize + 1} / ${Math.ceil(stocks.length / chunkSize)}...`);
 
+            let called = false; // 증권사를 부른 때만 간격을 둔다
             const chunkPromises = chunk.map(async (stock) => {
                 const cleanCd = (stock.stk_cd || "").replace(/[^0-9a-zA-Z]/g, '');
                 let marketType = null; // 시장구분 조회 실패 시 쏠림율 계산 불가
@@ -948,6 +963,7 @@ app.get('/api/stock', async (req, res) => {
                         etf = rankEtf.isEtf(cached.code);
                         marketType = etf ? 'K' : ['K', 'Q'].includes(cached.type) ? cached.type : resolveKiwoomMarketType(cached, marketType);
                     } else {
+                        called = true;
                         try {
                             const basicInfoResponse = await axios.post(
                                 "https://api.kiwoom.com/api/dostk/stkinfo",
@@ -979,24 +995,28 @@ app.get('/api/stock', async (req, res) => {
                         }
                     }
 
-                    // 2. 종목별상세거래대금 (ka10007)
-                    try {
-                        const detailResponse = await axios.post(
-                            "https://api.kiwoom.com/api/dostk/mrkcond",
-                            { "stk_cd": `${stock.stk_cd}_AL` },
-                            {
-                                headers: {
-                                    "Content-Type": "application/json",
-                                    "Authorization": `Bearer ${accessToken}`,
-                                    "api-id": "ka10007",
-                                },
-                                timeout: 3000
-                            }
-                        );
-                        const detail = detailResponse.data;
-                        trdeAmtMillion = parseInt(detail.trde_prica) || 0;
-                    } catch (e) {
-                        // ignore
+                    // 2. 거래대금: 일괄 조회 값, 없으면 종목별상세거래대금 (ka10007)
+                    if (batchAmounts.has(stock.stk_cd)) trdeAmtMillion = batchAmounts.get(stock.stk_cd);
+                    else {
+                        called = true;
+                        try {
+                            const detailResponse = await axios.post(
+                                "https://api.kiwoom.com/api/dostk/mrkcond",
+                                { "stk_cd": `${stock.stk_cd}_AL` },
+                                {
+                                    headers: {
+                                        "Content-Type": "application/json",
+                                        "Authorization": `Bearer ${accessToken}`,
+                                        "api-id": "ka10007",
+                                    },
+                                    timeout: 3000
+                                }
+                            );
+                            const detail = detailResponse.data;
+                            trdeAmtMillion = parseInt(detail.trde_prica) || 0;
+                        } catch (e) {
+                            // ignore
+                        }
                     }
 
                     return {
@@ -1022,7 +1042,7 @@ app.get('/api/stock', async (req, res) => {
             enrichedStocks.push(...processed.filter(p => p !== null));
 
             // API 부하 조절을 위한 대기 시간 (100ms 지연)
-            await new Promise(resolve => setTimeout(resolve, 100));
+            if (called) await new Promise(resolve => setTimeout(resolve, 100));
         }
 
         const { items: watchStocksWithConcentration } = includeRanking ? await addConcentrationRates(enrichedStocks, accessToken, 'trde_amt') : { items: null };
@@ -1119,6 +1139,7 @@ async function transactionRankHandler(req, res) {
 
         for (let i = 0; i < candidateItems.length && enrichedItems.length < targetCount; i += chunkSize) {
             const chunk = candidateItems.slice(i, i + chunkSize);
+            let called = false; // 캐시만 본 종목은 기다리지 않는다(2026-12-08: 후보마다 100ms씩 쉬어 3~4초 걸렸다)
             const chunkPromises = chunk.map(async (item) => {
                 let marketType = null; // 시장구분 조회 실패 시 쏠림율 계산 불가
                 const stockCode = (item.stk_cd || "").replace(/_AL$/, "");
@@ -1140,6 +1161,7 @@ async function transactionRankHandler(req, res) {
                     } else {
                         // 캐시에 없는 경우, 정확한 필터링을 위해 무조건 ka10100 호출
                         // (KODEX 등이 marketCode 0으로 들어오는 경우를 거르기 위함)
+                        called = true;
                         try {
                             const basicInfoResponse = await axios.post(
                                 "https://api.kiwoom.com/api/dostk/stkinfo",
@@ -1185,8 +1207,8 @@ async function transactionRankHandler(req, res) {
             const processed = await Promise.all(chunkPromises);
             enrichedItems.push(...processed.filter(p => p !== null));
 
-            // 모든 요청 사이에 미세 지연 추가
-            await new Promise(resolve => setTimeout(resolve, 100));
+            // 증권사를 부른 때만 미세 지연 추가
+            if (called) await new Promise(resolve => setTimeout(resolve, 100));
         }
 
         const { items: dataWithConcentration, marketTurnover } = await addConcentrationRates(enrichedItems, accessToken, 'trde_amt');
@@ -1439,6 +1461,7 @@ app.get('/api/watchlist_rank', async (req, res) => {
 
         for (let i = 0; i < rawItems.length; i += chunkSize) {
             const chunk = rawItems.slice(i, i + chunkSize);
+            let called = false;
             const chunkPromises = chunk.map(async (item) => {
                 const stockCode = (item.cod2 || item.stk_cd || item.isu_cd || item.item_cd || item.code || item.pdno || item.iscd || item.shcode || item.jong_cd || item.stck_shrn_iscd || item.arn_stk_cd || "").replace(/[^0-9a-zA-Z]/g, '').replace(/_AL$/, "");
                 if (!stockCode) return null;
@@ -1464,6 +1487,7 @@ app.get('/api/watchlist_rank', async (req, res) => {
                         if (cached.name && !stockName) stockName = cached.name;
                         marketType = ['K', 'Q'].includes(cached.type) ? cached.type : resolveKiwoomMarketType(cached, marketType);
                     } else {
+                        called = true;
                         try {
                             const basicInfoResponse = await axios.post(
                                 "https://api.kiwoom.com/api/dostk/stkinfo",
@@ -1498,6 +1522,7 @@ app.get('/api/watchlist_rank', async (req, res) => {
 
                     // 2. 만약 batchMap에 없었던 경우만 개별 ka10007 호출 (시세표성정보요청)
                     if (!batchMap[stockCode] || (!trdeAmtMillion && flucRt === '0')) {
+                        called = true;
                         try {
                             const detailResponse = await axios.post(
                                 "https://api.kiwoom.com/api/dostk/mrkcond",
@@ -1552,7 +1577,7 @@ app.get('/api/watchlist_rank', async (req, res) => {
             enrichedItems.push(...processed.filter(p => p !== null));
 
             // ka10100 / ka10007 호출이 발생한 경우 레이트 리밋 방지 대기
-            await new Promise(resolve => setTimeout(resolve, 50));
+            if (called) await new Promise(resolve => setTimeout(resolve, 50));
         }
 
         fileLog(`Step 4: 관심종목 최종 보정 완료 (총 ${enrichedItems.length}개 반환)`);

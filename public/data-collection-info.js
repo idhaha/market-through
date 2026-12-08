@@ -165,6 +165,9 @@
         const note = document.getElementById('quickNoteButton');
         if (note && note.parentElement === controls) controls.insertBefore(info, note);
         else controls.insertBefore(info, controls.querySelector('.capture-btn-small') || controls.firstChild);
+        // '순위에 ETF 포함' 체크박스는 '데이터 수집 i'의 왼쪽에 둔다(2026-12-08 사용자 요청).
+        const etf = document.getElementById('rankIncludeEtf')?.closest('label');
+        if (etf) controls.insertBefore(etf, info);
 
         const dialog = document.createElement('dialog'); dialog.id = 'dataCollectionGuide'; dialog.className = 'data-collection-dialog';
         dialog.setAttribute('aria-labelledby', 'dataCollectionGuideTitle');

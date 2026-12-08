@@ -1235,7 +1235,7 @@ function renderEfriendTable(stocks) {
  * Transaction Rank 데이터 로드
  */
 let transactionRankRequest = 0;
-async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = false } = {}) {
+async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = false, listOnly = false } = {}) {
     if (isCapturing) { console.log('[Capture] loadTransactionRank() skipped (isCapturing)'); return; }
     let marketChartsStarted=false;
     const startMarketCharts=(skipConcentration=false)=>{
@@ -1272,7 +1272,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
 
             if (items.length === 0) {
                 transactionBody.innerHTML = `<tr><td colspan="6" class="align-center">데이터가 없습니다.</td></tr>`;
-                if(!refreshMarketCharts)window.refreshConcentrationChart?.();
+                if(!refreshMarketCharts && !listOnly)window.refreshConcentrationChart?.();
                 return;
             }
 
@@ -1310,7 +1310,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
                 });
                 startMarketCharts(true);
             } else {
-                if(!refreshMarketCharts)window.refreshConcentrationChart?.();
+                if(!refreshMarketCharts && !listOnly)window.refreshConcentrationChart?.();
             }
 
         } else {
@@ -1439,7 +1439,8 @@ async function loadWatchlistRank() {
     console.log(`[Watchlist] Fetching Watchlist Rank (grp_id=${grpId})...`);
 
     try {
-        const response = await fetch(`/api/watchlist_rank?grp_id=${encodeURIComponent(grpId)}${rankEtfQuery()}`);
+        const etfAtRequest = rankEtfQuery();
+        const response = await fetch(`/api/watchlist_rank?grp_id=${encodeURIComponent(grpId)}${etfAtRequest}`);
         
         if (!response.ok) {
             let errorMsg = `HTTP ${response.status}`;
@@ -1456,6 +1457,8 @@ async function loadWatchlistRank() {
         }
 
         const result = await response.json();
+        // 'ETF 포함'을 바꾸기 전에 보낸 늦은 응답은 버린다.
+        if (etfAtRequest !== rankEtfQuery()) return;
 
         if (result.success) {
             const items = result.items || [];
@@ -1542,6 +1545,7 @@ async function loadData({ refreshLendable = true, ranking = true } = {}) {
         updateStatus('loading', '데이터 로딩 중...');
 
         // ranking false: only the 대주가능 종목 [한투] table (kiwoom=0); 실시간 조회 순위 [키움] refreshes on its own cycle.
+        const etfAtRequest = rankEtfQuery();
         const rankingQuery = ranking ? `qry_tp=${rankQueryValue()}${rankEtfQuery()}` : 'kiwoom=0';
 
 console.log('[TEST] /api/stock 호출 직전:', `${API_URL}?${rankingQuery}`); //Andrew
@@ -1571,6 +1575,7 @@ console.log('[TEST] /api/stock 호출 직전:', `${API_URL}?${rankingQuery}`); /
         const result = await response.json();
 
 console.log('[TEST] /api/stock 응답 완료:', response.status); //Andrew
+        if (ranking && etfAtRequest !== rankEtfQuery()) return;
 
         if (!result.success) {
             throw new Error(result.error || '알 수 없는 오류가 발생했습니다');
@@ -6061,7 +6066,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (mrktTpSelect) mrktTpSelect.addEventListener('change', () => {loadTransactionRank();void saveAppData();});
     if (stexTpSelect) stexTpSelect.addEventListener('change', () => {loadTransactionRank();void saveAppData();});
-    if (rankEtfBox) rankEtfBox.addEventListener('change', () => {loadTransactionRank();loadWatchlistRank();loadData({ refreshLendable: false });void saveAppData();});
+    // 'ETF 포함'은 순위표 세 개만 다시 조회한다(차트 카드는 그대로). 조회에 몇 초 걸려 그동안 표를 흐리게 둔다(2026-12-08).
+    let rankEtfChange = 0;
+    if (rankEtfBox) rankEtfBox.addEventListener('change', () => {
+        const change = ++rankEtfChange;
+        const dimWhile = (id, job) => {
+            const body = document.getElementById(id); if (!body) return;
+            body.style.opacity = '0.35';
+            Promise.resolve(job).finally(() => { if (change === rankEtfChange) body.style.opacity = ''; });
+        };
+        dimWhile('transactionBody', loadTransactionRank({ listOnly: true, refreshMarketCharts: false }));
+        dimWhile('watchlistBody', loadWatchlistRank());
+        dimWhile('tableBody', loadData({ refreshLendable: false }));
+        void saveAppData();
+    });
 
     // --- Custom Chart Modal Handlers ---
     const modal = document.getElementById('customChartModal');
