@@ -1,5 +1,5 @@
 // 체결강도 카드(public/rank-strength-chart.js) 브라우저 시험: 한투 응답은 모의, 실제 화면 코드(공통 축 · 호버 · 캔들 · 자동 갱신)를 그대로 쓴다.
-//  - 종목: 쏠림율 카드 선택을 따라간다 / 일 · 1분봉 전환 / 분봉이 채워지는 중(pending)이면 자동으로 다시 받아 점이 늘어난다
+//  - 종목: 쏠림율 카드 선택을 따라가고, 쏠림율 카드 없이도 입력 · 종목수급 · 순위 테이블 선택과 저장값 복원이 된다 / 일 · 1분봉 전환 / 분봉이 채워지는 중(pending)이면 자동으로 다시 받아 점이 늘어난다
 //  - 자동 갱신: RankChartAxis.refreshCharts(트레이딩 갱신 주기와 같은 경로)가 이 카드도 다시 받아 최신 값이 바뀐다
 //  - 호버 값 · 100 기준선 위(빨강)/아래(파랑) 현재값 색 · 더 불러오기(과거 쪽 추가) · 캔들 토글(가격 캔들 그리기)
 const fs = require('fs'), assert = require('node:assert/strict'), { chromium } = require('playwright');
@@ -42,6 +42,10 @@ const fs = require('fs'), assert = require('node:assert/strict'), { chromium } =
             } else if (u.pathname === '/api/day-ma') {
                 requests.push(u.pathname + u.search);
                 data = { success: true, through: '20261204', rows: Array.from({ length: 70 }, (_, i) => { const d = new Date(Date.parse('2026-12-04T00:00:00Z') - i * 86400000); return [d.toISOString().slice(0, 10).replaceAll('-', ''), 70000, 70100]; }).filter(r => ![0, 6].includes(new Date(Date.parse(r[0].slice(0, 4) + '-' + r[0].slice(4, 6) + '-' + r[0].slice(6, 8) + 'T00:00:00Z')).getUTCDay())).reverse() };
+            } else if (u.pathname === '/api/concentration-stock') {
+                data = { success: true, stock: { code: '035420', name: 'NAVER', market: 'K' } };
+            } else if (u.pathname === '/api/concentration-stocks') {
+                data = { success: true, stocks: [{ code: '051910', name: 'LG화학', market: 'K' }] };
             } else if (u.pathname === '/api/concentration-chart') {
                 const body = JSON.parse(route.request().postData() || '{}'), times = body.mode === 'minute' ? minutes(60, body.base_dt || '20261207') : dayRows;
                 data = { success: true, market: 'K', has_more: false, cursor: null, points: times.map((time, i) => ({ time, stock_open: 70000 + i * 5, stock_high: 70100 + i * 5, stock_low: 69900 + i * 5, stock_price: 70050 + i * 5 })) };
@@ -57,12 +61,13 @@ const fs = require('fs'), assert = require('node:assert/strict'), { chromium } =
         const panel = page.locator('#rankStrengthChartPanel');
         assert.equal(await panel.count(), 1, '체결강도 카드가 메인 차트 줄에 생긴다');
         assert.equal(await panel.evaluate(el => el.parentElement.classList.contains('rank-chart-row')), true);
-        assert.match(await panel.locator('.strength-stock').textContent(), /선택 대기/);
+        assert.equal(await panel.locator('.strength-stock').inputValue(), '', '고르기 전에는 비어 있다');
 
         // 종목 선택(쏠림율 카드) → 일봉 체결강도
         await page.evaluate(() => window.selectRankChartStock({ code: '005930', name: '삼성전자' }));
         await page.waitForTimeout(800);
-        assert.match(await panel.locator('.strength-stock').textContent(), /삼성전자 \(005930\)/);
+        assert.equal(await panel.locator('.strength-stock').inputValue(), '삼성전자');
+        assert.equal(await panel.locator('.strength-stock').getAttribute('title'), '삼성전자 (005930)');
         assert.ok(requests.some(r => r.includes('code=005930') && r.includes('mode=day')), '일봉 요청이 나간다');
         assert.equal((await panel.locator('.strength-latest').textContent()).trim(), '98.50%');
         assert.equal(await panel.locator('.strength-latest').evaluate(el => el.style.color), 'rgb(37, 99, 235)', '100 아래는 파랑');
@@ -141,14 +146,41 @@ const fs = require('fs'), assert = require('node:assert/strict'), { chromium } =
             await page.waitForTimeout(500);
         };
         requests.length = 0; await reopen();
-        assert.match(await panel.locator('.strength-stock').textContent(), /삼성전자 \(005930\)/, '이 브라우저에 남은 쏠림율 선택으로 시작한다');
+        assert.equal(await panel.locator('.strength-stock').inputValue(), '삼성전자', '이 브라우저에 남은 선택으로 시작한다');
         assert.ok(requests.some(r => r.includes('code=005930')), '그 종목을 바로 조회한다');
         // 서버에 저장된 화면 설정이 선택을 나중에 되살려도(이 브라우저에는 없음) 따라간다
         await page.evaluate(() => localStorage.clear()); await reopen();
-        assert.match(await panel.locator('.strength-stock').textContent(), /선택 대기/, '쏠림율 카드에 종목이 없으면 함께 비어 있다');
+        assert.equal(await panel.locator('.strength-stock').inputValue(), '', '고른 종목이 없으면 비어 있다');
         await page.evaluate(() => window.applyConcentrationDisplaySettings({ selection: { code: '000660', name: 'SK하이닉스' } }));
         await page.waitForTimeout(500);
-        assert.match(await panel.locator('.strength-stock').textContent(), /SK하이닉스 \(000660\)/);
+        assert.equal(await panel.locator('.strength-stock').inputValue(), 'SK하이닉스');
+        // 2026-12-08: 쏠림율 카드 코드 없이도 같은 정책이 동작한다(입력 · 자동완성 · 종목수급 선택 · 순위 테이블 · 다시 열기).
+        const alone = async () => {
+            await page.reload();
+            await page.addStyleTag({ content: fs.readFileSync('public/style.css', 'utf8') + '#loginOverlay{display:none!important}#tabContents,#tab_rank{display:block!important}' });
+            for (const f of ['rank-chart-axis.js', 'day-ma.js', 'rank-supply-guide.js', 'rank-strength-chart.js']) await page.addScriptTag({ path: 'public/' + f });
+            await page.waitForTimeout(500);
+        };
+        await page.evaluate(() => localStorage.clear()); await alone();
+        const input = panel.locator('.strength-stock');
+        await page.evaluate(() => { window.picked = []; document.addEventListener('rank-concentration-selection', e => window.picked.push([e.detail.source, e.detail.stock.code])); });
+        requests.length = 0;
+        await input.fill('035420'); await input.press('Enter'); await page.waitForTimeout(600);
+        assert.equal(await input.inputValue(), 'NAVER', '코드를 입력하고 Enter를 누르면 바뀐다');
+        assert.ok(requests.some(r => r.includes('code=035420')));
+        await input.fill('LG'); await page.waitForTimeout(500);
+        await panel.locator('[role="option"]').click(); await page.waitForTimeout(500);
+        assert.equal(await input.inputValue(), 'LG화학', '자동완성 항목을 눌러 바꾼다');
+        assert.deepEqual(await page.evaluate(() => window.picked), [['strength', '035420'], ['strength', '051910']], '여기서 고르면 다른 카드에 알린다');
+        await page.evaluate(() => document.dispatchEvent(new CustomEvent('rank-stock-supply-selection', { detail: { code: '000660', stock: { code: '000660', name: 'SK하이닉스' } } })));
+        await page.waitForTimeout(300);
+        assert.equal(await input.inputValue(), 'SK하이닉스', '종목수급 선택을 직접 따라간다');
+        await page.evaluate(() => { const body = document.getElementById('transactionBody'); body.innerHTML = '<tr data-chart-code="005930" data-chart-name="' + encodeURIComponent('삼성전자') + '" data-chart-market="K"><td>x</td></tr>'; body.querySelector('tr').click(); });
+        await page.waitForTimeout(300);
+        assert.equal(await input.inputValue(), '삼성전자', '순위 테이블 선택을 직접 따라간다');
+        assert.equal(await page.evaluate(() => window.picked.length), 2, '따라갈 때는 다시 알리지 않는다');
+        await alone();
+        assert.equal(await input.inputValue(), '삼성전자', '쏠림율 카드 없이도 다시 열면 마지막 종목으로 시작한다');
         assert.deepEqual(errors, []);
         console.log('PASS 체결강도 카드: 선택 따라가기 · 일/분 · 자동 갱신 · 호버 · 더 불러오기 · 캔들');
     } finally { await browser.close(); }

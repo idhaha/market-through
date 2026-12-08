@@ -16,7 +16,7 @@ const stamp = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(11, 2
 const log = (m, d) => { const l = `[${stamp()}] ${m}${d === undefined ? '' : ' ' + JSON.stringify(d)}`; console.log(l); fs.appendFileSync(path.join(outDir, 'log.txt'), l + '\n'); };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const token = createKiwoomKeyToken({ appKey: (process.env['KIWOOM_APPKEY' + suffix] || '').trim(), secretKey: (process.env['KIWOOM_SECRETKEY' + suffix] || '').trim(), file: path.join(root, 'data', 'kiwoom-token', acct === 'main' ? 'token.json' : `token-${acct}.json`), http: axios, log: m => log('토큰: ' + m) });
-const svc = createShortStopLoss({ side: 'spot', directory: path.join(outDir, 'state'), http: axios, getToken: token.get, rejectToken: token.reject, enabled: () => true, entryEnabled: () => false, openDate: () => null, log: m => log('svc: ' + m), realtime: null });
+const svc = createShortStopLoss({ side: 'spot', directory: path.join(outDir, 'state'), http: require('./entry-live-record.cjs')(axios, outDir), getToken: token.get, rejectToken: token.reject, enabled: () => true, entryEnabled: () => false, openDate: () => null, log: m => log('svc: ' + m), realtime: null });
 const st = () => svc._state();
 (async () => {
     svc.start(); await wait(4000);

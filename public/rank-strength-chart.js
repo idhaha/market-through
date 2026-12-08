@@ -1,6 +1,6 @@
 (() => {
     'use strict';
-    // 체결강도 카드(2026-12-07, docs/STRENGTH_CHART.md). 쏠림율 카드에서 고른 종목을 따라가며, 일봉 · 1분봉 체결강도(%)를 키움 자료로 그린다.
+    // 체결강도 카드(2026-12-07, docs/STRENGTH_CHART.md). 종목 선택은 다른 카드에 기대지 않고 쏠림율 카드와 같은 정책으로 직접 처리하며, 일봉 · 1분봉 체결강도(%)를 키움 자료로 그린다.
     // 다른 Rank 카드와 같은 공통 조작(공통 X축 · 호버 · 확대/축소 · 드래그 · 과거 더 불러오기 · 캔들 동기화 · 자동 갱신 · 출처 · i 안내)을 쓴다.
     // 메인 창만 만든다(독립창은 아직 없음). 값 필드는 `value`(체결강도 %), 시간은 일봉 YYYYMMDD · 분봉 YYYYMMDDHHMMSS 문자열이다.
     const ENDPOINT = '/api/strength/chart', AXIS = 'strength', PANEL_ID = 'rankStrengthChartPanel';
@@ -12,13 +12,13 @@
         if (!row || !window.RankChartAxis) return;
         const panel = document.createElement('section');
         panel.id = PANEL_ID; panel.className = 'panel rank-adr-panel rank-strength-panel';
-        panel.innerHTML = `<div class="concentration-chart-header"><h2>체결강도</h2><span class="strength-stock" aria-live="polite">종목 선택 대기</span></div><div class="rank-adr-controls"><button type="button" data-mode="day" class="active">일</button><button type="button" data-mode="minute">1분봉</button><button type="button" data-more class="concentration-icon-button" aria-label="체결강도 과거 추가조회" title="과거 데이터 더 불러오기" disabled>▥+</button><button type="button" class="concentration-candle-toggle" aria-expanded="false">캔들차트</button><output class="strength-latest" aria-label="현재 체결강도">—</output></div><div class="turnover-hover-info" aria-live="off"></div><div class="rank-adr-area"><canvas role="img" aria-label="체결강도 차트"></canvas><div class="concentration-tooltip" hidden></div></div><div class="rank-adr-candle-area" hidden><canvas role="img" aria-label="선택 종목 캔들차트"></canvas></div><div class="concentration-chart-footer rank-adr-zoom"><input type="range" min="0" max="0" value="0" aria-label="체결강도 과거 구간 이동" disabled><div class="concentration-controls"><button type="button" aria-label="체결강도 차트 축소">−</button><button type="button" aria-label="체결강도 차트 확대">+</button></div></div><p role="status" class="rank-adr-status"></p>`;
+        panel.innerHTML = `<div class="concentration-chart-header"><h2>체결강도</h2><div class="concentration-stock-picker"><input role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="strengthStockSuggestions" class="concentration-stock-input strength-stock" type="text" placeholder="종목명 또는 코드" aria-label="체결강도 종목명 또는 종목코드 입력 후 Enter" autocomplete="off"><div id="strengthStockSuggestions" role="listbox" hidden></div></div></div><div class="rank-adr-controls"><button type="button" data-mode="day" class="active">일</button><button type="button" data-mode="minute">1분봉</button><button type="button" data-more class="concentration-icon-button" aria-label="체결강도 과거 추가조회" title="과거 데이터 더 불러오기" disabled>▥+</button><button type="button" class="concentration-candle-toggle" aria-expanded="false">캔들차트</button><output class="strength-latest" aria-label="현재 체결강도">—</output></div><div class="turnover-hover-info" aria-live="off"></div><div class="rank-adr-area"><canvas role="img" aria-label="체결강도 차트"></canvas><div class="concentration-tooltip" hidden></div></div><div class="rank-adr-candle-area" hidden><canvas role="img" aria-label="선택 종목 캔들차트"></canvas></div><div class="concentration-chart-footer rank-adr-zoom"><input type="range" min="0" max="0" value="0" aria-label="체결강도 과거 구간 이동" disabled><div class="concentration-controls"><button type="button" aria-label="체결강도 차트 축소">−</button><button type="button" aria-label="체결강도 차트 확대">+</button></div></div><p role="status" class="rank-adr-status"></p>`;
         row.append(panel);
         window.RankSupplyGuide?.attach(panel, 'strength', 'kiwoom');
         const canvas = panel.querySelector('.rank-adr-area canvas'), ctx = canvas.getContext('2d');
         const candleArea = panel.querySelector('.rank-adr-candle-area'), candle = candleArea.querySelector('canvas'), cc = candle.getContext('2d');
         const tip = panel.querySelector('.turnover-hover-info'), status = panel.querySelector('[role="status"]'), slider = panel.querySelector('input[type="range"]');
-        const stockLabel = panel.querySelector('.strength-stock'), latestOutput = panel.querySelector('.strength-latest');
+        const stockInput = panel.querySelector('.strength-stock'), suggestions = panel.querySelector('#strengthStockSuggestions'), latestOutput = panel.querySelector('.strength-latest');
         const [out, into] = panel.querySelectorAll('.concentration-controls button');
         const moreButton = panel.querySelector('[data-more]'), candleButton = panel.querySelector('.concentration-candle-toggle');
         const moreIcon = document.querySelector('#concentrationMore svg'); if (moreIcon) moreButton.replaceChildren(moreIcon.cloneNode(true));
@@ -66,7 +66,7 @@
         // ---- 체결강도 조회. 분봉이 채워지는 중(pending)이면 몇 초 뒤 다시 받는다.
         async function load(more = false) {
             if (window.rankManagedChartRefresh && !window.rankChartRefreshStarted) return;
-            if (!selection) { status.textContent = '쏠림율 카드에서 종목을 고르면 체결강도를 보여 줍니다.'; draw(); return; }
+            if (!selection) { status.textContent = '종목을 고르면 체결강도를 보여 줍니다.'; draw(); return; }
             // 과거 구간 보기 중에는 자동 갱신이 오늘 흐름을 받아 섞지 않는다(다른 분봉 카드와 같다).
             if (!more && windowBase) return;
             if (loading || more && !cursor) { if (more && !cursor && priceCursor) void loadPrices(true); return; }
@@ -311,17 +311,95 @@
         let resizeFrame = 0;
         const scheduleResize = () => { if (resizeFrame) return; resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; resize(); }); };
         new ResizeObserver(scheduleResize).observe(anchor); new ResizeObserver(scheduleResize).observe(canvas.parentElement);
-        // ---- 종목: 쏠림율 카드 선택을 따라간다.
+        // ---- 종목: 다른 카드에 기대지 않고 쏠림율 카드와 같은 정책을 직접 적용한다(2026-12-08).
+        // 순위 테이블 · 종목수급 · 선물수급 · 쏠림율에서 고르면 따라가고, 여기서 고르면 'rank-concentration-selection'(카드에서 종목을 골랐다)을 보내 다른 카드가 따라간다.
+        // 마지막으로 고른 종목은 쏠림율 카드와 같은 저장 자리를 쓰고, 서버 화면 설정의 선택은 applyRankStrengthSelection으로 받는다.
+        const selectionKey = 'combinedConcentrationSelectedStockV1';
+        const validStock = stock => !!stock && /^[0-9A-Za-z]{6}$/.test(stock.code || '') && typeof stock.name === 'string' && !!stock.name.trim();
         function select(stock) {
-            if (!stock?.code || !/^[0-9A-Za-z]{6}$/.test(stock.code) || selection?.code === stock.code) return;
-            selection = { code: stock.code, name: stock.name || stock.code };
-            stockLabel.textContent = `${selection.name} (${selection.code})`; stockLabel.title = stockLabel.textContent;
+            if (!validStock(stock) || selection?.code === stock.code) return;
+            selection = { code: stock.code, name: stock.name };
+            stockInput.value = selection.name; stockInput.title = `${selection.name} (${selection.code})`;
+            try { localStorage.setItem(selectionKey, JSON.stringify(selection)); } catch {}
             clearData(); draw(); void load();
         }
+        function choose(stock) {
+            lookupVersion++; hideSuggestions();
+            if (!validStock(stock)) return;
+            select(stock); stockInput.value = selection.name;
+            document.dispatchEvent(new CustomEvent('rank-concentration-selection', { detail: { source: AXIS, stock } }));
+        }
+        window.applyRankStrengthSelection = select;
         document.addEventListener('rank-concentration-selection', event => select(event.detail?.stock));
-        // 저장된 선택(이 브라우저 · 서버 화면 설정)을 쏠림율 카드가 되살린 경우(2026-12-08).
-        document.addEventListener('rank-concentration-shown', event => select(event.detail?.stock));
-        const initial = (window.getCombinedRankChartState || window.getRankChartState)?.()?.selection; if (initial) select(initial);
+        document.addEventListener('rank-stock-supply-selection', event => select(event.detail?.stock));
+        const rankTab = document.getElementById('tab_rank');
+        const rowStock = row => ({ code: row.dataset.chartCode, name: decodeURIComponent(row.dataset.chartName), market: row.dataset.chartMarket });
+        rankTab?.addEventListener('click', event => { const row = event.target.closest('tr[data-chart-code]'); if (row) select(rowStock(row)); });
+        rankTab?.addEventListener('keydown', event => { const row = event.target.closest('tr[data-chart-code]'); if (row && ['Enter', ' '].includes(event.key)) { event.preventDefault(); select(rowStock(row)); } });
+        // ---- 종목 입력: 쏠림율 카드와 같은 검색(자동완성 · 방향키 · Enter · 한글 조합).
+        let lookupVersion = 0, suggestionVersion = 0, suggestionTimer = 0, suggestionRows = [], activeSuggestion = -1, lastQuery = null;
+        function hideSuggestions() {
+            suggestionVersion++; clearTimeout(suggestionTimer); suggestions.hidden = true;
+            stockInput.setAttribute('aria-expanded', 'false'); stockInput.removeAttribute('aria-activedescendant');
+            suggestionRows = []; activeSuggestion = -1; lastQuery = null;
+        }
+        function highlight(index) {
+            activeSuggestion = index;
+            [...suggestions.children].forEach((item, i) => item.setAttribute('aria-selected', String(i === index)));
+            const item = suggestions.children[index];
+            if (item) { stockInput.setAttribute('aria-activedescendant', item.id); item.scrollIntoView({ block: 'nearest' }); }
+        }
+        const typed = () => stockInput.value.replace(/[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\ud7b0-\ud7ff]/g, '').trim();
+        const lookup = async url => {
+            const response = await (window.RankChartCache?.fetch || fetch)(url), result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.error || '종목 검색 실패');
+            return result;
+        };
+        stockInput.addEventListener('input', () => {
+            const query = typed();
+            if (query === lastQuery) return;
+            lookupVersion++; hideSuggestions();
+            const version = suggestionVersion;
+            if (!query) return;
+            lastQuery = query;
+            suggestionTimer = setTimeout(async () => {
+                try {
+                    const result = await lookup(`/api/concentration-stocks?q=${encodeURIComponent(query)}`);
+                    if (version !== suggestionVersion || typed() !== query || document.activeElement !== stockInput) return;
+                    suggestionRows = result.stocks || []; suggestions.replaceChildren();
+                    suggestionRows.forEach((stock, i) => {
+                        const item = document.createElement('div'); item.id = `strength-stock-suggestion-${i}`;
+                        item.setAttribute('role', 'option'); item.setAttribute('aria-selected', 'false');
+                        item.textContent = `${stock.name} (${stock.code}) · ${stock.market === 'K' ? '코스피' : '코스닥'}`;
+                        item.addEventListener('mousedown', event => { event.preventDefault(); choose(stock); });
+                        suggestions.appendChild(item);
+                    });
+                    suggestions.hidden = !suggestionRows.length; stockInput.setAttribute('aria-expanded', String(!suggestions.hidden));
+                } catch (error) { if (version === suggestionVersion) { lastQuery = null; status.textContent = error.message; } }
+            }, 120);
+        });
+        stockInput.addEventListener('compositionupdate', () => requestAnimationFrame(() => { if (document.activeElement === stockInput) stockInput.dispatchEvent(new Event('input')); }));
+        stockInput.addEventListener('compositionend', () => stockInput.dispatchEvent(new Event('input')));
+        stockInput.addEventListener('blur', () => { hideSuggestions(); stockInput.value = selection?.name || ''; });
+        stockInput.addEventListener('keydown', async event => {
+            if (event.isComposing && !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+            if (event.key === 'Escape') { hideSuggestions(); return; }
+            if (!suggestions.hidden && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+                event.preventDefault();
+                highlight(activeSuggestion < 0 ? (event.key === 'ArrowDown' ? 0 : suggestionRows.length - 1) : (activeSuggestion + (event.key === 'ArrowDown' ? 1 : -1) + suggestionRows.length) % suggestionRows.length);
+                return;
+            }
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            if (!suggestions.hidden && activeSuggestion >= 0) { choose(suggestionRows[activeSuggestion]); return; }
+            const query = stockInput.value.trim(), version = ++lookupVersion;
+            if (!query) { status.textContent = '종목명 또는 종목코드를 입력하세요.'; return; }
+            try {
+                const result = await lookup(`/api/concentration-stock?q=${encodeURIComponent(query)}`);
+                if (version === lookupVersion && stockInput.value.trim() === query) choose(result.stock);
+            } catch (error) { if (version === lookupVersion) status.textContent = error.message; }
+        });
+        try { select(JSON.parse(localStorage.getItem(selectionKey) || 'null')); } catch {}
         if (typeof window.rankMainCandleOpen === 'boolean') window.applyRankStrengthCandleOpen(window.rankMainCandleOpen);
         resize();
         if (!window.rankManagedChartRefresh) void load();

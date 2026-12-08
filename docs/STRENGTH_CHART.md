@@ -51,7 +51,9 @@
 
 ## 화면: `public/rank-strength-chart.js`
 
-- 쏠림율 카드에서 고른 종목을 따라간다(`rank-concentration-selection` 이벤트와 시작 때 선택값). 제목 옆에 종목명 · 코드를 보인다.
+- 종목 선택은 다른 카드에 기대지 않고 쏠림율 카드와 같은 정책을 직접 적용한다(2026-12-08). 제목 옆 입력란(자동완성 · Enter)에서 고를 수 있고, 순위 테이블 · 종목수급 · 선물수급 · 쏠림율에서 고르면 따라간다.
+- 여기서 고른 종목은 `rank-concentration-selection`으로 알려 쏠림율 · 종목수급 · 선물수급이 따라간다. 종목수급 · 선물수급은 등록 목록에 있는 종목일 때만 바뀐다(기존 규칙). 따라갈 때는 다시 알리지 않는다.
+- 마지막 종목은 쏠림율 카드와 같은 저장 자리(`combinedConcentrationSelectedStockV1`)와 서버 화면 설정의 선택(`applyRankStrengthSelection`)으로 되살린다.
 - 적용한 공통 정책: 공통 X축(`RankChartAxis.sharedRange`)과 호버 동기화, 일 · 1분봉 · 당일 버튼, 더 불러오기(`registerHistoryLoader`), 확대/축소 · 드래그 · 휠, 날짜 경계 점선 · 09:00 점선, 캔들 버튼, 가격 캔들은 `/api/concentration-chart`(`prices_only`), 자동 갱신(트레이딩 갱신 주기, 장 밖에는 `TradingRefresh.allows`로 멈춤), 브라우저 캐시, 카드 출처 `출처: 키움(체결강도·가격)`, i 안내(`RankSupplyGuide`).
 - 분봉 캔들에는 일봉 기준 이동평균선(5 · 10 · 20 · 60일, 1px)을 그린다([분봉 캔들의 일봉 기준 이동평균선](MINUTE_DAILY_MA.md)).
 - 100 기준선(회색), 100 위 빨강 · 아래 파랑, 현재값도 같은 색, 최신 점은 주황.

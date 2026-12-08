@@ -138,7 +138,6 @@
             const selectionChanged=validSelection(settings?.selection) && state.selection?.code!==settings.selection.code;
             if(validSelection(settings?.selection)){state.selection={code:settings.selection.code,name:settings.selection.name};name.value=state.selection.name;rememberSelection();}
             const restored=restoreSelection();
-            notifyShown();
             const changed = state.mode !== mode || state.interval !== interval || selectionChanged || restored;
             state.mode = mode; state.interval = interval;
             candleArea.hidden = settings?.candleOpen !== true;
@@ -156,6 +155,8 @@
                 if(!window.rankIndependentClient){ window.applyRankTestMarketSupplyCandleOpen?.(nextCandleOpen); window.applyRankTestMarketSupplySecondaryCandleOpen?.(nextCandleOpen); window.applyRankSupplyCandleOpen?.(nextCandleOpen); window.applyRankKisSupplyCandleOpen?.(nextCandleOpen); window.applyRankCombinedSupplyCandleOpen?.(nextCandleOpen); window.applyRankFuturesSupplyCandleOpen?.(nextCandleOpen); window.applyRankLsSupplyCandleOpen?.(nextCandleOpen); window.applyRankMarketSupplyCandleOpen?.(nextCandleOpen); }
                 window.applyRankCombinedTurnoverCandleOpen?.(settings?.combinedTurnoverCandleOpen ?? nextCandleOpen);
                 if(!window.rankIndependentClient)window.applyRankStrengthCandleOpen?.(nextCandleOpen);
+                // 서버 화면 설정의 선택 종목을 체결강도 카드에도 알려 준다(2026-12-08).
+                if(combined && !window.rankIndependentClient && validSelection(settings?.selection))window.applyRankStrengthSelection?.(settings.selection);
                 window.applyKisConcentrationDisplaySettings?.(settings); window.applyLsConcentrationDisplaySettings?.(settings);
             }
             state.hover = null; tooltip.hidden = true; candleTooltip.hidden = true;
@@ -193,16 +194,7 @@
             slider.disabled = state.busy || !state.points.length || state.visible >= state.points.length;
             window.RankChartAxis.updateSlider(chartKey,slider,state.busy);
         }
-        // 선택을 따라가는 카드(체결강도)에 알린다. 저장된 선택을 되살릴 때는 'rank-concentration-selection'이 나가지 않아
-        // 그 카드가 비어 있었다(2026-12-08). 'selection'은 다른 카드의 종목을 바꾸는 이벤트라 여기서 다시 보내지 않는다.
-        let shownCode = '';
-        function notifyShown() {
-            if (!combined || !state.selection?.code || state.selection.code === shownCode) return;
-            shownCode = state.selection.code;
-            document.dispatchEvent(new CustomEvent('rank-concentration-shown', { detail: { stock: { ...state.selection } } }));
-        }
         function selectedRows() {
-            notifyShown();
             document.querySelectorAll('#tab_rank tr[data-chart-code]').forEach(row => {
                 const selected = row.dataset.chartCode === state.selection?.code;
                 row.classList.toggle('concentration-selected', selected);

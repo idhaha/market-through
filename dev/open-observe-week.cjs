@@ -69,7 +69,8 @@ const sleepUntil = async t => { while (Date.now() < t) await wait(Math.min(30000
         await every(at('08:05:00'), 2000, () => quotes('_NX'));
         await sleepUntil(at('08:30:00'));
         await every(at('08:59:30'), 30000, () => quotes(''));
-        await every(at('09:01:30'), 1000, () => quotes(''));
+        // 결과 폴더에 slow-krx 파일이 있으면 09:00 앞뒤를 5초 간격으로 늦춘다(같은 28 키로 진입 시험을 하는 날).
+        await every(at('09:01:30'), fs.existsSync(path.join(out, 'slow-krx')) ? 5000 : 1000, () => quotes(''));
         await sleepUntil(at('09:05:00'));
         await firstBars();
     } else { await quotes('_NX'); await quotes(''); await firstBars(); }

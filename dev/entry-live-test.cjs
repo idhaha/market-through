@@ -26,7 +26,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const token = createKiwoomKeyToken({ appKey: (process.env['KIWOOM_APPKEY' + suffix] || '').trim(), secretKey: (process.env['KIWOOM_SECRETKEY' + suffix] || '').trim(),
     file: path.join(root, 'data', 'kiwoom-token', acct === 'main' ? 'token.json' : `token-${acct}.json`), http: axios, log: m => log('토큰: ' + m) });
 const dir = path.join(outDir, 'state'); fs.mkdirSync(dir, { recursive: true });
-const svc = createShortStopLoss({ side: 'spot', directory: dir, http: axios, getToken: token.get, rejectToken: token.reject, enabled: () => true, entryEnabled: () => true, nxtOpenEnabled: () => nxtBase,
+const svc = createShortStopLoss({ side: 'spot', directory: dir, http: require('./entry-live-record.cjs')(axios, outDir), getToken: token.get, rejectToken: token.reject, enabled: () => true, entryEnabled: () => true, nxtOpenEnabled: () => nxtBase,
     openDate: () => null, log: m => log('svc: ' + m), realtime: null });
 const st = () => svc._state();
 let measuring = null;

@@ -2689,9 +2689,9 @@ body.modal-open {
 .concentration-timeframe-row .concentration-candle-toggle { white-space: nowrap; }
 
 .concentration-stock-picker { position: relative; }
-:is(#concentrationStockSuggestions,#kisConcentrationStockSuggestions,#lsConcentrationStockSuggestions,#combinedConcentrationStockSuggestions) { position: absolute; top: 100%; left: 0; z-index: 50; width: 300px; max-width: calc(100vw - 50px); max-height: 280px; overflow-y: auto; background: var(--bg-panel, #fff); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 5px; box-shadow: 0 4px 12px #0002; }
-:is(#concentrationStockSuggestions,#kisConcentrationStockSuggestions,#lsConcentrationStockSuggestions,#combinedConcentrationStockSuggestions) [role="option"] { padding: 8px 10px; cursor: pointer; font-size: 13px; }
-:is(#concentrationStockSuggestions,#kisConcentrationStockSuggestions,#lsConcentrationStockSuggestions,#combinedConcentrationStockSuggestions) [role="option"]:hover, :is(#concentrationStockSuggestions,#kisConcentrationStockSuggestions,#lsConcentrationStockSuggestions,#combinedConcentrationStockSuggestions) [aria-selected="true"] { background: #ea580c22; }
+:is(#concentrationStockSuggestions,#kisConcentrationStockSuggestions,#lsConcentrationStockSuggestions,#combinedConcentrationStockSuggestions,#strengthStockSuggestions) { position: absolute; top: 100%; left: 0; z-index: 50; width: 300px; max-width: calc(100vw - 50px); max-height: 280px; overflow-y: auto; background: var(--bg-panel, #fff); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 5px; box-shadow: 0 4px 12px #0002; }
+:is(#concentrationStockSuggestions,#kisConcentrationStockSuggestions,#lsConcentrationStockSuggestions,#combinedConcentrationStockSuggestions,#strengthStockSuggestions) [role="option"] { padding: 8px 10px; cursor: pointer; font-size: 13px; }
+:is(#concentrationStockSuggestions,#kisConcentrationStockSuggestions,#lsConcentrationStockSuggestions,#combinedConcentrationStockSuggestions,#strengthStockSuggestions) [role="option"]:hover, :is(#concentrationStockSuggestions,#kisConcentrationStockSuggestions,#lsConcentrationStockSuggestions,#combinedConcentrationStockSuggestions,#strengthStockSuggestions) [aria-selected="true"] { background: #ea580c22; }
 .us-links-container { max-width: 100%; padding: 20px; color: #1f2937; background: #fff; }
 .us-help, .us-status { font-size: 13px; color: #64748b; margin: 10px 0; }
 .us-status { min-height: 20px; }
@@ -3383,6 +3383,6 @@ td, th { font-variant-numeric: tabular-nums; }
    독립창의 #concentrationChartPanel 자리는 그대로 두고, 메인의 쏠림율(#combinedConcentrationChartPanel)만 옮긴다. */
 .rank-chart-row > #rankStrengthChartPanel { grid-column:1; grid-row:1; order:0; }
 .rank-chart-row > #combinedConcentrationChartPanel { grid-column:1; grid-row:4; order:9; }
-.rank-strength-panel .strength-stock { margin-left:10px; min-width:0; font-size:13px; font-weight:600; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.rank-strength-panel .concentration-stock-picker { margin-left:10px; min-width:0; }
 .rank-strength-panel .strength-latest { margin-left:auto; }
 @media (max-width:700px) { .rank-chart-row > #rankStrengthChartPanel { grid-column:1; grid-row:auto; } }
