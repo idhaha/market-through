@@ -4,6 +4,8 @@
     const OPEN = 480, CLOSE = 1200, SPAN = CLOSE - OPEN, AXIS = 36, BATCH = 20, FULL_EVERY = 10 * 60000;
     const PALETTE = ['#7c3aed', '#0891b2', '#d97706', '#15803d', '#db2777', '#4f46e5', '#a16207', '#0f766e', '#9f1239', '#475569'];
     const $ = id => document.getElementById(id);
+    // 수급 색은 종목 수급 카드(rank-supply-chart.js)의 선 · 글자색과 같다
+    const FLOWS = [['외', '#e11d48'], ['기', '#16a34a'], ['프', '#8b5cf6']];
     const main = $('main');
 
     // ---- 로그인 연결: 주소의 #token=은 여는 토큰(한 번)이고, 창 토큰으로 바꿔 X-MT-Token으로 보낸다. 브라우저 쿠키 로그인도 그대로 된다.
@@ -32,8 +34,19 @@
     let tab = 'reg', overview = null, days = [], hover = null, dragging = null, busy = false, again = null, fullAt = 0, structureKey = '';
     const cache = new Map();        // 날짜 → 종목 → { price, strength, supply }
     const received = new Map();     // 종목 → 오늘 자료를 마지막으로 받은 분
-    let rankOrder = [];             // 순위 탭에서 보던 칸 순서(순위가 바뀌어도 제자리)
+    const rankOrder = { turnover: [], views: [] }; // 순위 탭에서 목록마다 보던 칸 순서(순위가 바뀌어도 제자리)
+    // 순위 탭: 거래대금 순위와 실시간 조회순위를 섞지 않고 따로 놓는다. 보기: 모두 · 대금순위만 · 조회순위만
+    const RANKS = { turnover: { title: '거래대금 순위', color: '#b45309' }, views: { title: '실시간 조회순위', color: '#0e7490' } };
+    let rankView = localStorage.getItem('multi-tracking-rankview');
+    if (!RANKS[rankView]) rankView = 'all';
+    const rankKinds = () => rankView === 'all' ? Object.keys(RANKS) : [rankView];
     const tiles = new Map();
+    // 확대 구간: 불러온 날들을 이어 붙인 시간축의 분 위치 [처음, 끝]. null이면 전체. 모든 칸이 함께 쓴다.
+    let zoom = null, zoomDrag = null;
+    const MIN_ZOOM = 10;
+    const viewRange = () => zoom || [0, days.length * SPAN];
+    const positionAt = f => { const [from, to] = viewRange(); return from + f * (to - from); };
+    const pointAt = u => { const i = Math.max(0, Math.min(days.length - 1, Math.floor(u / SPAN))); return { i, m: OPEN + Math.round(u - i * SPAN) }; };
     const dataOf = (code, day) => cache.get(day)?.get(code) || null;
     const say = text => { const box = $('message'); box.textContent = text || ''; box.hidden = !text; };
     const toast = text => { const box = $('toast'); box.textContent = text; box.style.display = 'block'; clearTimeout(box.timer); box.timer = setTimeout(() => box.style.display = 'none', 2500); };
@@ -59,10 +72,15 @@
     function stocksOfTab() {
         if (!overview) return [];
         if (tab === 'reg') return overview.stocks.map(stock => ({ ...stock, registered: true }));
-        const items = new Map(overview.rank.items.map((item, index) => [item.code, { ...item, no: index + 1 }]));
-        rankOrder = rankOrder.filter(code => items.has(code));
-        for (const code of items.keys()) if (!rankOrder.includes(code)) rankOrder.push(code);
-        return rankOrder.map(code => items.get(code));
+        return rankKinds().flatMap(rankList);
+    }
+    // 한 순위 목록: 순번은 그 목록의 순위. 두 목록에 모두 있는 종목은 양쪽에 놓는다.
+    function rankList(kind) {
+        const items = new Map(overview.rank.items.filter(item => item[kind] != null).sort((a, b) => a[kind] - b[kind])
+            .map(item => [item.code, { ...item, no: item[kind], list: kind }]));
+        rankOrder[kind] = rankOrder[kind].filter(code => items.has(code));
+        for (const code of items.keys()) if (!rankOrder[kind].includes(code)) rankOrder[kind].push(code);
+        return rankOrder[kind].map(code => items.get(code));
     }
     const groupsOf = stocks => {
         const themes = [...new Set(stocks.map(stock => stock.theme).filter(Boolean))];
@@ -87,7 +105,7 @@
         }
     }
     async function loadData(full) {
-        const codes = stocksOfTab().map(stock => stock.code);
+        const codes = [...new Set(stocksOfTab().map(stock => stock.code))];
         if (!codes.length) return;
         const today = overview.today;
         for (const day of days) {
@@ -107,7 +125,7 @@
         busy = true;
         try {
             const next = await request('/api/multi-tracking/overview');
-            if (overview && overview.today !== next.today) { cache.clear(); received.clear(); days = []; }
+            if (overview && overview.today !== next.today) { cache.clear(); received.clear(); days = []; zoom = null; }
             overview = next;
             if (!days.length) days = [overview.today];
             const full = kind === 'full' || Date.now() - fullAt >= FULL_EVERY;
@@ -130,9 +148,13 @@
         if (!w || !overview) return;
         canvas.width = w * ratio; canvas.height = h * ratio;
         const c = canvas.getContext('2d'); c.scale(ratio, ratio); c.clearRect(0, 0, w, h);
-        const pw = w - AXIS, dw = pw / days.length, plot = h - 12, third = plot / 3;
+        const pw = w - AXIS, plot = h - 12, third = plot / 3;
+        const [from, to] = viewRange(), perMinute = pw / (to - from), dw = SPAN * perMinute;
         const areas = { price: [3, third - 6], strength: [third + 6, third - 11], supply: [third * 2 + 3, third - 6] };
-        const x = (i, m) => i * dw + (m - OPEN) / SPAN * dw;
+        const x = (i, m) => (i * SPAN + m - OPEN - from) * perMinute;
+        const seen = (i, m) => { const u = i * SPAN + m - OPEN; return u >= from && u <= to; };
+        // 확대하면 밖의 점을 잇는 선이 옆 축 · 옆 영역으로 넘치지 않게 영역마다 자른다
+        const clipped = ([top, height], paint) => { c.save(); c.beginPath(); c.rect(0, top - 2, pw, height + 4); c.clip(); paint(); c.restore(); };
         const data = days.map(day => dataOf(code, day));
         const range = values => { let lo = Infinity, hi = -Infinity; for (const v of values) { if (v < lo) lo = v; if (v > hi) hi = v; } if (lo > hi) return [0, 1]; return lo === hi ? [lo - 1, hi + 1] : [lo, hi]; };
         const scaleY = ([top, height], [lo, hi]) => v => top + height - (v - lo) / (hi - lo) * height;
@@ -141,19 +163,33 @@
         const empty = area => { c.fillStyle = '#94a3b8'; c.textAlign = 'center'; c.fillText('저장 자료 없음', pw / 2, area[0] + area[1] / 2 + 3); c.textAlign = 'left'; };
         c.font = '10px sans-serif'; c.lineWidth = 1; c.strokeStyle = '#e2e8f0';
         for (const y of [third, third * 2, plot]) { c.beginPath(); c.moveTo(0, y); c.lineTo(pw, y); c.stroke(); }
+        const inside = px => px >= 0 && px <= pw;
         days.forEach((day, i) => {
-            if (i) { c.strokeStyle = '#94a3b8'; c.beginPath(); c.moveTo(i * dw, 0); c.lineTo(i * dw, plot); c.stroke(); }
-            const open = 540 + (overview.openDelays?.[day] || 0);
-            c.save(); c.setLineDash([2, 3]); c.strokeStyle = '#94a3b8'; c.beginPath(); c.moveTo(x(i, open), 0); c.lineTo(x(i, open), plot); c.stroke(); c.restore();
+            const start = x(i, OPEN);
+            if (i && inside(start)) { c.strokeStyle = '#94a3b8'; c.beginPath(); c.moveTo(start, 0); c.lineTo(start, plot); c.stroke(); }
+            const open = x(i, 540 + (overview.openDelays?.[day] || 0));
+            if (inside(open)) { c.save(); c.setLineDash([2, 3]); c.strokeStyle = '#94a3b8'; c.beginPath(); c.moveTo(open, 0); c.lineTo(open, plot); c.stroke(); c.restore(); }
             c.fillStyle = '#64748b';
+            if (zoom) return;
             if (days.length === 1) for (const [m, label] of [[480, '08'], [720, '12'], [960, '16'], [1200, '20']]) c.fillText(label, Math.min(pw - 12, x(i, m)), h - 2);
-            else if (dw >= 30 || i % Math.ceil(30 / dw) === 0) c.fillText(day.slice(5), i * dw + 2, h - 2);
+            else if (dw >= 30 || i % Math.ceil(30 / dw) === 0) c.fillText(day.slice(5), start + 2, h - 2);
         });
+        if (zoom) {
+            // 확대 중 눈금: 글자가 겹치지 않는 간격의 시각(여러 날이면 날이 시작하는 곳은 날짜)
+            const step = [1, 2, 5, 10, 15, 30, 60, 120, 240].find(size => size * perMinute >= 38) || SPAN;
+            c.fillStyle = '#64748b';
+            days.forEach((day, i) => { for (let m = OPEN; m < CLOSE; m += step) if (seen(i, m) && x(i, m) <= pw - 26) c.fillText(days.length > 1 && m === OPEN ? day.slice(5) : hhmm(m), x(i, m) + 1, h - 2); });
+        }
         // 가격: 선(오늘) 또는 캔들(지난날)
-        const priceValues = data.flatMap(part => !part ? [] : part.price.type === 'candle' ? part.price.rows.flatMap(row => [row[2], row[3]]) : part.price.rows.map(row => row[1]));
-        if (priceValues.length) {
+        const hasPrice = data.some(part => part?.price.rows.length);
+        const priceValues = data.flatMap((part, i) => {
+            if (!part) return [];
+            const rows = part.price.rows.filter(row => seen(i, row[0]));
+            return part.price.type === 'candle' ? rows.flatMap(row => [row[2], row[3]]) : rows.map(row => row[1]);
+        });
+        if (hasPrice) {
             const y = scaleY(areas.price, range(priceValues));
-            data.forEach((part, i) => {
+            clipped(areas.price, () => data.forEach((part, i) => {
                 if (!part?.price.rows.length) return;
                 const rows = part.price.rows;
                 if (part.price.type === 'line') {
@@ -163,15 +199,16 @@
                     return;
                 }
                 // 폭이 좁으면 몇 분씩 묶어 그린다(약 2px마다 한 봉)
-                const size = Math.max(1, Math.ceil(SPAN / Math.max(1, dw / 2))), groups = new Map();
+                const size = Math.max(1, Math.ceil(2 / perMinute)), groups = new Map();
+                const width = Math.max(1.5, Math.min(9, size * perMinute * .7));
                 for (const row of rows) { const key = Math.floor((row[0] - OPEN) / size); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(row); }
                 for (const group of groups.values()) {
                     const o = group[0][1], close = group.at(-1)[4], px = x(i, group[0][0]);
                     c.strokeStyle = c.fillStyle = close >= o ? '#dc2626' : '#2563eb';
-                    c.beginPath(); c.moveTo(px + .7, y(Math.max(...group.map(row => row[2])))); c.lineTo(px + .7, y(Math.min(...group.map(row => row[3])))); c.stroke();
-                    c.fillRect(px, Math.min(y(o), y(close)), 1.5, Math.max(1, Math.abs(y(o) - y(close))));
+                    c.beginPath(); c.moveTo(px + width / 2, y(Math.max(...group.map(row => row[2])))); c.lineTo(px + width / 2, y(Math.min(...group.map(row => row[3])))); c.stroke();
+                    c.fillRect(px, Math.min(y(o), y(close)), width, Math.max(1, Math.abs(y(o) - y(close))));
                 }
-            });
+            }));
         } else empty(areas.price);
         // 체결강도: 100%가 늘 영역 가운데. 강도 축 선택이 숫자면 모든 종목이 같은 범위이고 넘는 부분은 그리지 않는다(영역에서 잘림. 세로선 값은 실제 값).
         // '자동'이면 종목마다 자료가 다 들어오게 연다.
@@ -179,7 +216,8 @@
         if (strong.length) {
             let gap = Number($('range').value);
             if ($('range').value === 'auto') {
-                let far = 0; for (const v of strong) far = Math.max(far, Math.abs(v - 100));
+                let far = 0;
+                data.forEach((part, i) => { for (const row of part?.strength || []) if (seen(i, row[0])) far = Math.max(far, Math.abs(row[1] - 100)); });
                 gap = Math.max(10, Math.ceil(far / 10) * 10);
             }
             const lo = 100 - gap, hi = 100 + gap, y = scaleY(areas.strength, [lo, hi]), base = y(100);
@@ -200,11 +238,12 @@
             label(100, base, '#0f172a'); label(hi, y(hi), '#dc2626'); label(lo, y(lo), '#2563eb');
         } else empty(areas.strength);
         // 종목수급: 0은 그리지 않고 선을 끊는다(종목 수급 카드와 같은 정책)
-        const flows = data.flatMap(part => part ? part.supply.flatMap(row => [row[1], row[2], row[3]]).filter(v => v != null) : []);
-        if (flows.length) {
+        const hasFlow = data.some(part => part?.supply.some(row => row[1] != null || row[2] != null || row[3] != null));
+        const flows = data.flatMap((part, i) => part ? part.supply.filter(row => seen(i, row[0])).flatMap(row => [row[1], row[2], row[3]]).filter(v => v != null) : []);
+        if (hasFlow) {
             const y = scaleY(areas.supply, range([...flows, 0]));
             baseline(y(0));
-            for (const [index, color] of [[1, '#e11d48'], [2, '#16a34a'], [3, '#7c3aed']]) data.forEach((part, i) => {
+            for (const [index, color] of FLOWS.map(([, color], k) => [k + 1, color])) clipped(areas.supply, () => data.forEach((part, i) => {
                 if (!part) return;
                 c.strokeStyle = color; c.lineWidth = 1.2; c.beginPath(); let on = false;
                 for (const row of part.supply) {
@@ -215,7 +254,7 @@
                     on = true;
                 }
                 c.stroke(); c.lineWidth = 1;
-            });
+            }));
         } else empty(areas.supply);
         tile.drawn = true;
     }
@@ -228,20 +267,41 @@
         const part = dataOf(code, overview.today), row = part?.price.rows.at(-1);
         return row ? won(row.at(-1)) : '—';
     }
+    const at = f => 'calc((100% - ' + AXIS + 'px) * ' + f + ')';
+    // 끌고 있는 구간은 모든 칸에 같이 표시한다
+    function showSelection() {
+        for (const tile of tiles.values()) {
+            const on = zoomDrag && Math.abs(zoomDrag.to - zoomDrag.from) > 0 && tile.visible;
+            tile.selection.style.display = on ? 'block' : 'none';
+            if (!on) continue;
+            tile.selection.style.left = at(Math.min(zoomDrag.from, zoomDrag.to));
+            tile.selection.style.width = at(Math.abs(zoomDrag.to - zoomDrag.from));
+            tile.selection.classList.toggle('back', zoomDrag.to < zoomDrag.from);
+        }
+    }
+    function setZoom(next) {
+        zoom = next;
+        for (const tile of tiles.values()) { tile.drawn = false; if (tile.visible) draw(tile); }
+        showHover(); stampText();
+    }
     // 마우스 세로선: 모든 칸의 같은 날짜 · 시각. 겹친 선만 옮기고 차트는 다시 그리지 않는다.
     function showHover() {
         for (const tile of tiles.values()) {
             if (!tile.visible) continue;
             if (!hover) { tile.cross.style.display = 'none'; tile.info.textContent = tile.idle; continue; }
-            const i = Math.min(days.length - 1, Math.floor(hover.f * days.length));
-            const m = OPEN + Math.round((hover.f * days.length - i) * SPAN);
+            const { i, m } = pointAt(positionAt(hover.f)), [from, to] = viewRange();
             tile.cross.style.display = 'block';
-            tile.cross.style.left = 'calc((100% - ' + AXIS + 'px) * ' + ((i + (m - OPEN) / SPAN) / days.length) + ')';
+            tile.cross.style.left = at(Math.max(0, Math.min(1, (i * SPAN + m - OPEN - from) / (to - from))));
             const part = dataOf(tile.code, days[i]), time = days[i].slice(5) + ' ' + hhmm(m);
             const priceRow = rowAt(part?.price.rows, m), strengthRow = rowAt(part?.strength, m), supplyRow = rowAt(part?.supply, m);
-            const texts = [priceRow ? won(priceRow.at(-1)) : null, strengthRow ? '강도 ' + strengthRow[1].toFixed(1) : null,
-                supplyRow ? '외 ' + qty(supplyRow[1]) + ' 기 ' + qty(supplyRow[2]) + ' 프 ' + qty(supplyRow[3]) : null].filter(Boolean);
-            tile.info.textContent = time + ' · ' + (texts.join(' · ') || '자료 없음');
+            // 체결강도 글자는 100 이상 빨강 · 미만 파랑, 수급 글자는 투자자별 색, 순서는 프 · 외 · 기
+            const colored = (text, color) => { const node = element('span', '', text); node.style.color = color; return node; };
+            const parts = [
+                priceRow ? [won(priceRow.at(-1))] : null,
+                strengthRow ? [colored('강도 ' + strengthRow[1].toFixed(1), strengthRow[1] >= 100 ? '#dc2626' : '#2563eb')] : null,
+                supplyRow ? [2, 0, 1].flatMap((k, order) => [order ? ' ' : '', colored(FLOWS[k][0] + ' ' + qty(supplyRow[k + 1]), FLOWS[k][1])]) : null
+            ].filter(Boolean);
+            tile.info.replaceChildren(time + ' · ', ...(parts.length ? parts.flatMap((part, k) => k ? [' · ', ...part] : part) : ['자료 없음']));
         }
     }
     const observer = new IntersectionObserver(entries => {
@@ -260,7 +320,7 @@
     const filterWord = () => $('filter').value.trim();
     function makeTile(stock) {
         const el = element('div', 'tile'), head = element('div', 'th'), info = element('div', 'info'), plot = element('div', 'plot');
-        const canvas = element('canvas'), cross = element('div', 'cross'), price = element('span', 'price');
+        const canvas = element('canvas'), cross = element('div', 'cross'), selection = element('div', 'selection'), price = element('span', 'price');
         el.dataset.code = stock.code;
         if (tab === 'reg') head.append(Object.assign(element('span', 'grip', '⠿'), { title: '끌어서 이동' }));
         else head.append(Object.assign(element('span', 'no', stock.no), { title: '순번' }));
@@ -282,11 +342,37 @@
             tail.append(element('span', 'badge', '대금 ' + rank(stock.turnover) + ' · 조회 ' + rank(stock.views)), ' ', element('span', 'badge', stock.registered ? '등록' : '미등록'));
             head.append(tail);
         }
-        plot.append(canvas, cross);
+        plot.append(canvas, selection, cross);
         el.append(head, info, plot);
-        const tile = { code: stock.code, stock, el, canvas, cross, info, price, idle: '', drawn: false, visible: false };
-        plot.addEventListener('mousemove', event => { const box = plot.getBoundingClientRect(); hover = { f: Math.max(0, Math.min(.99999, (event.clientX - box.left) / (box.width - AXIS))) }; showHover(); });
-        plot.addEventListener('mouseleave', () => { hover = null; showHover(); });
+        const tile = { code: stock.code, stock, el, canvas, cross, selection, info, price, idle: '', drawn: false, visible: false };
+        const fraction = event => { const box = plot.getBoundingClientRect(); return Math.max(0, Math.min(.99999, (event.clientX - box.left) / (box.width - AXIS))); };
+        plot.addEventListener('pointermove', event => {
+            hover = { f: fraction(event) }; showHover();
+            if (zoomDrag?.plot === plot) { zoomDrag.to = hover.f; showSelection(); }
+        });
+        plot.addEventListener('pointerleave', () => { if (!zoomDrag) { hover = null; showHover(); } });
+        // 끌어서 확대(오른쪽으로) · 전체 보기(왼쪽으로). 다른 차트 카드와 같은 방식이다.
+        plot.addEventListener('pointerdown', event => {
+            const box = plot.getBoundingClientRect();
+            if (event.button !== 0 || event.clientX - box.left > box.width - AXIS) return;
+            event.preventDefault();
+            zoomDrag = { plot, from: fraction(event), to: fraction(event), x: event.clientX };
+            plot.setPointerCapture(event.pointerId);
+        });
+        plot.addEventListener('pointerup', event => {
+            if (zoomDrag?.plot !== plot) return;
+            const done = zoomDrag, moved = event.clientX - done.x; done.to = fraction(event);
+            zoomDrag = null; showSelection();
+            if (Math.abs(moved) <= 8) return;
+            if (moved < 0) { setZoom(null); return; }
+            const total = days.length * SPAN, from = Math.floor(positionAt(done.from)), width = Math.max(MIN_ZOOM, Math.ceil(positionAt(done.to)) - from);
+            const start = Math.max(0, Math.min(from, total - width));
+            setZoom([start, Math.min(total, start + width)]);
+        });
+        const cancel = () => { if (zoomDrag?.plot === plot) { zoomDrag = null; showSelection(); } };
+        plot.addEventListener('pointercancel', cancel);
+        plot.addEventListener('lostpointercapture', cancel);
+        plot.addEventListener('dblclick', () => setZoom(null));
         if (tab === 'reg' && !filterWord()) {
             const grip = head.querySelector('.grip');
             grip.addEventListener('mousedown', () => { el.draggable = true; });
@@ -342,9 +428,21 @@
     }
     function build(stocks) {
         const y = scrollY;
-        observer.disconnect(); tiles.clear(); main.textContent = '';
-        if (!stocks.length) main.append(element('div', 'empty', filterWord() ? '거른 결과가 없습니다.' : tab === 'rank' ? '메인 화면이 받은 순위가 아직 없습니다. 메인 화면의 트레이딩 탭에서 순위를 조회하세요.' : '종목추가에 등록한 종목이 없습니다.'));
-        else if (tab === 'rank') { const grid = element('div', 'grid'); stocks.forEach(stock => grid.append(makeTile(stock))); main.append(grid); }
+        observer.disconnect(); tiles.clear(); main.textContent = ''; zoomDrag = null;
+        if (!stocks.length) main.append(element('div', 'empty', filterWord() ? '찾은 종목이 없습니다.' : tab === 'rank' ? '메인 화면이 받은 순위가 아직 없습니다. 메인 화면의 트레이딩 탭에서 순위를 조회하세요.' : '종목추가에 등록한 종목이 없습니다.'));
+        else if (tab === 'rank') {
+            const box = element('div', 'groups');
+            for (const kind of rankKinds()) {
+                const list = stocks.filter(stock => stock.list === kind);
+                const group = element('section', 'group'), title = element('h2'), grid = element('div', 'grid');
+                group.dataset.rank = kind; group.dataset.count = 99; group.style.setProperty('--c', RANKS[kind].color); // 순위 묶음은 늘 전체 폭
+                title.append(element('span', '', RANKS[kind].title), element('span', 'note', list.length ? list.length + '종목' : filterWord() ? '찾은 종목 없음' : '아직 받은 순위가 없습니다'));
+                list.forEach(stock => grid.append(makeTile(stock)));
+                group.append(title, grid);
+                box.append(group);
+            }
+            main.append(box);
+        }
         else {
             const box = element('div', 'groups');
             for (const { theme, list } of groupsOf(stocks)) {
@@ -369,7 +467,7 @@
     function paint() {
         if (!overview || dragging) return;
         const word = filterWord(), stocks = stocksOfTab().filter(stock => !word || (stock.name || '').includes(word) || (stock.theme || '').includes(word));
-        const key = JSON.stringify([tab, word, stocks.map(s => [s.code, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
+        const key = JSON.stringify([tab, word, tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
         const rebuild = key !== structureKey;
         if (rebuild && document.activeElement?.closest?.('.tile select')) return;
         if (rebuild) { structureKey = key; build(stocks); }
@@ -380,14 +478,20 @@
             if (!hover) tile.info.textContent = tile.idle;
         }
         showHover();
-        $('sortRank').hidden = tab !== 'rank';
-        $('hint').textContent = tab !== 'reg' ? '· 순번: 거래대금 순위, 이어서 조회순위에만 있는 종목(왼쪽에서 오른쪽, 위에서 아래)'
-            : word ? '· 거르는 중에는 이동할 수 없습니다' : '· ⠿를 끌어 순서 · 테마 이동';
+        $('sortRank').hidden = $('rankView').hidden = tab !== 'rank';
+        $('hint').textContent = tab !== 'reg' ? '· 순번: 그 목록의 순위(왼쪽에서 오른쪽, 위에서 아래)'
+            : word ? '· 찾는 중에는 이동할 수 없습니다' : '· ⠿를 끌어 순서 · 테마 이동';
         $('today').classList.toggle('on', days.length === 1);
         $('more').disabled = !overview.dates.some(day => day < days[0]);
+        stampText();
+    }
+    function stampText() {
+        if (!overview) return;
         const range = days.length === 1 ? '당일 ' + days[0] : days[0] + ' ~ ' + days.at(-1);
+        const label = u => { const { i, m } = pointAt(u); return (days.length > 1 ? days[i].slice(5) + ' ' : '') + hhmm(m); };
         $('stamp').textContent = (tab === 'rank' ? '순위 기준 대금 ' + stamp(overview.rank.turnoverAt) + ' · 조회 ' + stamp(overview.rank.viewsAt) + ' · ' : '')
-            + range + (overview.live ? ' · 1분마다 갱신' : ' · 자동 갱신 멈춤');
+            + range + (zoom ? ' · 확대 ' + label(zoom[0]) + '~' + label(zoom[1]) : '') + (overview.live ? ' · 1분마다 갱신' : ' · 자동 갱신 멈춤');
+        $('unzoom').hidden = !zoom;
     }
 
     // ---- 조작
@@ -396,11 +500,12 @@
         document.querySelectorAll('[data-tab]').forEach(other => other.classList.toggle('on', other === button));
         $('filter').value = ''; hover = null; scrollTo(0, 0); paint(); void reload('view');
     }));
-    $('today').addEventListener('click', () => { if (!overview) return; days = [overview.today]; paint(); void reload('view'); });
+    $('today').addEventListener('click', () => { if (!overview) return; days = [overview.today]; zoom = null; paint(); void reload('view'); });
+    $('unzoom').addEventListener('click', () => setZoom(null));
     $('more').addEventListener('click', () => {
         const older = overview?.dates.filter(day => day < days[0]).at(-1);
         if (!older) return;
-        days = [older, ...days]; paint(); toast('이전 거래일 ' + older + ' 을 붙였습니다'); void reload('view');
+        days = [older, ...days]; zoom = null; paint(); toast('이전 거래일 ' + older + ' 을 붙였습니다'); void reload('view');
     });
     $('refresh').addEventListener('click', () => void reload('full'));
     const redraw = () => { for (const tile of tiles.values()) { tile.drawn = false; if (tile.visible) draw(tile); } };
@@ -413,7 +518,13 @@
     }
     applyHeight();
     $('filter').addEventListener('input', paint);
-    $('sortRank').addEventListener('click', () => { rankOrder = []; paint(); });
+    $('sortRank').addEventListener('click', () => { rankOrder.turnover = []; rankOrder.views = []; paint(); });
+    const markView = () => document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('on', button.dataset.view === rankView));
+    document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
+        rankView = button.dataset.view; localStorage.setItem('multi-tracking-rankview', rankView);
+        markView(); hover = null; scrollTo(0, 0); paint(); void reload('view');
+    }));
+    markView();
     document.addEventListener('dragover', event => { if (!dragging) return; if (event.clientY < 120) scrollBy(0, -18); else if (event.clientY > innerHeight - 70) scrollBy(0, 18); });
     addEventListener('resize', () => { layout(); redraw(); });
     const topmost = $('topmost');

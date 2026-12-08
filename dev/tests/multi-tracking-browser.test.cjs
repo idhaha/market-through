@@ -110,7 +110,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
             };
             const dark = [51, 65, 85], red = [220, 38, 38], blue = [37, 99, 235], base = [100, 116, 139];
             return { priceLine: count(0, dark), priceRed: count(0, red), strengthRed: count(1, red), strengthBlue: count(1, blue), strengthBase: count(1, base),
-                foreign: count(2, [225, 29, 72]), institution: count(2, [22, 163, 74]), program: count(2, [124, 58, 237]), supplyBase: count(2, base) };
+                foreign: count(2, [225, 29, 72]), institution: count(2, [22, 163, 74]), program: count(2, [139, 92, 246]), supplyBase: count(2, base) };
         }, code);
         let painted = await paintOf('100001');
         assert.ok(painted.priceLine > 100 && painted.priceRed < 10, '오늘 가격은 선 ' + JSON.stringify(painted));
@@ -153,10 +153,63 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         const box = await page.locator('.tile[data-code="100001"] .plot').boundingBox();
         await page.mouse.move(box.x + (box.width - 36) * ((600 - 480) / 720), box.y + 20);
         const infos = await page.locator('.tile[data-code="100001"] .info, .tile[data-code="100002"] .info').allTextContents();
-        for (const text of infos) assert.match(text, /^12-08 10:00 · [\d,]+ · 강도 [\d.]+ · 외 /, text);
+        for (const text of infos) assert.match(text, /^12-08 10:00 · [\d,]+ · 강도 [\d.]+ · 프 [^·]+ 외 [^·]+ 기 /, text);
+        assert.deepEqual((await page.locator('.legend').textContent()).match(/프로그램|외국인|기관/g), ['프로그램', '외국인', '기관']);
+        // 숫자 글자색: 체결강도 100 이상 빨강 · 미만 파랑, 외국인 · 기관 · 프로그램은 종목 수급 카드 색
+        const inks = () => page.locator('.tile[data-code="100001"] .info span').evaluateAll(list => list.map(el => [el.textContent.split(' ')[0], el.textContent.split(' ')[1], getComputedStyle(el).color]));
+        const seenColors = new Set();
+        for (let minute = 580; minute <= 860; minute += 20) {
+            await page.mouse.move(box.x + (box.width - 36) * ((minute - 480) / 720), box.y + 20);
+            const [strong, ...flows] = await inks();
+            assert.equal(strong[2], Number(strong[1]) >= 100 ? 'rgb(220, 38, 38)' : 'rgb(37, 99, 235)', strong.join(' '));
+            seenColors.add(strong[2]);
+            assert.deepEqual(flows.map(f => [f[0], f[2]]), [['프', 'rgb(139, 92, 246)'], ['외', 'rgb(225, 29, 72)'], ['기', 'rgb(22, 163, 74)']]);
+        }
+        assert.equal(seenColors.size, 2, '100 위 · 아래를 모두 확인');
+        await page.mouse.move(box.x + (box.width - 36) * ((600 - 480) / 720), box.y + 20);
         const crosses = await page.locator('.cross').evaluateAll(list => list.filter(el => el.style.display === 'block').map(el => el.style.left));
         assert.ok(crosses.length >= 8 && new Set(crosses).size === 1, '보이는 칸 모두 같은 위치 ' + crosses.length);
         await shot(page, '2-crosshair');
+        await page.mouse.move(5, 5);
+
+        // 끌어서 확대(2026-12-08): 한 칸에서 오른쪽으로 끌면 모든 칸이 같은 구간, 왼쪽으로 끌면 전체
+        const plotOf = async code => page.locator(`.tile[data-code="${code}"] .plot`).boundingBox();
+        const xAt = (box, minute) => box.x + (box.width - 36) * ((minute - 480) / 720);
+        const drag = async (code, fromX, toX) => { const b = await plotOf(code); await page.mouse.move(fromX, b.y + 40); await page.mouse.down(); await page.mouse.move((fromX + toX) / 2, b.y + 40); await page.mouse.move(toX, b.y + 40); };
+        const middle = async code => { const b = await plotOf(code); await page.mouse.move(b.x + (b.width - 36) / 2, b.y + 40); return page.locator(`.tile[data-code="${code}"] .info`).textContent(); };
+        let b1 = await plotOf('100001');
+        await drag('100001', xAt(b1, 600), xAt(b1, 660));
+        const marked = await page.locator('.selection').evaluateAll(list => list.filter(el => el.style.display === 'block').length);
+        assert.ok(marked >= 8, '끄는 구간은 모든 칸에 표시 ' + marked);
+        await page.mouse.up();
+        assert.match(await page.textContent('#stamp'), /확대 (09:59|10:00)~(11:00|11:01)/);
+        assert.equal(await page.isVisible('#unzoom'), true);
+        for (const code of ['100001', '100002']) assert.match(await middle(code), /^12-08 10:(29|30|31) · /, code + ' 확대 구간의 가운데');
+        const axisInk = await page.locator('.tile[data-code="100001"] canvas').evaluate(canvas => {
+            const ratio = devicePixelRatio, data = canvas.getContext('2d').getImageData(Math.ceil((canvas.clientWidth - 33) * ratio), 0, Math.floor(30 * ratio), Math.floor((canvas.clientHeight - 12) / 3 * ratio)).data;
+            let n = 0; for (let i = 3; i < data.length; i += 4) if (data[i] > 100) n++; return n;
+        });
+        assert.equal(axisInk, 0, '확대한 가격선이 오른쪽 축 자리로 넘치지 않는다');
+        await shot(page, '5-zoom');
+        // 확대한 상태에서 다시 확대, 1분 갱신에도 유지
+        b1 = await plotOf('100002');
+        await drag('100002', b1.x + (b1.width - 36) * .25, b1.x + (b1.width - 36) * .5); await page.mouse.up();
+        assert.match(await middle('100001'), /^12-08 10:(2[1-4]) · /);
+        await page.evaluate(() => window.refreshNativeMultiTrackingCredentials('x'));
+        await page.waitForTimeout(800);
+        assert.match(await page.textContent('#stamp'), /확대/);
+        // 왼쪽으로 끌면 전체
+        b1 = await plotOf('100001');
+        await drag('100001', xAt(b1, 900), xAt(b1, 700)); await page.mouse.up();
+        assert.doesNotMatch(await page.textContent('#stamp'), /확대/);
+        assert.match(await middle('100001'), /^12-08 14:00 · /);
+        // 살짝 움직인 클릭은 무시, 전체 보기 단추
+        await drag('100001', xAt(b1, 700), xAt(b1, 700) + 4); await page.mouse.up();
+        assert.equal(await page.isVisible('#unzoom'), false);
+        await drag('100001', xAt(b1, 600), xAt(b1, 800)); await page.mouse.up();
+        await page.click('#unzoom');
+        assert.equal(await page.isVisible('#unzoom'), false);
+        await drag('100001', xAt(b1, 600), xAt(b1, 800)); await page.mouse.up();
         await page.mouse.move(5, 5);
 
         // 더 불러오기: 하루씩 앞에 붙고 지난날은 캔들, 더 없으면 비활성 · 당일로 복귀
@@ -170,6 +223,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.waitForTimeout(500);
         await shot(page, '3-three-days');
         await page.click('#today');
+        assert.equal(await page.isVisible('#unzoom'), false, '당일은 전체로');
         await page.waitForFunction(() => /당일 2026-12-08/.test(document.getElementById('stamp').textContent));
 
         // 1분 갱신(바뀐 분만): 파일에 줄이 늘면 값이 바뀐다
@@ -185,7 +239,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         fs.appendFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-08', '100002_AL.jsonl'), JSON.stringify(['p', '20261208143500', 120, 62345, 9]) + '\n');
         clock.t = at('2026-12-08T15:00:20');
         await page.click('[data-tab="rank"]');
-        await page.waitForFunction(() => /순위 기준/.test(document.getElementById('stamp').textContent) && document.querySelectorAll('.tile .no').length === 4);
+        await page.waitForFunction(() => /순위 기준/.test(document.getElementById('stamp').textContent) && document.querySelectorAll('.tile .no').length === 5);
         await page.waitForTimeout(800);
         await page.click('[data-tab="reg"]');
         await page.waitForFunction(() => document.querySelector('.tile[data-code="100002"] .price')?.textContent === '62,345', null, { timeout: 5000 });
@@ -225,19 +279,40 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
 
         // ---- 순위 탭: 순번 · 순위 표시 · 미등록
         await page.click('[data-tab="rank"]');
-        await page.waitForFunction(() => document.querySelectorAll('.tile .no').length === 4);
+        await page.waitForFunction(() => document.querySelectorAll('.tile .no').length === 5);
         await page.waitForTimeout(600);
-        const rows = () => page.locator('.tile').evaluateAll(list => list.map(el => [el.querySelector('.no').textContent, el.dataset.code, [...el.querySelectorAll('.badge')].map(b => b.textContent).join('/')]));
-        assert.deepEqual(await rows(), [['1', '100003', '대금 1위 · 조회 —/등록'], ['2', '999999', '대금 2위 · 조회 —/미등록'], ['3', '100001', '대금 3위 · 조회 1위/등록'], ['4', '100007', '대금 — · 조회 2위/등록']]);
+        const rows = () => page.locator('.tile').evaluateAll(list => list.map(el => [el.closest('.group').dataset.rank, el.querySelector('.no').textContent, el.dataset.code]));
+        const badges = code => page.locator(`.group[data-rank="turnover"] .tile[data-code="${code}"] .badge`).allTextContents();
+        // 두 순위를 섞지 않는다: 묶음이 나뉘고 순번은 그 목록의 순위, 겹치는 종목은 양쪽에
+        assert.deepEqual(await rows(), [['turnover', '1', '100003'], ['turnover', '2', '999999'], ['turnover', '3', '100001'], ['views', '1', '100001'], ['views', '2', '100007']]);
+        assert.deepEqual(await page.locator('.group h2 span:first-child').allTextContents(), ['거래대금 순위', '실시간 조회순위']);
+        assert.deepEqual(await badges('100001'), ['대금 3위 · 조회 1위', '등록']);
+        assert.deepEqual(await badges('999999'), ['대금 2위 · 조회 —', '미등록']);
         assert.equal(await page.locator('.tile[data-code="999999"] .info').textContent(), '미등록 · 저장 자료 없음');
+        await page.click('[data-view="views"]');
+        assert.deepEqual(await rows(), [['views', '1', '100001'], ['views', '2', '100007']]);
+        await page.click('[data-view="turnover"]');
+        assert.deepEqual((await rows()).map(r => r[2]), ['100003', '999999', '100001']);
+        await page.reload();
+        await page.click('[data-tab="rank"]');
+        await page.waitForFunction(() => document.querySelectorAll('.tile .no').length === 3);
+        assert.equal(await page.getAttribute('[data-view="turnover"]', 'class'), 'on', '선택은 이 PC에 남는다');
+        await page.click('[data-view="all"]');
+        await page.waitForFunction(() => document.querySelectorAll('.tile .no').length === 5);
+        await page.waitForTimeout(600);
         await shot(page, '4-rank');
         // 순위가 바뀌어도 칸은 제자리, 순번만 바뀐다. 순위순 정렬로 다시 맞춘다.
         tracking.setRank('turnover', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_cd: '100003', stk_nm: '시험종목3' }, { stk_cd: '100008', stk_nm: '시험종목8' }]);
         await page.click('#refresh');
         await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100008"]'));
-        assert.deepEqual((await rows()).map(r => [r[0], r[1]]), [['2', '100003'], ['1', '100001'], ['4', '100007'], ['3', '100008']]);
+        assert.deepEqual((await rows()).map(r => [r[1], r[2]]), [['2', '100003'], ['1', '100001'], ['3', '100008'], ['1', '100001'], ['2', '100007']]);
         await page.click('#sortRank');
-        assert.deepEqual((await rows()).map(r => r[0]), ['1', '2', '3', '4']);
+        assert.deepEqual((await rows()).map(r => r[1]), ['1', '2', '3', '1', '2']);
+        await page.click('[data-tab="reg"]');
+        assert.equal(await page.isVisible('#rankView'), false, '등록 탭에는 순위 보기 선택이 없다');
+        assert.equal(await page.getAttribute('#filter', 'placeholder'), '테마 · 종목 찾기');
+        await page.click('[data-tab="rank"]');
+        await page.waitForTimeout(1000); // 탭 전환 조회가 끝난 뒤에 다음 확인
 
         // ---- 장중에 숨겨 두고 마감 뒤에 다시 보면 1분 주기를 기다리지 않고 바로 읽는다(2026-12-08)
         const hide = value => page.evaluate(value => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => value }); document.dispatchEvent(new Event('visibilitychange')); }, value);
