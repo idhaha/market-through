@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>멀티 트래킹</title>
 <link rel="stylesheet" href="multi-tracking.css?v=20261208_axis">
-<script src="multi-tracking.js?v=20261208_clip" defer></script>
+<script src="multi-tracking.js?v=20261208_auto" defer></script>
 </head>
 <body>
 <header>
@@ -20,7 +20,7 @@
     <span class="gap"></span>
     <label>열 <select id="cols"><option>3</option><option selected>4</option><option>5</option><option>6</option></select></label>
     <label>높이 <select id="height"><option value="222">작게</option><option value="312" selected>보통</option><option value="420">크게</option><option value="540">아주 크게</option></select></label>
-    <label title="모든 종목이 같은 세로축을 씁니다. 범위를 넘는 부분은 그리지 않습니다.">강도 축 <select id="range"><option value="30">70~130%</option><option value="50" selected>50~150%</option><option value="100">0~200%</option></select></label>
+    <label title="범위를 고르면 모든 종목이 같은 세로축을 쓰고 넘는 부분은 그리지 않습니다. 자동은 종목마다 값이 다 보이게 맞춥니다.">강도 축 <select id="range"><option value="30">70~130%</option><option value="50" selected>50~150%</option><option value="100">0~200%</option><option value="auto">자동(종목별)</option></select></label>
     <input id="filter" placeholder="테마 · 종목 거르기" autocomplete="off">
     <button type="button" id="sortRank" hidden>순위순 정렬</button>
     <span class="sp"></span>

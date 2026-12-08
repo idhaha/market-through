@@ -173,10 +173,16 @@
                 }
             });
         } else empty(areas.price);
-        // 체결강도: 모든 종목이 같은 세로축(강도 축 선택), 100%가 늘 영역 가운데. 범위를 넘는 부분은 그리지 않는다(영역에서 잘림. 세로선 값은 실제 값).
+        // 체결강도: 100%가 늘 영역 가운데. 강도 축 선택이 숫자면 모든 종목이 같은 범위이고 넘는 부분은 그리지 않는다(영역에서 잘림. 세로선 값은 실제 값).
+        // '자동'이면 종목마다 자료가 다 들어오게 연다.
         const strong = data.flatMap(part => part ? part.strength.map(row => row[1]) : []);
         if (strong.length) {
-            const gap = Number($('range').value), lo = 100 - gap, hi = 100 + gap, y = scaleY(areas.strength, [lo, hi]), base = y(100);
+            let gap = Number($('range').value);
+            if ($('range').value === 'auto') {
+                let far = 0; for (const v of strong) far = Math.max(far, Math.abs(v - 100));
+                gap = Math.max(10, Math.ceil(far / 10) * 10);
+            }
+            const lo = 100 - gap, hi = 100 + gap, y = scaleY(areas.strength, [lo, hi]), base = y(100);
             const [top, height] = areas.strength;
             for (const [from, to, color, fill] of [[top - 1, base, '#dc2626', 'rgba(220,38,38,.18)'], [base, top + height + 1, '#2563eb', 'rgba(37,99,235,.18)']]) {
                 c.save(); c.beginPath(); c.rect(0, from, pw, to - from); c.clip();

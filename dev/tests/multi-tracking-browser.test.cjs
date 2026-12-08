@@ -136,6 +136,10 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         assert.equal(edge, 0, '범위를 넘은 구간(600%)은 끝선에도 선을 긋지 않는다');
         await page.selectOption('#range', '100');
         assert.deepEqual(await axisLabels(), ['100%,200%,0%']);
+        // 자동: 예전처럼 종목마다 자료에 맞춰 연다(100%는 가운데)
+        await page.selectOption('#range', 'auto', { timeout: 3000 });
+        const auto = await axisLabels();
+        assert.ok(auto.length >= 2 && auto.includes('100%,600%,-400%') && auto.includes('100%,140%,60%'), JSON.stringify(auto));
         await page.selectOption('#range', '50');
         // 높이 선택: 모든 칸이 함께 바뀌고 차트를 다시 그린다
         const plotHeights = () => page.locator('.plot').evaluateAll(list => [...new Set(list.map(el => el.clientHeight))]);
