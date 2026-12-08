@@ -319,6 +319,8 @@
             clearData(); draw(); void load();
         }
         document.addEventListener('rank-concentration-selection', event => select(event.detail?.stock));
+        // 저장된 선택(이 브라우저 · 서버 화면 설정)을 쏠림율 카드가 되살린 경우(2026-12-08).
+        document.addEventListener('rank-concentration-shown', event => select(event.detail?.stock));
         const initial = (window.getCombinedRankChartState || window.getRankChartState)?.()?.selection; if (initial) select(initial);
         if (typeof window.rankMainCandleOpen === 'boolean') window.applyRankStrengthCandleOpen(window.rankMainCandleOpen);
         resize();

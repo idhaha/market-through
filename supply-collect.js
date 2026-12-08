@@ -1,8 +1,8 @@
 'use strict';
 // 등록 종목(최대 80)의 쏠림율 원본(키움 1분봉)과 체결강도 분봉을 화면을 열지 않아도 날마다 저장한다
 // (2026-12-07 사용자 요청, docs/STOCK_SUPPLY_ROTATION_POLICY.md). 저장 기한은 supply-prune.js가 종목수급과 같게 정리한다.
-// - 쏠림율: 계산값은 저장하지 않고 원본만 둔다. 00:10~07:50에 직전 거래일의 종목(<code>_AL) · 업종 지수 1분봉을 받는다
-//   (키움 저장소는 끝난 날만 저장한다).
+// - 쏠림율: 계산값은 저장하지 않고 원본만 둔다. 00:10~07:50에 보관 기간(7거래일) 안의 지난날 종목(<code>_AL) · 업종 지수 1분봉을
+//   새 날부터 받는다(키움 저장소는 끝난 날만 저장한다). 2026-12-08 전에는 직전 거래일만 받아 새로 등록한 종목의 지난날이 비었다.
 // - 체결강도: 키움 ka10046이 가장 최근 거래일의 분 자료만 주므로 그날 밤 20:05~다음 거래일 08:00에 채운다.
 //   휴장일에는 낮에도 이어 받는다. 80종목 × 약 12건(ka10046 연속조회 + ka10047 날짜 확인) = 약 1,000건, 1초 간격이다.
 // - 이미 있는 파일은 건너뛰므로 서버가 다시 시작해도 남은 종목부터 이어 받는다. 계속 저장 종목을 먼저 받는다.
@@ -10,6 +10,7 @@ const kst = t => new Date(t + 9 * 3600000);
 const dayKey = t => kst(t).toISOString().slice(0, 10);
 const minuteOfDay = t => kst(t).getUTCHours() * 60 + kst(t).getUTCMinutes();
 const weekend = day => [0, 6].includes(new Date(day + 'T00:00:00Z').getUTCDay());
+const { retentionStart } = require('./supply-prune');
 const MAX_ATTEMPTS = 3;                 // 키움 분봉: 지난날을 다시 받을 수 있어 그날 밤은 세 번까지만
 const STRENGTH_RETRY_MS = 10 * 60000;   // 체결강도: 그날 밤을 놓치면 못 받으므로 횟수 제한 없이 10분 뒤 다시
 
@@ -25,6 +26,18 @@ function createSupplyCollector({ stocks, strength, candles, openDate, now = Date
             if (open === true || open !== false && !weekend(day)) return day;
         }
         return null;
+    }
+    // 받을 지난날(새 날부터): 정리(supply-prune.js)가 남기는 범위와 같다. 달력을 몰라 범위를 못 정하면 직전 거래일만.
+    function candleDays() {
+        const today = dayKey(now()), start = retentionStart({ today, openDate }), previous = previousTradingDay();
+        const out = previous ? [previous] : [];
+        if (!start) return out;
+        for (let i = 1; i <= 30; i++) {
+            const day = dayKey(now() - i * 86400000);
+            if (day < start) break;
+            if (openDate(day) === true && !out.includes(day)) out.push(day);
+        }
+        return out;
     }
     const ordered = () => [...stocks()].sort((a, b) => Number(!!b.keep) - Number(!!a.keep));
 
@@ -62,8 +75,10 @@ function createSupplyCollector({ stocks, strength, candles, openDate, now = Date
     function tick() {
         const jobs = [];
         if (candleWindow()) {
-            const day = previousTradingDay();
-            if (day) jobs.push(once('candles', () => pass('candles', '쏠림율 분봉', day.replaceAll('-', ''), candleWindow, candles)));
+            const days = candleDays();
+            if (days.length) jobs.push(once('candles', async () => {
+                for (const day of days) { if (!candleWindow()) break; await pass('candles', '쏠림율 분봉', day.replaceAll('-', ''), candleWindow, candles); }
+            }));
         }
         if (strengthWindow()) {
             const day = strength.sessionDay();

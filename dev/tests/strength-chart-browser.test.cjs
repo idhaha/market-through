@@ -133,6 +133,22 @@ const fs = require('fs'), assert = require('node:assert/strict'), { chromium } =
         assert.ok(requests.some(r => r.includes('mode=minute') && !r.includes('cursor=')), '당일 버튼은 오늘 분봉을 다시 받는다');
         assert.match(await panel.locator('.rank-adr-status').textContent(), /2026-12-07 ~ 2026-12-07/);
         if (process.env.STRENGTH_SHOT) await page.locator('.rank-chart-row').screenshot({ path: process.env.STRENGTH_SHOT });
+        // 2026-12-08: 다시 열면 쏠림율 카드와 같은 종목으로 시작한다(실제 화면처럼 체결강도 스크립트가 쏠림율 카드 초기화보다 먼저 돈다).
+        const reopen = async () => {
+            await page.reload();
+            for (const f of ['rank-chart-axis.js', 'day-ma.js', 'rank-supply-guide.js', 'concentration-chart.js', 'rank-turnover-chart.js', 'rank-strength-chart.js']) await page.addScriptTag({ path: 'public/' + f });
+            await page.evaluate(() => document.dispatchEvent(new Event('DOMContentLoaded')));
+            await page.waitForTimeout(500);
+        };
+        requests.length = 0; await reopen();
+        assert.match(await panel.locator('.strength-stock').textContent(), /삼성전자 \(005930\)/, '이 브라우저에 남은 쏠림율 선택으로 시작한다');
+        assert.ok(requests.some(r => r.includes('code=005930')), '그 종목을 바로 조회한다');
+        // 서버에 저장된 화면 설정이 선택을 나중에 되살려도(이 브라우저에는 없음) 따라간다
+        await page.evaluate(() => localStorage.clear()); await reopen();
+        assert.match(await panel.locator('.strength-stock').textContent(), /선택 대기/, '쏠림율 카드에 종목이 없으면 함께 비어 있다');
+        await page.evaluate(() => window.applyConcentrationDisplaySettings({ selection: { code: '000660', name: 'SK하이닉스' } }));
+        await page.waitForTimeout(500);
+        assert.match(await panel.locator('.strength-stock').textContent(), /SK하이닉스 \(000660\)/);
         assert.deepEqual(errors, []);
         console.log('PASS 체결강도 카드: 선택 따라가기 · 일/분 · 자동 갱신 · 호버 · 더 불러오기 · 캔들');
     } finally { await browser.close(); }

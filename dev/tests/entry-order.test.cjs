@@ -19,7 +19,10 @@ function build({ start = '08:50:00', gate = true, hold = null, io = '현금매�
         if (a === 'ka10001' && k.nx && String(body.stk_cd).endsWith('_NX')) return r({ stk_nm: '삼성전자', cur_prc: '+' + (k.nx.open || k.base), trde_qty: String(k.nx.volume), base_pric: String(k.base), open_pric: k.nx.open ? '+' + k.nx.open : '0', upl_pric: '+' + k.upper, lst_pric: '-' + k.lower });
         if (a === 'ka10001') return r({ stk_nm: '삼성전자', cur_prc: '+' + k.price, trde_qty: '100', base_pric: String(k.base), open_pric: k.open ? '+' + k.open : '0', upl_pric: '+' + k.upper, lst_pric: '-' + k.lower });
         if (a === 'kt10000' || a === 'kt10006') { (a === 'kt10006' ? (k.credOrders = k.credOrders || []) : k.orders).push(body); const o = String(++k.seq).padStart(7, '0'); const q = +body.ord_qty, p = +body.ord_uv; k.book = { o, q, p }; const h = k.hold || { qty: 0, avg: 0 }; k.hold = { qty: h.qty + q, avg: Math.round((h.qty * h.avg + q * p) / (h.qty + q)), credit: a === 'kt10006' || h.credit }; return r({ ord_no: o }); }
+        // k.script: 미체결 조회 응답을 차례로 흉내(open 살아 있음 · fail 조회 실패 · empty 빈 목록). 다 쓰면 체결.
+        if (a === 'ka10075' && k.script?.length) { const step = k.script.shift(); if (step === 'fail') return { status: 200, data: { return_code: 7, return_msg: '서비스를 처리하는 중에 오류가 발생했습니다[1631]' } }; return r({ oso: step === 'open' ? [{ ord_no: k.book.o, oso_qty: String(k.book.q), io_tp_nm: '+매수' }] : [] }); }
         if (a === 'ka10075') return r({ oso: [] });
+        if (a === 'kt00009' && k.script?.length) return r({ acnt_ord_cntr_prst_array: [{ ord_no: k.book.o, cntr_qty: '0', cntr_uv: '0', io_tp_nm: k.io, crd_deal_tp: k.crd }] });
         if (a === 'kt00009') return r({ acnt_ord_cntr_prst_array: k.book ? [{ ord_no: k.book.o, cntr_qty: String(k.book.q), cntr_uv: String(k.book.p), io_tp_nm: k.io, crd_deal_tp: k.crd }] : [] });
         if (a === 'kt10003' || a === 'kt10009') { k.cancelled = (k.cancelled || 0) + 1; return r({ ord_no: '0000999' }); }
         return r({});
@@ -213,6 +216,14 @@ const settle = async (svc, id, want) => { for (let i = 0; i < 400; i++) { const 
         k.nx = { blank: true }; clock.t = T('08:00:03'); await svc.step();
         k.nx = { open: 71000, volume: 5000 }; clock.t = T('08:00:04'); await svc.step(); await new Promise(r => setTimeout(r, 30));
         assert.deepEqual([k.orders.length, svc._state().entries[0].status], [0, '진입 대기'], '08:00 뒤 빈 응답 뒤에도 같다');
+    }
+    // 13-7) 살아 있는 주문: 미체결 조회가 실패하거나 한 번 비어 와도 '없어졌다'고 끝내지 않는다(2026-12-08 실계좌 0043763)
+    {
+        const { clock, k, svc } = build(); const e = await svc.create(entryInput());
+        clock.t = T('08:59:50'); await svc.step(); k.script = ['open', 'open', 'fail', 'fail', 'empty', 'open', 'open']; k.open = 73000; clock.t = T('09:00:10'); await svc.step();
+        const done = await settle(svc, e.id, ['체결완료', '실패', '확인 필요']);
+        assert.deepEqual([done.status, k.orders.length], ['체결완료', 1]);
+        assert.ok(!done.log.some(l => /미체결 수량이 없어졌습니다/.test(l.text)), '살아 있는 주문을 없어졌다고 하지 않는다');
     }
     // 14) 수능일처럼 장이 10시에 열리는 날: 시가가 10:30까지 안 나와도 기다렸다가 10:00에 나오면 진입, 10:30까지 안 나오면 그날 종료
     {

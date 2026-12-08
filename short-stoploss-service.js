@@ -454,6 +454,11 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
     // SOR 대주상환은 11/20 실계좌로 접수 · 취소 · 체결을 확인했다(outputs/kiwoom-short-cover-20261120). 단일가 · NXT 시간대는 그대로.
     // 16:00~20:00 애프터마켓도 같은 규칙(2026-11-24 SOR 접수 확인, 실제로 간 거래소는 체결 전이라 미확인)
     const orderExFor = (seg, w) => seg.dual && w.nxt ? 'SOR' : seg.ex;
+    // 두 조회가 모두 성공해야 미체결 · 체결 수량을 믿는다. 한쪽만 성공해도 믿으면 살아 있는 주문이 미체결 0으로 읽혀
+    // '없어졌다'고 끝내거나 마감 뒤 다시 주문할 수 있었다(2026-12-08 실계좌 진입 주문 0043763).
+    const answered = (r, key) => Array.isArray(r?.[key]) && !(r.return_code != null && Number(r.return_code) !== 0);
+    // 성공 응답이 빈 목록이어도 연속 두 번 확인한 뒤에 없어진 것으로 본다.
+    const confirmedGone = (o, s) => { o.zeroSeen = s.open === 0 ? (o.zeroSeen || 0) + 1 : 0; return o.zeroSeen >= 2; };
     async function orderState(code, ex, ordNos, buy = false) {
         // 미체결 조회 거래소: KRX 1 · NXT 2 · 전체 0(SOR 주문은 전체로 봐야 보인다, 11/20 시험)
         const oso = await call('acnt', 'ka10075', { all_stk_tp: '1', trde_tp: buy ? '2' : spot ? '1' : '2', stk_cd: code, stex_tp: ex === 'NXT' ? '2' : ex === 'SOR' ? '0' : '1' });
@@ -461,7 +466,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         const set = new Set(ordNos), open = (oso.oso || []).filter(r => set.has(r.ord_no));
         const rows = (prst.acnt_ord_cntr_prst_array || []).filter(r => set.has(r.ord_no));
         return { open: open.reduce((s, r) => s + abs(r.oso_qty), 0), filled: rows.reduce((s, r) => s + abs(r.cntr_qty), 0),
-            io: [...open.map(r => r.io_tp_nm), ...rows.map(r => (r.io_tp_nm || '') + '/' + (r.crd_deal_tp || ''))], prices: rows.map(r => abs(r.cntr_uv)).filter(Boolean), ok: !!oso.oso || !!prst.acnt_ord_cntr_prst_array };
+            io: [...open.map(r => r.io_tp_nm), ...rows.map(r => (r.io_tp_nm || '') + '/' + (r.crd_deal_tp || ''))], prices: rows.map(r => abs(r.cntr_uv)).filter(Boolean), ok: answered(oso, 'oso') && answered(prst, 'acnt_ord_cntr_prst_array') };
     }
     // 취소 · 정정: 신용 주문(대주상환 · 융자 매도)은 kt10009 · kt10008, 현금 매도는 kt10003 · kt10002
     async function cancelOrder(code, ex, ordNo, credit = !spot) { return call(credit ? 'crdordr' : 'ordr', credit ? 'kt10009' : 'kt10003', { dmst_stex_tp: ex, orig_ord_no: ordNo, stk_cd: code, cncl_qty: '0' }, { order: true }); }
@@ -586,7 +591,9 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
                 if (s.filled > o.filled) { event(w, '체결', `${o.ex} ${s.filled}/${o.qty}주 체결${s.prices.length ? ' · ' + s.prices.map(p => p.toLocaleString('ko-KR')).join(', ') : ''} · 조회`); o.filled = s.filled; o.fillPrices = s.prices; }
                 if (o.filled >= o.qty) { o.state = '체결'; continue; }
                 const seg = segmentAt(now(), openDate);
-                if (s.open === 0) {
+                const gone = confirmedGone(o, s);
+                if (s.open === 0 && !gone) { pending = true; continue; }
+                if (gone) {
                     // 정규장 · 종가 단일가 주문이 15:30 마감으로 없어지면: NXT 종목은 15:30부터 NXT로(15:30~15:40은 미리 접수),
                     // NXT 비대상은 KRX 애프터마켓이 열리는 16:00까지 기다렸다가 KRX로 다시 낸다(2026-11-24)
                     const afterClose = seg && ['NXT_SINGLE', 'NXT_AFTER', 'AFTER'].includes(seg.id);
@@ -905,7 +912,9 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
                 if (!s.ok) { pending = true; continue; }
                 if (s.filled > o.filled) { event(e, '체결', `${o.ex} ${s.filled}/${o.qty}주 체결${s.prices.length ? ' · ' + s.prices.map(p => p.toLocaleString('ko-KR')).join(', ') : ''} · 조회`); o.filled = s.filled; o.fillPrices = s.prices; }
                 if (o.filled >= o.qty) { o.state = '체결'; continue; }
-                if (s.open === 0) { o.state = '끝'; event(e, '결과', `${o.ex} 미체결 수량이 없어졌습니다(체결 ${o.filled}/${o.qty}주). 거래소 마감 · 거부 · 직접 취소 여부를 확인하세요.`); continue; }
+                const gone = confirmedGone(o, s);
+                if (s.open === 0 && !gone) { pending = true; continue; }
+                if (gone) { o.state = '끝'; event(e, '결과', `${o.ex} 미체결 수량이 없어졌습니다(체결 ${o.filled}/${o.qty}주). 거래소 마감 · 거부 · 직접 취소 여부를 확인하세요.`); continue; }
                 const { day, minutes } = kstParts(now());
                 if (day > e.until || day === e.until && minutes >= 1200) {
                     const c = await cancelOrder(e.code, o.ex, o.ordNos[o.ordNos.length - 1], !!e.credit).catch(x => ({ error: String(x.message || x) }));

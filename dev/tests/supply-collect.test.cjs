@@ -34,9 +34,14 @@ test('밤 20:05부터 그날 체결강도를 계속 저장 종목부터 받고 �
     assert.deepEqual(calls, [['strength', '222222', '2026-12-07'], ['strength', '111111', '2026-12-07']]);
 });
 
-test('새벽에는 직전 거래일 분봉과 체결강도를, 주말 낮에는 금요일 체결강도를 받는다', async () => {
+test('새벽에는 보관 기간(7거래일) 지난날 분봉과 직전 거래일 체결강도를, 주말 낮에는 금요일 체결강도를 받는다', async () => {
     const dawn = make('2026-12-08T00:30:00'); await dawn.collector.tick();
-    assert.deepEqual(dawn.calls.filter(c => c[0] === 'candles').map(c => c[2]), ['20261207', '20261207']);
+    // 12/8 새벽: 12/8을 포함한 7거래일의 지난날 6일을 새 날부터(2026-12-08 사용자 요청: 지난 7일 쏠림율)
+    const days = ['20261207', '20261204', '20261203', '20261202', '20261201', '20261130'];
+    assert.deepEqual(dawn.calls.filter(c => c[0] === 'candles').map(c => c[2]), days.flatMap(day => [day, day]));
+    assert.deepEqual(dawn.calls.filter(c => c[0] === 'candles').slice(0, 2).map(c => c[1]), ['222222', '111111'], '계속 저장 종목 먼저');
+    const unknown = make('2026-12-08T00:30:00', { openDate: day => day === '2026-12-07' ? true : null }); await unknown.collector.tick();
+    assert.deepEqual([...new Set(unknown.calls.filter(c => c[0] === 'candles').map(c => c[2]))], ['20261207'], '달력을 모르면 직전 거래일만');
     assert.deepEqual(dawn.calls.filter(c => c[0] === 'strength').map(c => c[2]), ['2026-12-07', '2026-12-07']);
     const saturday = make('2026-12-05T13:00:00'); await saturday.collector.tick();
     assert.deepEqual(saturday.calls.map(c => [c[0], c[2]]), [['strength', '2026-12-04'], ['strength', '2026-12-04']]);
@@ -60,7 +65,7 @@ test('키움 분봉 실패는 세 번까지만 다시 하고, 중간에 중단�
     let count = 0;
     const failing = make('2026-12-08T00:30:00', { stocks: () => [{ code: '111111' }], candles: async () => { count++; return 'failed'; } });
     for (let i = 0; i < 6; i++) await failing.collector.tick();
-    assert.equal(count, 3);
+    assert.equal(count, 18, '날마다 세 번(보관 기간 지난날 6일)');
     const seen = [];
     const aborted = make('2026-12-07T21:00:00', { strength: { sessionDay: () => '2026-12-07', collect: async code => { seen.push(code); return seen.length === 1 ? 'aborted' : 'saved'; } } });
     await aborted.collector.tick(); assert.deepEqual(seen, ['222222']);
