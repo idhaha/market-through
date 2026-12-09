@@ -90,12 +90,13 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         page.on('pageerror', error => errors.push(error.message));
         page.on('console', message => { if (message.type() === 'error' && !/favicon|409|Failed to load resource/.test(message.text())) errors.push(message.text()); });
         await page.goto(base + '/multi-tracking.html#token=' + launch);
-        await page.waitForFunction(() => document.querySelectorAll('.tile').length === 25 && /1분마다/.test(document.getElementById('stamp').textContent));
+        await page.waitForFunction(() => document.querySelectorAll('.tile').length === 25 && /갱신 중/.test(document.getElementById('main').dataset.state));
         assert.equal(new URL(page.url()).hash, '', '주소의 토큰은 지운다');
         assert.equal(await page.isVisible('#message'), false, await page.textContent('#message'));
         assert.deepEqual(await page.locator('.group h2 span:first-child').allTextContents(), ['반도체', '2차전지', '조선', '테마 없음']);
         const colors = await page.locator('.group').evaluateAll(list => list.map(el => getComputedStyle(el).borderTopColor));
         assert.equal(new Set(colors).size, 4, '테마마다 다른 테두리 색');
+        const reloadAll = () => page.evaluate(() => window.refreshNativeMultiTrackingCredentials('x')); // 앱에서 버튼을 다시 누른 것과 같은 전체 다시 읽기
         const dataCalls = () => requests.filter(r => r.path === '/multi-tracking/data');
         assert.deepEqual(dataCalls().map(r => r.query.codes.split(',').length), [20, 5], '20종목씩');
 
@@ -182,8 +183,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         const marked = await page.locator('.selection').evaluateAll(list => list.filter(el => el.style.display === 'block').length);
         assert.ok(marked >= 8, '끄는 구간은 모든 칸에 표시 ' + marked);
         await page.mouse.up();
-        assert.match(await page.textContent('#stamp'), /확대 (09:59|10:00)~(11:00|11:01)/);
-        assert.equal(await page.isVisible('#unzoom'), true);
+        assert.match(await page.getAttribute('#main', 'data-state'), /확대 (09:59|10:00)~(11:00|11:01)/);
         for (const code of ['100001', '100002']) assert.match(await middle(code), /^12-08 10:(29|30|31) · /, code + ' 확대 구간의 가운데');
         const axisInk = await page.locator('.tile[data-code="100001"] canvas').evaluate(canvas => {
             const ratio = devicePixelRatio, data = canvas.getContext('2d').getImageData(Math.ceil((canvas.clientWidth - 33) * ratio), 0, Math.floor(30 * ratio), Math.floor((canvas.clientHeight - 12) / 3 * ratio)).data;
@@ -197,34 +197,87 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         assert.match(await middle('100001'), /^12-08 10:(2[1-4]) · /);
         await page.evaluate(() => window.refreshNativeMultiTrackingCredentials('x'));
         await page.waitForTimeout(800);
-        assert.match(await page.textContent('#stamp'), /확대/);
+        assert.match(await page.getAttribute('#main', 'data-state'), /확대/);
         // 왼쪽으로 끌면 전체
         b1 = await plotOf('100001');
         await drag('100001', xAt(b1, 900), xAt(b1, 700)); await page.mouse.up();
-        assert.doesNotMatch(await page.textContent('#stamp'), /확대/);
+        assert.doesNotMatch(await page.getAttribute('#main', 'data-state'), /확대/);
         assert.match(await middle('100001'), /^12-08 14:00 · /);
-        // 살짝 움직인 클릭은 무시, 전체 보기 단추
+        // 살짝 움직인 클릭은 무시, 두 번 누르면 전체(전체 보기 단추는 없다)
+        assert.equal(await page.locator('#unzoom').count(), 0);
         await drag('100001', xAt(b1, 700), xAt(b1, 700) + 4); await page.mouse.up();
-        assert.equal(await page.isVisible('#unzoom'), false);
+        assert.doesNotMatch(await page.getAttribute('#main', 'data-state'), /확대/);
         await drag('100001', xAt(b1, 600), xAt(b1, 800)); await page.mouse.up();
-        await page.click('#unzoom');
-        assert.equal(await page.isVisible('#unzoom'), false);
+        assert.match(await page.getAttribute('#main', 'data-state'), /확대/);
+        await page.mouse.dblclick(xAt(b1, 700), b1.y + 40);
+        assert.doesNotMatch(await page.getAttribute('#main', 'data-state'), /확대/);
         await drag('100001', xAt(b1, 600), xAt(b1, 800)); await page.mouse.up();
         await page.mouse.move(5, 5);
 
+        // ---- 체결강도 범위: 가장 최근 값으로 종목을 거른다(2026-12-09)
+        assert.deepEqual(await page.locator('#strong option').allTextContents(), ['전체', ...[100, 90, 80, 70, 60, 50].map(n => `+${n} 이상`), ...[100, 90, 80, 70, 60, 50].map(n => `+${n} 이하`)]);
+        const shownCodes = () => page.locator('.tile').evaluateAll(list => list.map(el => el.dataset.code).sort());
+        const lastValue = code => strength.stored(code, '2026-12-08').at(-1)?.value;
+        const expected = test => stocks.map(s => s.code).filter(code => lastValue(code) != null && test(lastValue(code))).sort();
+        for (const [value, test] of [['ge100', v => v >= 100], ['ge90', v => v >= 90], ['le100', v => v <= 100], ['le80', v => v <= 80]]) {
+            await page.selectOption('#strong', value);
+            assert.ok(expected(test).length > 0 && expected(test).length < 24, value + ' 시험 자료');
+            assert.deepEqual(await shownCodes(), expected(test), value);
+        }
+        assert.match(await page.textContent('#hint'), /이동할 수 없습니다/);
+        await page.selectOption('#strong', 'le50');
+        assert.equal(await page.locator('.empty').textContent(), '체결강도 조건에 맞는 종목이 없습니다.');
+        // 값이 바뀌면 다음 갱신 때 목록도 바뀐다
+        const low = path.join(root, 'kiwoom-strength-live', '2026-12-08', '100002_AL.jsonl'), original = fs.readFileSync(low, 'utf8');
+        fs.appendFileSync(low, JSON.stringify(['p', '20261208143000', 45, 50000, 9]) + '\n');
+        await reloadAll();
+        await page.waitForFunction(() => document.querySelectorAll('.tile').length === 1 && document.querySelector('.tile').dataset.code === '100002', null, { timeout: 5000 });
+        fs.writeFileSync(low, original);
+        await reloadAll();
+        await page.waitForFunction(() => !document.querySelector('.tile'), null, { timeout: 5000 });
+        await page.selectOption('#strong', '');
+        assert.equal(await page.locator('.tile').count(), 25, '전체로 돌아온다');
+
+        // ---- 늘 있는 조작은 제목 쪽에 고정, 있다가 없다가 하는 조작은 그 오른쪽(항상 위 제외)
+        const FIXED = ['[data-tab="rank"]', '[data-tab="reg"]', '#today', '#more', '#cols', '#height', '#range', '#strong', '#filter', '#topmost'];
+        const places = async () => Promise.all(FIXED.map(async s => { const r = await page.locator(s).boundingBox(); return [s, Math.round(r.x), Math.round(r.y)]; }));
+        const regPlaces = await places();
+        assert.equal(await page.locator('#refresh, #stamp').count(), 0, '새로고침 단추와 안내 글은 없다');
+        await page.click('[data-tab="rank"]');
+        await page.waitForFunction(() => document.querySelectorAll('.tile .no').length === 5);
+        assert.deepEqual(await places(), regPlaces, '순위 탭에서도 같은 자리');
+        const placeOf = async selector => page.locator(selector).boundingBox();
+        for (const selector of ['#rankView', '#sortRank']) {
+            assert.ok((await placeOf(selector)).x >= (await placeOf('#more')).x + (await placeOf('#more')).width && (await placeOf(selector)).x + (await placeOf(selector)).width <= (await placeOf('#cols')).x, selector + ' 는 가운데');
+        }
+        assert.ok((await placeOf('#topmost')).x > (await placeOf('#filter')).x + (await placeOf('#filter')).width, '항상 위가 맨 오른쪽');
+        // 가장 많이 나온 상태(순위 탭)에서도 한 줄. 175% 배율 PC 전체 화면(1646)과 기본 창(1250)
+        for (const width of [1646, 1500, 1250]) {
+            await page.setViewportSize({ width, height: 900 });
+            const line = await page.evaluate(() => { const row = document.querySelector('header .row'); return { over: row.scrollWidth - row.clientWidth,
+                middles: [...row.children].filter(el => el.offsetWidth && !/gap|sp/.test(el.className)).map(el => Math.round(el.offsetTop + el.offsetHeight / 2)) }; });
+            assert.ok(line.over <= 0, width + 'px에서 넘침 ' + line.over);
+            assert.ok(Math.max(...line.middles) - Math.min(...line.middles) <= 4, width + 'px 한 줄 ' + line.middles);
+            await shot(page, '7-header-' + width);
+        }
+        await page.setViewportSize({ width: 1500, height: 900 });
+        await shot(page, '6-header-rank');
+        await page.click('[data-tab="reg"]');
+        await page.waitForTimeout(1000);
+
         // 더 불러오기: 하루씩 앞에 붙고 지난날은 캔들, 더 없으면 비활성 · 당일로 복귀
         await page.click('#more');
-        await page.waitForFunction(() => /2026-12-07 ~ 2026-12-08/.test(document.getElementById('stamp').textContent));
+        await page.waitForFunction(() => /2026-12-07 ~ 2026-12-08/.test(document.getElementById('main').dataset.state));
         await page.waitForTimeout(500);
         painted = await paintOf('100001');
         assert.ok(painted.priceRed > 20 && painted.priceLine > 50, '지난날 캔들 + 오늘 선 ' + JSON.stringify(painted));
         await page.click('#more');
-        await page.waitForFunction(() => /2026-12-04 ~ 2026-12-08/.test(document.getElementById('stamp').textContent) && document.getElementById('more').disabled);
+        await page.waitForFunction(() => /2026-12-04 ~ 2026-12-08/.test(document.getElementById('main').dataset.state) && document.getElementById('more').disabled);
         await page.waitForTimeout(500);
         await shot(page, '3-three-days');
         await page.click('#today');
-        assert.equal(await page.isVisible('#unzoom'), false, '당일은 전체로');
-        await page.waitForFunction(() => /당일 2026-12-08/.test(document.getElementById('stamp').textContent));
+        assert.doesNotMatch(await page.getAttribute('#main', 'data-state'), /확대/, '당일은 전체로');
+        await page.waitForFunction(() => /당일 2026-12-08/.test(document.getElementById('main').dataset.state));
 
         // 1분 갱신(바뀐 분만): 파일에 줄이 늘면 값이 바뀐다
         fs.appendFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-08', '100001_AL.jsonl'), JSON.stringify(['p', '20261208143100', 120, 61234, 9]) + '\n');
@@ -239,7 +292,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         fs.appendFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-08', '100002_AL.jsonl'), JSON.stringify(['p', '20261208143500', 120, 62345, 9]) + '\n');
         clock.t = at('2026-12-08T15:00:20');
         await page.click('[data-tab="rank"]');
-        await page.waitForFunction(() => /순위 기준/.test(document.getElementById('stamp').textContent) && document.querySelectorAll('.tile .no').length === 5);
+        await page.waitForFunction(() => document.querySelectorAll('.tile .no').length === 5);
         await page.waitForTimeout(800);
         await page.click('[data-tab="reg"]');
         await page.waitForFunction(() => document.querySelector('.tile[data-code="100002"] .price')?.textContent === '62,345', null, { timeout: 5000 });
@@ -303,7 +356,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await shot(page, '4-rank');
         // 순위가 바뀌어도 칸은 제자리, 순번만 바뀐다. 순위순 정렬로 다시 맞춘다.
         tracking.setRank('turnover', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_cd: '100003', stk_nm: '시험종목3' }, { stk_cd: '100008', stk_nm: '시험종목8' }]);
-        await page.click('#refresh');
+        await reloadAll();
         await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100008"]'));
         assert.deepEqual((await rows()).map(r => [r[1], r[2]]), [['2', '100003'], ['1', '100001'], ['3', '100008'], ['1', '100001'], ['2', '100007']]);
         await page.click('#sortRank');
@@ -326,37 +379,47 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
 
         // ---- 장 마감 뒤: 자동 갱신 멈춤 표시
         clock.t = at('2026-12-08T21:00:00');
-        await page.click('#refresh');
-        await page.waitForFunction(() => /자동 갱신 멈춤/.test(document.getElementById('stamp').textContent));
+        await reloadAll();
+        await page.waitForFunction(() => /갱신 멈춤/.test(document.getElementById('main').dataset.state));
 
         // ---- 다음 날 장 시작 전에는 직전 장을 보여 주고, 08:00이 되면 당일로 넘어간다(2026-12-09)
         await page.click('[data-tab="reg"]');
         clock.t = at('2026-12-09T07:30:00');
-        await page.click('#refresh');
-        await page.waitForFunction(() => /직전 장 2026-12-08/.test(document.getElementById('stamp').textContent));
+        await reloadAll();
+        await page.waitForFunction(() => /직전 장 2026-12-08/.test(document.getElementById('main').dataset.state));
         await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .price')?.textContent === '63,456', null, { timeout: 5000 });
         await page.waitForTimeout(500);
         painted = await paintOf('100001');
         assert.ok(painted.priceLine > 50 && painted.strengthRed + painted.strengthBlue > 40, '직전 장 그림 ' + JSON.stringify(painted));
+        // 지난날을 선으로 읽은 뒤 캔들이 저장되면, 창을 다시 볼 때 새로고침 없이 캔들로 바뀐다
+        minuteStore.save('100001_AL', '20261208', [{ cntr_tm: '20261208100000', open_pric: '64000', cur_prc: '65000', high_pric: '65100', low_pric: '63900', trde_qty: '1' }], null);
+        await hide(false);
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .price')?.textContent === '65,000', null, { timeout: 5000 });
+        // 장 시작 전의 체결강도 범위는 직전 장의 마지막 값으로 고른다
+        await page.selectOption('#strong', 'ge100');
+        const before0900 = stocks.map(s => s.code).filter(code => strength.stored(code, '2026-12-08').at(-1)?.value >= 100).sort();
+        assert.ok(before0900.length > 0 && before0900.length < 24, '직전 장 거르기 시험 자료 ' + before0900.length);
+        assert.deepEqual(await shownCodes(), before0900);
+        await page.selectOption('#strong', '');
         await page.click('#more');
-        await page.waitForFunction(() => /2026-12-07 ~ 2026-12-08/.test(document.getElementById('stamp').textContent));
+        await page.waitForFunction(() => /2026-12-07 ~ 2026-12-08/.test(document.getElementById('main').dataset.state));
         await page.click('#today');
-        await page.waitForFunction(() => /직전 장 2026-12-08/.test(document.getElementById('stamp').textContent));
+        await page.waitForFunction(() => /직전 장 2026-12-08/.test(document.getElementById('main').dataset.state));
         clock.t = at('2026-12-09T08:00:10'); // 08:00이 지나도 오늘 자료가 아직 없으면 직전 장 그대로
-        await page.click('#refresh');
+        await reloadAll();
         await page.waitForTimeout(1000);
-        assert.match(await page.textContent('#stamp'), /직전 장 2026-12-08/);
+        assert.match(await page.getAttribute('#main', 'data-state'), /직전 장 2026-12-08/);
         fs.mkdirSync(path.join(root, 'kiwoom-strength-live', '2026-12-09'), { recursive: true });
         fs.writeFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-09', '100001_AL.jsonl'), JSON.stringify(['p', '20261209080000', 100, 64567, 1]) + '\n');
         clock.t = at('2026-12-09T08:01:10');
         await hide(false);
-        await page.waitForFunction(() => /당일 2026-12-09/.test(document.getElementById('stamp').textContent), null, { timeout: 5000 });
+        await page.waitForFunction(() => /당일 2026-12-09/.test(document.getElementById('main').dataset.state), null, { timeout: 5000 });
         await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .price')?.textContent === '64,567', null, { timeout: 5000 });
         assert.equal(await page.locator('.tile[data-code="100002"] .price').textContent(), '—', '장이 시작하면 오늘 자료만');
         fs.rmSync(path.join(root, 'kiwoom-strength-live', '2026-12-09'), { recursive: true });
         clock.t = at('2026-12-08T21:00:00');
-        await page.click('#refresh');
-        await page.waitForFunction(() => /당일 2026-12-08/.test(document.getElementById('stamp').textContent));
+        await reloadAll();
+        await page.waitForFunction(() => /당일 2026-12-08/.test(document.getElementById('main').dataset.state));
 
         // ---- 서버가 연결을 잊으면(재시작) 안내
         await page.evaluate(() => sessionStorage.setItem('multi-tracking-token', 'f'.repeat(64)));

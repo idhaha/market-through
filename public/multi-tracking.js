@@ -52,7 +52,6 @@
     const toast = text => { const box = $('toast'); box.textContent = text; box.style.display = 'block'; clearTimeout(box.timer); box.timer = setTimeout(() => box.style.display = 'none', 2500); };
     const kstNow = () => new Date(Date.now() + 9 * 3600000);
     const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
-    const stamp = t => t ? new Date(t + 9 * 3600000).toISOString().slice(11, 16) : '—';
     const won = v => Math.round(v).toLocaleString('ko-KR');
     const qty = v => v == null ? '—' : Math.abs(v) >= 1000 ? Math.trunc(v / 1000).toLocaleString('ko-KR') + '천' : String(v);
 
@@ -104,13 +103,14 @@
             for (const [code, value] of Object.entries(body.stocks)) merge(code, day, value, since);
         }
     }
-    async function loadData(full) {
+    // recheck: 탭 전환 · 창을 다시 볼 때. 지난날인데 아직 선으로 남은 종목(캔들이 저장되기 전에 읽음)을 다시 읽는다.
+    async function loadData(full, recheck) {
         const codes = [...new Set(stocksOfTab().map(stock => stock.code))];
         if (!codes.length) return;
         const today = overview.today;
         for (const day of days) {
             const missing = codes.filter(code => !dataOf(code, day));
-            if (day !== today) { await fetchCodes(day, missing, 0); continue; }
+            if (day !== today) { await fetchCodes(day, codes.filter(code => !dataOf(code, day) || recheck && dataOf(code, day).price.type === 'line'), 0); continue; }
             if (missing.length) await fetchCodes(day, missing, 0);
             const known = codes.filter(code => !missing.includes(code));
             // 다른 탭을 보는 동안 받지 않은 종목이 있을 수 있으므로, 함께 받는 종목 중 가장 오래된 분부터 받는다.
@@ -119,7 +119,7 @@
             for (const code of codes) received.set(code, overview.minute);
         }
     }
-    // kind: 'tick'(장중 1분) · 'full'(새로고침) · 'view'(탭 · 날짜를 바꿈)
+    // kind: 'tick'(장중 1분) · 'full'(창 열기 · 다시 연결) · 'view'(탭 · 날짜를 바꿈 · 창을 다시 봄)
     async function reload(kind = 'tick') {
         if (busy) { again = again === 'full' ? again : kind; return; }
         busy = true;
@@ -130,7 +130,7 @@
             if (!days.length) days = [overview.sessionDay];
             const full = kind === 'full' || Date.now() - fullAt >= FULL_EVERY;
             if (kind === 'full') cache.clear();
-            await loadData(full);
+            await loadData(full, kind === 'view');
             if (full) fullAt = Date.now();
             say('');
             paint();
@@ -282,7 +282,7 @@
     function setZoom(next) {
         zoom = next;
         for (const tile of tiles.values()) { tile.drawn = false; if (tile.visible) draw(tile); }
-        showHover(); stampText();
+        showHover(); markState();
     }
     // 마우스 세로선: 모든 칸의 같은 날짜 · 시각. 겹친 선만 옮기고 차트는 다시 그리지 않는다.
     function showHover() {
@@ -318,6 +318,14 @@
     const element = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
     const clearMarks = () => document.querySelectorAll('.before,.over').forEach(node => node.classList.remove('before', 'over'));
     const filterWord = () => $('filter').value.trim();
+    // 체결강도 범위(2026-12-09): 보고 있는 마지막 날의 가장 최근 값으로 고른다. 'ge100' = 100 이상, 'le50' = 50 이하. 값이 없는 종목은 빠진다.
+    function strengthMatch(code) {
+        const choice = $('strong').value;
+        if (!choice) return true;
+        const value = dataOf(code, days.at(-1))?.strength.at(-1)?.[1], limit = Number(choice.slice(2));
+        return value != null && (choice.startsWith('ge') ? value >= limit : value <= limit);
+    }
+    const filtering = () => !!(filterWord() || $('strong').value); // 일부만 보일 때는 순서 · 테마를 끌어 옮기지 않는다
     function makeTile(stock) {
         const el = element('div', 'tile'), head = element('div', 'th'), info = element('div', 'info'), plot = element('div', 'plot');
         const canvas = element('canvas'), cross = element('div', 'cross'), selection = element('div', 'selection'), price = element('span', 'price');
@@ -373,7 +381,7 @@
         plot.addEventListener('pointercancel', cancel);
         plot.addEventListener('lostpointercapture', cancel);
         plot.addEventListener('dblclick', () => setZoom(null));
-        if (tab === 'reg' && !filterWord()) {
+        if (tab === 'reg' && !filtering()) {
             const grip = head.querySelector('.grip');
             grip.addEventListener('mousedown', () => { el.draggable = true; });
             grip.addEventListener('mouseup', () => { el.draggable = false; });
@@ -429,14 +437,14 @@
     function build(stocks) {
         const y = scrollY;
         observer.disconnect(); tiles.clear(); main.textContent = ''; zoomDrag = null;
-        if (!stocks.length) main.append(element('div', 'empty', filterWord() ? '찾은 종목이 없습니다.' : tab === 'rank' ? '메인 화면이 받은 순위가 아직 없습니다. 메인 화면의 트레이딩 탭에서 순위를 조회하세요.' : '종목추가에 등록한 종목이 없습니다.'));
+        if (!stocks.length) main.append(element('div', 'empty', $('strong').value ? '체결강도 조건에 맞는 종목이 없습니다.' : filterWord() ? '찾은 종목이 없습니다.' : tab === 'rank' ? '메인 화면이 받은 순위가 아직 없습니다. 메인 화면의 트레이딩 탭에서 순위를 조회하세요.' : '종목추가에 등록한 종목이 없습니다.'));
         else if (tab === 'rank') {
             const box = element('div', 'groups');
             for (const kind of rankKinds()) {
                 const list = stocks.filter(stock => stock.list === kind);
                 const group = element('section', 'group'), title = element('h2'), grid = element('div', 'grid');
                 group.dataset.rank = kind; group.dataset.count = 99; group.style.setProperty('--c', RANKS[kind].color); // 순위 묶음은 늘 전체 폭
-                title.append(element('span', '', RANKS[kind].title), element('span', 'note', list.length ? list.length + '종목' : filterWord() ? '찾은 종목 없음' : '아직 받은 순위가 없습니다'));
+                title.append(element('span', '', RANKS[kind].title), element('span', 'note', list.length ? list.length + '종목' : $('strong').value ? '조건에 맞는 종목 없음' : filterWord() ? '찾은 종목 없음' : '아직 받은 순위가 없습니다'));
                 list.forEach(stock => grid.append(makeTile(stock)));
                 group.append(title, grid);
                 box.append(group);
@@ -451,7 +459,7 @@
                 title.append(element('span', '', theme || '테마 없음'), element('span', 'note', list.length + '종목'));
                 list.forEach(stock => grid.append(makeTile(stock)));
                 group.append(title, grid);
-                if (!filterWord()) {
+                if (!filtering()) {
                     group.addEventListener('dragover', event => { if (!dragging) return; event.preventDefault(); clearMarks(); group.classList.add('over'); });
                     group.addEventListener('drop', event => { event.preventDefault(); if (dragging) void move(dragging, theme, null); });
                 }
@@ -466,8 +474,8 @@
     // 구성이 같으면 값만 다시 그린다(1분 갱신이 선택 상자 · 끌기를 끊지 않게)
     function paint() {
         if (!overview || dragging) return;
-        const word = filterWord(), stocks = stocksOfTab().filter(stock => !word || (stock.name || '').includes(word) || (stock.theme || '').includes(word));
-        const key = JSON.stringify([tab, word, tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
+        const word = filterWord(), stocks = stocksOfTab().filter(stock => (!word || (stock.name || '').includes(word) || (stock.theme || '').includes(word)) && strengthMatch(stock.code));
+        const key = JSON.stringify([tab, word, $('strong').value, tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
         const rebuild = key !== structureKey;
         if (rebuild && document.activeElement?.closest?.('.tile select')) return;
         if (rebuild) { structureKey = key; build(stocks); }
@@ -480,18 +488,17 @@
         showHover();
         $('sortRank').hidden = $('rankView').hidden = tab !== 'rank';
         $('hint').textContent = tab !== 'reg' ? '· 순번: 그 목록의 순위(왼쪽에서 오른쪽, 위에서 아래)'
-            : word ? '· 찾는 중에는 이동할 수 없습니다' : '· ⠿를 끌어 순서 · 테마 이동';
+            : filtering() ? '· 찾거나 거르는 중에는 이동할 수 없습니다' : '· ⠿를 끌어 순서 · 테마 이동';
         $('today').classList.toggle('on', days.length === 1);
         $('more').disabled = !overview.dates.some(day => day < days[0]);
-        stampText();
+        markState();
     }
-    function stampText() {
+    // 보고 있는 구간 · 확대 · 자동 갱신 상태는 화면에 적지 않고(2026-12-09 요청) #main의 data-state에만 둔다
+    function markState() {
         if (!overview) return;
         const range = days.length === 1 ? (days[0] === overview.today ? '당일 ' : '직전 장 ') + days[0] : days[0] + ' ~ ' + days.at(-1);
         const label = u => { const { i, m } = pointAt(u); return (days.length > 1 ? days[i].slice(5) + ' ' : '') + hhmm(m); };
-        $('stamp').textContent = (tab === 'rank' ? '순위 기준 대금 ' + stamp(overview.rank.turnoverAt) + ' · 조회 ' + stamp(overview.rank.viewsAt) + ' · ' : '')
-            + range + (zoom ? ' · 확대 ' + label(zoom[0]) + '~' + label(zoom[1]) : '') + (overview.live ? ' · 1분마다 갱신' : ' · 자동 갱신 멈춤');
-        $('unzoom').hidden = !zoom;
+        main.dataset.state = range + (zoom ? ' · 확대 ' + label(zoom[0]) + '~' + label(zoom[1]) : '') + (overview.live ? ' · 갱신 중' : ' · 갱신 멈춤');
     }
 
     // ---- 조작
@@ -501,13 +508,11 @@
         $('filter').value = ''; hover = null; scrollTo(0, 0); paint(); void reload('view');
     }));
     $('today').addEventListener('click', () => { if (!overview) return; days = [overview.sessionDay]; zoom = null; paint(); void reload('view'); });
-    $('unzoom').addEventListener('click', () => setZoom(null));
     $('more').addEventListener('click', () => {
         const older = overview?.dates.filter(day => day < days[0]).at(-1);
         if (!older) return;
         days = [older, ...days]; zoom = null; paint(); toast('이전 거래일 ' + older + ' 을 붙였습니다'); void reload('view');
     });
-    $('refresh').addEventListener('click', () => void reload('full'));
     const redraw = () => { for (const tile of tiles.values()) { tile.drawn = false; if (tile.visible) draw(tile); } };
     const applyHeight = () => main.style.setProperty('--plot', $('height').value + 'px');
     // 열 · 높이 · 강도 축 선택은 이 PC의 창에 기억한다
@@ -518,6 +523,8 @@
     }
     applyHeight();
     $('filter').addEventListener('input', paint);
+    $('strong').value = ''; // 열 때는 늘 전체(브라우저가 되살린 선택으로 종목이 숨지 않게)
+    $('strong').addEventListener('change', () => { hover = null; scrollTo(0, 0); paint(); });
     $('sortRank').addEventListener('click', () => { rankOrder.turnover = []; rankOrder.views = []; paint(); });
     const markView = () => document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('on', button.dataset.view === rankView));
     document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {

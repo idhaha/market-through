@@ -2,15 +2,21 @@
 [hidden]{display:none !important}
 body{margin:0;background:#f1f5f9;color:#0f172a;font:12px/1.35 "Malgun Gothic","Segoe UI",sans-serif}
 header{position:sticky;top:0;z-index:20;background:#fff;border-bottom:1px solid #cbd5e1;padding:6px 10px}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-h1{font-size:15px;margin:0 8px 0 0}
+.row{display:flex;gap:6px;align-items:center;white-space:nowrap;overflow-x:auto}
+.row>*{flex:none}
+h1{font-size:15px;margin:0 4px 0 0}
 button,select,input{font:inherit;border:1px solid #cbd5e1;background:#fff;border-radius:5px;padding:3px 9px;color:inherit}
 button{cursor:pointer}
 button.on{background:#1e293b;color:#fff;border-color:#1e293b}
 button:disabled{opacity:.4;cursor:default}
-.gap{width:10px}
-.sp{flex:1}
-#rankView{display:inline-flex;gap:3px;margin-left:4px;padding-left:10px;border-left:1px solid #cbd5e1}
+.gap{width:4px}
+.row>.sp{flex:1 1 0}
+.row button{padding:3px 7px}
+.row select{padding:3px 2px}
+.row>#filter{flex:0 1 130px;width:130px;min-width:64px}
+/* 좁은 창(화면 배율이 큰 PC)에서도 한 줄에 들어가게 글자와 여백을 줄인다 */
+@media (max-width:1500px){header .row{gap:3px;font-size:11px}.row h1{font-size:13px;margin:0}.row button{padding:2px 4px}.row select{padding:2px 0}.row .gap{width:0}.row #rankView{margin-left:0;padding-left:4px;gap:1px}}
+#rankView{display:inline-flex;gap:3px;padding-left:6px;border-left:1px solid #cbd5e1}
 .note{color:#64748b}
 .legend{margin-top:4px;color:#475569}
 .legend b{display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 3px 0 10px}
