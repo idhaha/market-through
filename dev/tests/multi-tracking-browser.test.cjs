@@ -96,6 +96,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         assert.deepEqual(await page.locator('.group h2 span:first-child').allTextContents(), ['반도체', '2차전지', '조선', '테마 없음']);
         const colors = await page.locator('.group').evaluateAll(list => list.map(el => getComputedStyle(el).borderTopColor));
         assert.equal(new Set(colors).size, 4, '테마마다 다른 테두리 색');
+        assert.equal(await page.locator('.group').first().evaluate(el => getComputedStyle(el).borderTopWidth), '5px', '테마 테두리 두께');
         const reloadAll = () => page.evaluate(() => window.refreshNativeMultiTrackingCredentials('x')); // 앱에서 버튼을 다시 누른 것과 같은 전체 다시 읽기
         const dataCalls = () => requests.filter(r => r.path === '/multi-tracking/data');
         assert.deepEqual(dataCalls().map(r => r.query.codes.split(',').length), [20, 5], '20종목씩');
@@ -265,6 +266,22 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.click('[data-tab="reg"]');
         await page.waitForTimeout(1000);
 
+        // ---- 열 선택지와 테마 줄바꿈(2026-12-09): 열이 남아도 다른 테마는 다음 줄에서 시작한다
+        assert.deepEqual(await page.locator('#cols option').allTextContents(), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '12']);
+        const groupBoxes = () => page.locator('.group').evaluateAll(list => list.map(el => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.bottom), Math.round(r.width)]; }));
+        const columnsIn = () => page.locator('.group').first().locator('.tile').evaluateAll(list => list.filter(el => el.offsetTop === list[0].offsetTop).length);
+        for (const cols of ['1', '4', '12']) {
+            await page.selectOption('#cols', cols);
+            const groups = await groupBoxes();
+            assert.ok(groups.length >= 4);
+            groups.slice(1).forEach((g, i) => assert.ok(g[1] >= groups[i][2] && g[0] === groups[0][0], cols + '열: 테마마다 새 줄 ' + JSON.stringify(groups)));
+            assert.equal(await columnsIn(), Math.min(Number(cols), await page.locator('.group').first().locator('.tile').count()), cols + '열');
+            const cut = await page.locator('.tile .name').evaluateAll(list => list.filter(el => el.clientWidth < el.scrollWidth || !el.clientWidth).length);
+            assert.equal(cut, 0, cols + '열에서도 종목 이름이 다 보인다');
+            await shot(page, '8-cols-' + cols);
+        }
+        await page.selectOption('#cols', '4');
+
         // 더 불러오기: 하루씩 앞에 붙고 지난날은 캔들, 더 없으면 비활성 · 당일로 복귀
         await page.click('#more');
         await page.waitForFunction(() => /2026-12-07 ~ 2026-12-08/.test(document.getElementById('main').dataset.state));
@@ -323,6 +340,67 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.selectOption('.tile[data-code="100010"] select', '');
         await page.waitForFunction(() => [...document.querySelectorAll('.group h2 span:first-child')].some(el => el.textContent === '해운'));
         assert.equal(supply.store.config().stocks.find(s => s.code === '100010').theme, '조선', '충돌한 변경은 저장하지 않음');
+
+        // ---- 쉼표로 여러 단어인 테마명은 가장 큰 단어 묶음 하나에(2026-12-09)
+        const themeOf = code => supply.store.config().stocks.find(s => s.code === code).theme || '';
+        const backup = Object.fromEntries(['100011', '100012', '100013', '100014', '100015', '100016'].map(code => [code, themeOf(code)]));
+        await supply.configure(order(), supply.store.config().revision, undefined,
+            { '100011': '반도체, 엔비디아', '100012': '원전, 수소차', '100013': '전력, 수소차', '100014': '수소차', '100015': '원전', '100016': '원전' });
+        await reloadAll();
+        await page.waitForFunction(() => [...document.querySelectorAll('.group h2 span:first-child')].some(el => el.textContent === '수소차'));
+        const groupName = code => page.evaluate(code => document.querySelector(`.tile[data-code="${code}"]`).closest('.group').querySelector('h2 span').textContent, code);
+        for (const [code, expected] of [['100011', '반도체'], ['100013', '수소차'], ['100014', '수소차'], ['100015', '원전']])
+            assert.equal(await groupName(code), expected, code);
+        // 100012('원전, 수소차')는 두 테마의 종목수가 같다 → 테마 안 종목들의 가장 최근 체결강도 합이 큰 쪽
+        const files = ['100013', '100014', '100015', '100016'].map(code => path.join(root, 'kiwoom-strength-live', '2026-12-08', code + '_AL.jsonl'));
+        const originals = files.map(file => fs.readFileSync(file, 'utf8'));
+        const strengthLine = (file, time, value) => fs.appendFileSync(file, JSON.stringify(['p', '20261208' + time, value, 50000, 9]) + '\n');
+        for (const [time, hydrogen, nuclear, expected] of [['143700', 30, 200, '원전'], ['143800', 200, 30, '수소차'], ['143900', 100, 100, '원전']]) { // 합도 같으면 앞 단어
+            files.forEach((file, i) => strengthLine(file, time, i < 2 ? hydrogen : nuclear));
+            await reloadAll();
+            await page.waitForFunction(expected => document.querySelector('.tile[data-code="100012"]')?.closest('.group').querySelector('h2 span').textContent === expected, expected, { timeout: 5000 });
+        }
+        files.forEach((file, i) => fs.writeFileSync(file, originals[i]));
+        await reloadAll();
+        await page.waitForTimeout(800);
+        const titles = await page.locator('.group h2 span:first-child').allTextContents();
+        assert.equal(new Set(titles).size, titles.length, '묶음 이름은 겹치지 않는다');
+        assert.ok(!titles.some(title => title.includes(',')) && !titles.includes('전력'), titles.join());
+        assert.equal(await page.inputValue('.tile[data-code="100011"] select'), '반도체, 엔비디아', '선택 상자는 전체 테마명');
+        const dragOnto = (from, to) => page.locator(`.tile[data-code="${from}"] .grip`).dragTo(page.locator(`.tile[data-code="${to}"] .th .name`));
+        const asked = [];
+        const answer = accept => page.once('dialog', dialog => { asked.push(dialog.message()); return accept ? dialog.accept() : dialog.dismiss(); });
+        await page.setViewportSize({ width: 1500, height: 4000 }); // 먼 묶음까지 스크롤 없이 끈다
+        // 같은 묶음 안에서는 순서만(테마명 그대로, 묻지 않음)
+        await dragOnto('100011', '100001');
+        await page.waitForFunction(() => /순서를 옮겼습니다/.test(document.getElementById('toast').textContent));
+        assert.equal(themeOf('100011'), '반도체, 엔비디아');
+        assert.equal(order().indexOf('100011') + 1, order().indexOf('100001'));
+        // 여러 단어 종목을 다른 묶음에 놓으면 먼저 묻는다
+        answer(false); await dragOnto('100011', '100014'); await page.waitForTimeout(800);
+        assert.equal(themeOf('100011'), '반도체, 엔비디아', '취소하면 그대로');
+        answer(true); await dragOnto('100011', '100014');
+        await page.waitForFunction(() => /→ 수소차/.test(document.getElementById('toast').textContent));
+        assert.equal(themeOf('100011'), '수소차');
+        assert.equal(asked.length, 2); assert.match(asked[0], /반도체, 엔비디아.*수소차/);
+        await page.setViewportSize({ width: 1500, height: 900 });
+        await supply.configure(order(), supply.store.config().revision, undefined, backup);
+        await reloadAll();
+        await page.waitForFunction(() => ![...document.querySelectorAll('.group h2 span:first-child')].some(el => el.textContent === '수소차'));
+
+        // ---- 임의 묶음 그룹1~5(2026-12-09): 테마 선택 상자에 늘 있고, 고른 종목끼리 묶인다
+        const options = await page.locator('.tile[data-code="100020"] select option').allTextContents();
+        assert.deepEqual(options.slice(-7), ['그룹1', '그룹2', '그룹3', '그룹4', '그룹5', '테마 없음', '＋ 새 테마…']);
+        const earlier = ['100020', '100021'].map(code => supply.store.config().stocks.find(s => s.code === code).theme || '');
+        for (const code of ['100020', '100021']) {
+            await page.selectOption(`.tile[data-code="${code}"] select`, '그룹2');
+            await page.waitForFunction(code => document.querySelector(`.tile[data-code="${code}"]`)?.closest('.group').querySelector('h2 span').textContent === '그룹2', code, { timeout: 5000 });
+        }
+        assert.equal(await page.locator('.group', { has: page.locator('h2 span', { hasText: '그룹2' }) }).locator('.tile').count(), 2);
+        assert.equal((await page.locator('.tile[data-code="100020"] select option').allTextContents()).filter(text => text === '그룹2').length, 1, '선택지는 겹치지 않는다');
+        await supply.configure(order(), supply.store.config().revision, undefined, { '100020': earlier[0], '100021': earlier[1] });
+        await reloadAll();
+        await page.waitForFunction(() => ![...document.querySelectorAll('.group h2 span:first-child')].some(el => el.textContent === '그룹2'));
 
         // 거르기 중에는 이동 못 함
         await page.fill('#filter', '해운');

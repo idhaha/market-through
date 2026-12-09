@@ -81,9 +81,25 @@
         for (const code of items.keys()) if (!rankOrder[kind].includes(code)) rankOrder[kind].push(code);
         return rankOrder[kind].map(code => items.get(code));
     }
+    // 테마 묶음(2026-12-09): 테마명이 '반도체, 엔비디아'처럼 쉼표로 여러 단어면, 그 단어 중 등록 종목이 가장 많은 단어 묶음 하나에 둔다.
+    // 수가 같으면 그 테마 단어를 가진 종목들의 가장 최근 체결강도 합이 큰 쪽(값이 없는 종목은 0), 합도 같으면 앞에 적은 단어.
+    // 거르기 중에도 자리가 바뀌지 않게 등록 종목 전체로 센다.
+    const latestStrength = code => dataOf(code, days.at(-1))?.strength.at(-1)?.[1];
+    const wordsOf = theme => [...new Set((theme || '').split(/[,，]/).map(word => word.trim()).filter(Boolean))];
+    function groupNamer(all) {
+        const count = new Map(), power = new Map();
+        for (const stock of all) {
+            const value = latestStrength(stock.code) || 0;
+            for (const word of wordsOf(stock.theme)) { count.set(word, (count.get(word) || 0) + 1); power.set(word, (power.get(word) || 0) + value); }
+        }
+        const stronger = (a, b) => count.get(a) !== count.get(b) ? count.get(a) > count.get(b) : power.get(a) > power.get(b);
+        return stock => wordsOf(stock.theme).reduce((best, word) => !best || stronger(word, best) ? word : best, '');
+    }
+    // 묶음 순서는 등록 목록에서 그 묶음이 처음 나오는 순서, 테마 없음은 맨 뒤
+    const groupOrder = (all, nameOf) => [...new Set(all.map(nameOf).filter(Boolean)), ''];
     const groupsOf = stocks => {
-        const themes = [...new Set(stocks.map(stock => stock.theme).filter(Boolean))];
-        return [...themes, ''].map(theme => ({ theme, list: stocks.filter(stock => stock.theme === theme) })).filter(group => group.list.length);
+        const nameOf = groupNamer(overview.stocks);
+        return groupOrder(overview.stocks, nameOf).map(theme => ({ theme, list: stocks.filter(stock => nameOf(stock) === theme) })).filter(group => group.list.length);
     };
 
     // ---- 자료 받기: 지난날은 한 번, 오늘은 바뀐 분만(10분마다 전체)
@@ -318,11 +334,12 @@
     const element = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
     const clearMarks = () => document.querySelectorAll('.before,.over').forEach(node => node.classList.remove('before', 'over'));
     const filterWord = () => $('filter').value.trim();
+    const CUSTOM_GROUPS = [1, 2, 3, 4, 5].map(n => '그룹' + n);
     // 체결강도 범위(2026-12-09): 보고 있는 마지막 날의 가장 최근 값으로 고른다. 'ge100' = 100 이상, 'le50' = 50 이하. 값이 없는 종목은 빠진다.
     function strengthMatch(code) {
         const choice = $('strong').value;
         if (!choice) return true;
-        const value = dataOf(code, days.at(-1))?.strength.at(-1)?.[1], limit = Number(choice.slice(2));
+        const value = latestStrength(code), limit = Number(choice.slice(2));
         return value != null && (choice.startsWith('ge') ? value >= limit : value <= limit);
     }
     const filtering = () => !!(filterWord() || $('strong').value); // 일부만 보일 때는 순서 · 테마를 끌어 옮기지 않는다
@@ -336,7 +353,9 @@
         if (tab === 'reg') {
             if (stock.keep) head.append(element('span', 'keep', '계속'));
             const select = element('select'); select.title = '테마 선택';
-            for (const theme of [...new Set(overview.stocks.map(item => item.theme).filter(Boolean)), '']) select.add(new Option(theme || '테마 없음', theme, false, theme === stock.theme));
+            // 임의 종목을 묶는 그룹1~5는 쓰는 종목이 없어도 늘 고를 수 있다(2026-12-09)
+            const used = [...new Set(overview.stocks.map(item => item.theme).filter(Boolean))].filter(name => !CUSTOM_GROUPS.includes(name));
+            for (const theme of [...used, ...CUSTOM_GROUPS, '']) select.add(new Option(theme || '테마 없음', theme, false, theme === stock.theme));
             select.add(new Option('＋ 새 테마…', '__new'));
             select.addEventListener('change', () => {
                 let theme = select.value;
@@ -388,23 +407,35 @@
             el.addEventListener('dragstart', event => { dragging = stock.code; el.classList.add('dragging'); event.dataTransfer.setData('text/plain', stock.code); event.dataTransfer.effectAllowed = 'move'; });
             el.addEventListener('dragend', () => { dragging = null; el.draggable = false; el.classList.remove('dragging'); clearMarks(); paint(); });
             el.addEventListener('dragover', event => { if (!dragging || dragging === stock.code) return; event.preventDefault(); event.stopPropagation(); clearMarks(); el.classList.add('before'); });
-            el.addEventListener('drop', event => { event.preventDefault(); event.stopPropagation(); if (dragging && dragging !== stock.code) void move(dragging, stock.theme, stock.code); });
+            el.addEventListener('drop', event => { event.preventDefault(); event.stopPropagation(); if (dragging && dragging !== stock.code) dropOn(dragging, groupNamer(overview.stocks)(stock), stock.code); });
         }
         tiles.set(el, tile);
         return el;
+    }
+    // 끌어 놓기: 같은 묶음이면 순서만 바꾼다. 다른 묶음이면 테마를 그 묶음 이름으로 바꾸되, 여러 단어 테마명은 지워지므로 먼저 묻는다.
+    function dropOn(code, group, before) {
+        const moved = overview.stocks.find(stock => stock.code === code);
+        dragging = null;
+        if (!moved) return;
+        if (groupNamer(overview.stocks)(moved) === group) { void move(code, moved.theme, before); return; }
+        setTimeout(() => { // 끌기가 끝난 뒤에 묻는다
+            if (wordsOf(moved.theme).length > 1 && !confirm(moved.name + "의 테마 '" + moved.theme + "'를 '" + (group || '테마 없음') + "'(으)로 바꿀까요?")) { paint(); return; }
+            void move(code, group, before);
+        });
     }
     // before가 있으면 그 종목 앞에, 없으면 그 테마 묶음의 맨 뒤에. 저장하는 순서는 묶음이 흩어지지 않게 화면 순서 그대로다.
     async function move(code, theme, before) {
         const list = overview.stocks.map(stock => ({ ...stock })), moved = list.find(stock => stock.code === code);
         if (!moved) return;
-        const themes = [...new Set(list.map(stock => stock.theme).filter(Boolean))];
+        const before0 = groupOrder(list, groupNamer(list)); // 옮기기 전 묶음 순서를 지킨다
         const changed = moved.theme !== theme;
         const rest = list.filter(stock => stock.code !== code);
         moved.theme = theme;
-        if (theme && !themes.includes(theme)) themes.push(theme);
-        const order = [...themes, ''].flatMap(name => {
-            const members = rest.filter(stock => stock.theme === name);
-            if (name === theme) {
+        const nameOf = groupNamer(list), target = nameOf(moved);
+        const names = [...new Set([...before0.filter(Boolean), ...groupOrder(list, nameOf).filter(Boolean)]), ''];
+        const order = names.flatMap(name => {
+            const members = rest.filter(stock => nameOf(stock) === name);
+            if (name === target) {
                 const at = before ? members.findIndex(stock => stock.code === before) : -1;
                 members.splice(at < 0 ? members.length : at, 0, moved);
             }
@@ -427,7 +458,7 @@
         const cols = Number($('cols').value);
         main.style.setProperty('--cols', cols);
         const unit = (main.clientWidth - 16) / cols;
-        // 묶음 폭은 종목 수만큼(열 수까지). 작은 테마는 같은 줄에 이어 놓는다.
+        // 묶음 폭은 종목 수만큼(열 수까지). 열이 남아도 다른 테마는 다음 줄에서 시작한다(CSS .groups).
         main.querySelectorAll('.group').forEach(group => {
             const n = Math.min(cols, Number(group.dataset.count));
             group.style.setProperty('--cols', n);
@@ -461,7 +492,7 @@
                 group.append(title, grid);
                 if (!filtering()) {
                     group.addEventListener('dragover', event => { if (!dragging) return; event.preventDefault(); clearMarks(); group.classList.add('over'); });
-                    group.addEventListener('drop', event => { event.preventDefault(); if (dragging) void move(dragging, theme, null); });
+                    group.addEventListener('drop', event => { event.preventDefault(); if (dragging) dropOn(dragging, theme, null); });
                 }
                 box.append(group);
             }
@@ -475,7 +506,7 @@
     function paint() {
         if (!overview || dragging) return;
         const word = filterWord(), stocks = stocksOfTab().filter(stock => (!word || (stock.name || '').includes(word) || (stock.theme || '').includes(word)) && strengthMatch(stock.code));
-        const key = JSON.stringify([tab, word, $('strong').value, tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
+        const key = JSON.stringify([tab, word, $('strong').value, overview.stocks.map(s => s.theme), tab === 'reg' ? overview.stocks.map(groupNamer(overview.stocks)) : '', tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
         const rebuild = key !== structureKey;
         if (rebuild && document.activeElement?.closest?.('.tile select')) return;
         if (rebuild) { structureKey = key; build(stocks); }
