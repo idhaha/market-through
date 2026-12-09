@@ -35,7 +35,7 @@
     const timeOf = (day, minute) => Date.parse(day + 'T' + hhmm(minute) + ':00+09:00');
 
     // ---- 설정 기억(2026-12-09): 서버의 설정 파일에 저장해 어느 PC에서 열어도 같다. 이 PC의 localStorage는 서버를 읽기 전의 임시값이다.
-    const PREFS = ['tab', 'rankview', 'cols', 'height', 'range', 'strong', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
+    const PREFS = ['tab', 'rankview', 'cols', 'height', 'range', 'strong', 'trend', 'mas', 'map', 'two', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
     let unsent = null;
     function remember(key, value) {
         localStorage.setItem(PREF + key, value);
@@ -393,7 +393,49 @@
         const value = latestStrength(code), limit = Number(choice.slice(2));
         return value != null && (choice.startsWith('ge') ? value >= limit : value <= limit);
     }
-    const filtering = () => !!(filterWord() || $('strong').value); // 일부만 보일 때는 순서 · 테마를 끌어 옮기지 않는다
+    // 추세 필터(2026-12-09): 체결강도와 프로그램이 같은 방향으로 움직이는 종목만. 각 값을 최근 N개(분) 이동평균과 비교한다.
+    // 한 분의 상태: 현재값 > 이평이고 이평이 1분 전보다 같거나 높으면 상승(+1), 현재값 < 이평이고 이평이 같거나 낮으면 하락(-1), 아니면 보합(0).
+    // 체크하면 최근 2분이 같은 상태일 때만 인정한다. 이평은 값이 3개 이상 있어야 하고(장 초반은 있는 만큼), 장중에 마지막 값이 10분 넘게 묵었으면 판단하지 않는다.
+    const averageAt = (values, i, n) => { const part = values.slice(Math.max(0, i - n + 1), i + 1); return part.length >= 3 ? part.reduce((a, b) => a + b, 0) / part.length : null; };
+    function stateAt(values, i, n) {
+        if (i < 1) return 0;
+        const now = values[i], m1 = averageAt(values, i, n), m0 = averageAt(values, i - 1, n);
+        if (m1 == null || m0 == null) return 0;
+        return now > m1 && m1 >= m0 ? 1 : now < m1 && m1 <= m0 ? -1 : 0;
+    }
+    function trendOf(rows, pick, n, two) {
+        const kept = rows.filter(row => Number.isFinite(pick(row))), values = kept.map(pick), last = values.length - 1;
+        if (last < 0) return 0;
+        if (days.at(-1) === overview?.today && overview.live && overview.minute - kept[last][0] > 10) return 0;
+        const state = stateAt(values, last, n);
+        return two ? (state === stateAt(values, last - 1, n) ? state : 0) : state;
+    }
+    function trendMatch(code) {
+        const mode = $('trend').value;
+        if (mode === 'all') return true;
+        const part = dataOf(code, days.at(-1));
+        if (!part) return false;
+        const two = $('two').checked, strength = trendOf(part.strength, row => row[1], +$('maS').value, two), program = trendOf(part.supply || [], row => row[3], +$('maP').value, two);
+        return mode === 'up' ? strength > 0 && program > 0 : strength < 0 && program < 0;
+    }
+    // 추세 필터를 켜면 체결강도 범위는 전체로 잠그고, 끄면 고른 범위로 돌려 놓는다(고른 값은 strongChoice에 남는다).
+    let strongChoice = '';
+    function syncTrend() {
+        const mode = $('trend').value, on = mode !== 'all';
+        for (const id of ['maS', 'maP', 'two']) $(id).disabled = !on;
+        $('twoLabel').classList.toggle('off', !on);
+        $('twoText').textContent = mode === 'up' ? '최근 2분 연속으로 이평 위 · 이평 상승' : mode === 'down' ? '최근 2분 연속으로 이평 아래 · 이평 하락' : '최근 2분 연속 조건';
+        $('strong').disabled = on; $('strong').value = on ? '' : strongChoice;
+        alignTwo();
+    }
+    // 판단 조건 체크박스는 둘째 줄에서 '추세' 글자 바로 아래에 놓는다(윗줄이 옆으로 밀려도 따라간다)
+    function alignTwo() {
+        const word = $('trendWord').getBoundingClientRect(), legend = document.querySelector('.legend').getBoundingClientRect();
+        const left = Math.max(0, word.left - legend.left - 7);
+        $('twoLabel').style.left = left + 'px';
+        document.querySelector('.legend').style.setProperty('--two-left', Math.max(60, left - 8) + 'px'); // 글이 길면 체크박스 앞에서 줄임표로 끊는다
+    }
+    const filtering = () => !!(filterWord() || $('strong').value || $('trend').value !== 'all'); // 일부만 보일 때는 순서 · 테마를 끌어 옮기지 않는다
     function makeTile(stock) {
         const el = element('div', 'tile'), head = element('div', 'th'), info = element('div', 'info'), plot = element('div', 'plot');
         const canvas = element('canvas'), cross = element('div', 'cross'), selection = element('div', 'selection'), price = element('span', 'price');
@@ -535,14 +577,14 @@
     function build(stocks) {
         const y = scrollY;
         observer.disconnect(); tiles.clear(); main.textContent = ''; zoomDrag = null;
-        if (!stocks.length) main.append(element('div', 'empty', $('strong').value ? '체결강도 조건에 맞는 종목이 없습니다.' : filterWord() ? '찾은 종목이 없습니다.' : tab === 'rank' ? '메인 화면이 받은 순위가 아직 없습니다. 메인 화면의 트레이딩 탭에서 순위를 조회하세요.' : '종목추가에 등록한 종목이 없습니다.'));
+        if (!stocks.length) main.append(element('div', 'empty', $('trend').value !== 'all' ? '추세 조건에 맞는 종목이 없습니다.' : $('strong').value ? '체결강도 조건에 맞는 종목이 없습니다.' : filterWord() ? '찾은 종목이 없습니다.' : tab === 'rank' ? '메인 화면이 받은 순위가 아직 없습니다. 메인 화면의 트레이딩 탭에서 순위를 조회하세요.' : '종목추가에 등록한 종목이 없습니다.'));
         else if (tab === 'rank') {
             const box = element('div', 'groups');
             for (const kind of rankKinds()) {
                 const list = stocks.filter(stock => stock.list === kind);
                 const group = element('section', 'group'), title = element('h2'), grid = element('div', 'grid');
                 group.dataset.rank = kind; group.dataset.count = 99; group.style.setProperty('--c', RANKS[kind].color); // 순위 묶음은 늘 전체 폭
-                title.append(element('span', '', RANKS[kind].title), element('span', 'note', list.length ? list.length + '종목' : $('strong').value ? '조건에 맞는 종목 없음' : filterWord() ? '찾은 종목 없음' : '아직 받은 순위가 없습니다'));
+                title.append(element('span', '', RANKS[kind].title), element('span', 'note', list.length ? list.length + '종목' : $('strong').value || $('trend').value !== 'all' ? '조건에 맞는 종목 없음' : filterWord() ? '찾은 종목 없음' : '아직 받은 순위가 없습니다'));
                 list.forEach(stock => grid.append(makeTile(stock)));
                 group.append(title, grid);
                 box.append(group);
@@ -572,8 +614,8 @@
     // 구성이 같으면 값만 다시 그린다(1분 갱신이 선택 상자 · 끌기를 끊지 않게)
     function paint() {
         if (!overview || dragging) return;
-        const word = filterWord(), stocks = stocksOfTab().filter(stock => (!word || (stock.name || '').includes(word) || (stock.theme || '').includes(word)) && strengthMatch(stock.code));
-        const key = JSON.stringify([tab, word, $('strong').value, overview.stocks.map(s => s.theme), tab === 'reg' ? overview.stocks.map(groupNamer(overview.stocks)) : '', tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
+        const word = filterWord(), stocks = stocksOfTab().filter(stock => (!word || (stock.name || '').includes(word) || (stock.theme || '').includes(word)) && strengthMatch(stock.code) && trendMatch(stock.code));
+        const key = JSON.stringify([tab, word, $('strong').value, $('trend').value, overview.stocks.map(s => s.theme), tab === 'reg' ? overview.stocks.map(groupNamer(overview.stocks)) : '', tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
         const rebuild = key !== structureKey;
         if (rebuild && document.activeElement?.closest?.('.tile select')) return;
         const resized = fitCols(stocks);
@@ -586,7 +628,7 @@
             if (!hover) tile.info.textContent = tile.idle;
         }
         showHover();
-        $('sortRank').hidden = $('rankView').hidden = tab !== 'rank';
+        $('rankView').hidden = tab !== 'rank';
         $('hint').textContent = tab !== 'reg' ? '· 순번: 그 목록의 순위(왼쪽에서 오른쪽, 위에서 아래)'
             : filtering() ? '· 찾거나 거르는 중에는 이동할 수 없습니다' : '· ⠿를 끌어 순서 · 테마 이동';
         $('today').classList.toggle('on', days.length === 1);
@@ -619,15 +661,20 @@
     for (const [id, apply] of [['cols', () => layout()], ['height', applyHeight], ['range', () => {}]])
         $(id).addEventListener('change', () => { remember(id, $(id).value); apply(); redraw(); });
     $('filter').addEventListener('input', paint);
-    $('strong').addEventListener('change', () => { remember('strong', $('strong').value); hover = null; scrollTo(0, 0); paint(); });
-    $('sortRank').addEventListener('click', () => { rankOrder.turnover = []; rankOrder.views = []; paint(); });
+    $('strong').addEventListener('change', () => { strongChoice = $('strong').value; remember('strong', strongChoice); hover = null; scrollTo(0, 0); paint(); });
+    $('trend').addEventListener('change', () => { remember('trend', $('trend').value); syncTrend(); hover = null; scrollTo(0, 0); paint(); });
+    for (const id of ['maS', 'maP']) $(id).addEventListener('change', () => { remember(id.toLowerCase(), $(id).value); hover = null; paint(); });
+    $('two').addEventListener('change', () => { remember('two', String($('two').checked)); hover = null; paint(); });
+    document.querySelector('header .row').addEventListener('scroll', alignTwo);
     const markView = () => document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('on', button.dataset.view === rankView));
     document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
         rankView = button.dataset.view; remember('rankview', rankView);
+        // 누를 때마다 그 묶음을 지금 순위대로 다시 배치한다(이미 고른 단추를 다시 눌러도). 2026-12-09: '순위순 정렬' 단추를 대신함
+        for (const kind of rankKinds()) rankOrder[kind] = [];
         markView(); hover = null; scrollTo(0, 0); paint(); void reload('view');
     }));
     document.addEventListener('dragover', event => { if (!dragging) return; if (event.clientY < 120) scrollBy(0, -18); else if (event.clientY > innerHeight - 70) scrollBy(0, 18); });
-    addEventListener('resize', () => { layout(); redraw(); });
+    addEventListener('resize', () => { layout(); redraw(); alignTwo(); });
     const topmost = $('topmost');
     const sendTopmost = () => window.chrome?.webview?.postMessage('topmost:' + topmost.checked);
     topmost.addEventListener('change', () => { remember('topmost', String(topmost.checked)); sendTopmost(); });
@@ -636,8 +683,11 @@
         const saved = key => localStorage.getItem(PREF + key);
         tab = saved('tab') === 'rank' ? 'rank' : 'reg'; markTab();
         rankView = RANKS[saved('rankview')] ? saved('rankview') : 'all'; markView();
-        for (const [id, fallback] of [['height', '312'], ['range', '50'], ['strong', '']])
-            $(id).value = [...$(id).options].some(option => option.value === saved(id)) ? saved(id) : fallback;
+        for (const [id, fallback] of [['height', '312'], ['range', '50'], ['strong', ''], ['trend', 'all'], ['maS', '3'], ['maP', '3']]) {
+            const key = id.toLowerCase().replace('mas', 'mas').replace('map', 'map');
+            $(id).value = [...$(id).options].some(option => option.value === saved(key)) ? saved(key) : fallback;
+        }
+        strongChoice = $('strong').value; $('two').checked = saved('two') === 'true'; syncTrend();
         applyHeight(); fitCols();
         topmost.checked = saved('topmost') === 'true'; sendTopmost();
     }

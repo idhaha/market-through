@@ -57,3 +57,14 @@ main{padding:8px}
 .cross{position:absolute;top:0;bottom:12px;width:1px;background:#0f172a;opacity:.55;display:none;pointer-events:none}
 .empty{padding:40px;text-align:center;color:#64748b}
 #toast{position:fixed;right:14px;bottom:14px;background:#0f172a;color:#fff;padding:8px 12px;border-radius:6px;display:none;z-index:30}
+
+.trend{display:inline-flex;gap:4px;align-items:center;padding:1px 5px;border:1px solid #eab308;border-radius:5px;background:#fef9c3}
+.trend .sep{border-left:1px solid #d4b106;height:16px;margin:0 3px}
+.trend select:disabled{background:#e2e8f0;color:#64748b}
+.legend{position:relative;min-height:22px}
+.two{position:absolute;top:0;display:inline-flex;gap:4px;align-items:center;padding:0 6px;border:1px solid #eab308;border-radius:5px;background:#fef9c3;color:#334155;z-index:2;white-space:nowrap}
+.two.off{color:#94a3b8;background:#f8fafc;border-color:#cbd5e1}
+
+@media (max-width:1700px){.trend{gap:2px;padding:0 3px}.trend .sep{margin:0 1px}.trend label,.trend b{font-size:11px}}
+@media (max-width:1350px){header .row{font-size:10px;gap:2px}.row h1{font-size:12px}.row .cap,.trend .sep{display:none}.row button{padding:2px 3px}.trend label,.trend b{font-size:10px}.trend select{padding:2px 0}}
+.legend .txt{display:inline-block;max-width:var(--two-left,100%);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;vertical-align:top}

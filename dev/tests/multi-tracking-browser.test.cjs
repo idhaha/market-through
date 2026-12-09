@@ -55,6 +55,17 @@ stocks.slice(0, 24).forEach((stock, i) => { // 마지막 종목은 자료 없음
     fill('2026-12-04', stock.code, i, 1200); fill('2026-12-07', stock.code, i + 1, 1200); fill('2026-12-08', stock.code, i + 2, 870);
 });
 
+// 추세 필터 시험용: 마지막 12분 동안 체결강도 · 프로그램이 100010은 꾸준히 오르고 100011은 꾸준히 내린다(2026-12-09)
+for (const [code, dir] of [['100010', 1], ['100011', -1]]) {
+    const live = path.join(root, 'kiwoom-strength-live', '2026-12-08', code + '_AL.jsonl'), flows = [];
+    const lines = [];
+    for (let k = 0; k < 12; k++) {
+        const m = 859 + k; lines.push(JSON.stringify(['p', '20261208' + hm(m) + '00', 100 + dir * k * 1.5, 50000, 90000 + m]));
+        flows.push({ t: at('2026-12-08T' + hm(m).replace(/(\d\d)(\d\d)/, '$1:$2') + ':00'), foreign: 0, institution: 0, program: dir * k * 9000 });
+    }
+    fs.appendFileSync(live, lines.join(String.fromCharCode(10)) + String.fromCharCode(10)); kis.store.mergeMany(code, flows);
+}
+
 // 장 초반에 체결강도가 600%까지 튄 종목
 fs.appendFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-08', '100004_AL.jsonl'), Array.from({ length: 20 }, (_, i) => JSON.stringify(['p', '20261208' + hm(480 + i) + '00', 600, 50000, i])).join(String.fromCharCode(10)) + String.fromCharCode(10));
 
@@ -268,7 +279,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.waitForFunction(() => document.querySelectorAll('.tile .no').length === 5);
         assert.deepEqual(await places(), regPlaces, '순위 탭에서도 같은 자리');
         const placeOf = async selector => page.locator(selector).boundingBox();
-        for (const selector of ['#rankView', '#sortRank']) {
+        for (const selector of ['#rankView']) {
             assert.ok((await placeOf(selector)).x >= (await placeOf('#more')).x + (await placeOf('#more')).width && (await placeOf(selector)).x + (await placeOf(selector)).width <= (await placeOf('#cols')).x, selector + ' 는 가운데');
         }
         assert.ok((await placeOf('#topmost')).x > (await placeOf('#filter')).x + (await placeOf('#filter')).width, '항상 위가 맨 오른쪽');
@@ -485,13 +496,18 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.waitForFunction(() => document.querySelectorAll('.tile .no').length === 5);
         await page.waitForTimeout(600);
         await shot(page, '4-rank');
-        // 순위가 바뀌어도 칸은 제자리, 순번만 바뀐다. 순위순 정렬로 다시 맞춘다.
+        // 순위가 바뀌어도 칸은 제자리, 순번만 바뀐다. 순위 보기 단추를 누르면 그 묶음이 지금 순위대로 다시 놓인다.
         tracking.setRank('turnover', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_cd: '100003', stk_nm: '시험종목3' }, { stk_cd: '100008', stk_nm: '시험종목8' }]);
         await reloadAll();
         await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100008"]'));
         assert.deepEqual((await rows()).map(r => [r[1], r[2]]), [['2', '100003'], ['1', '100001'], ['3', '100008'], ['1', '100001'], ['2', '100007']]);
-        await page.click('#sortRank');
-        assert.deepEqual((await rows()).map(r => r[1]), ['1', '2', '3', '1', '2']);
+        assert.equal(await page.locator('#sortRank').count(), 0, '순위순 정렬 단추는 없다');
+        await page.click('[data-view="turnover"]');
+        await page.waitForFunction(() => document.querySelectorAll('.tile .no').length === 3);
+        assert.deepEqual((await rows()).map(r => r[1]), ['1', '2', '3'], '대금순위만을 누르면 그 순위대로');
+        await page.click('[data-view="all"]');
+        await page.waitForFunction(() => document.querySelectorAll('.tile .no').length === 5);
+        assert.deepEqual((await rows()).map(r => r[1]), ['1', '2', '3', '1', '2'], '모두를 누르면 두 묶음 모두');
         await page.click('[data-tab="reg"]');
         assert.equal(await page.isVisible('#rankView'), false, '등록 탭에는 순위 보기 선택이 없다');
         assert.equal(await page.getAttribute('#filter', 'placeholder'), '테마 · 종목 찾기');
@@ -582,6 +598,36 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.selectOption('#strong', ''); await page.selectOption('#cols', '4'); await page.click('[data-view="all"]'); await page.click('[data-tab="reg"]');
         await page.waitForTimeout(800);
 
+        // ---- 추세 필터(2026-12-09): 체결강도 · 프로그램이 같은 방향인 종목만. 켜면 체결강도 범위는 전체로 잠기고 끄면 돌아온다.
+        await page.click('[data-tab="reg"]');
+        await page.waitForFunction(() => document.querySelectorAll('.tile').length >= 5);
+        const trendTileCodes = () => page.locator('.tile').evaluateAll(list => list.map(el => el.dataset.code));
+        assert.deepEqual([await page.isDisabled('#maS'), await page.isDisabled('#maP'), await page.isDisabled('#two')], [true, true, true], '추세 전체면 이평 설정 · 체크박스 비활성');
+        assert.deepEqual([await page.inputValue('#maS'), await page.inputValue('#maP')], ['3', '3'], '이평 기본은 3분');
+        await page.selectOption('#strong', 'ge50');
+        await page.selectOption('#trend', 'up');
+        await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100010"]') && !document.querySelector('.tile[data-code="100011"]'));
+        assert.deepEqual([await page.isDisabled('#strong'), await page.inputValue('#strong'), await page.isDisabled('#maS'), await page.isDisabled('#two')], [true, '', false, false], '켜면 체결강도 범위는 전체로 잠기고 이평 설정은 켜진다');
+        assert.equal(await page.textContent('#twoText'), '최근 2분 연속으로 이평 위 · 이평 상승');
+        const wordBox = await page.locator('#trendWord').boundingBox(), twoBox = await page.locator('#twoLabel').boundingBox();
+        assert.ok(Math.abs(twoBox.x - wordBox.x) < 12 && twoBox.y > wordBox.y + wordBox.height, '체크박스는 추세 글자 바로 아래(둘째 줄)');
+        assert.equal(await page.locator('.legend').textContent().then(text => /끌면 확대/.test(text)), false, '확대 안내 문구는 없다');
+        await page.check('#two');
+        await page.waitForTimeout(200);
+        assert.ok((await trendTileCodes()).includes('100010') && !(await trendTileCodes()).includes('100011'), '2분 연속 조건에서도 꾸준히 오르는 종목은 남는다');
+        await page.selectOption('#trend', 'down');
+        await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100011"]') && !document.querySelector('.tile[data-code="100010"]'));
+        assert.equal(await page.textContent('#twoText'), '최근 2분 연속으로 이평 아래 · 이평 하락');
+        await page.selectOption('#maS', '10'); await page.selectOption('#maP', '5');
+        await page.reload();
+        await page.waitForFunction(() => document.querySelectorAll('.tile').length > 0);
+        assert.deepEqual([await page.inputValue('#trend'), await page.inputValue('#maS'), await page.inputValue('#maP'), await page.isChecked('#two'), await page.isDisabled('#strong')], ['down', '10', '5', true, true], '추세 설정은 창을 다시 열어도 남는다');
+        await page.selectOption('#trend', 'all');
+        assert.deepEqual([await page.inputValue('#strong'), await page.isDisabled('#strong'), await page.isDisabled('#maS'), await page.isDisabled('#two')], ['ge50', false, true, true], '끄면 고른 체결강도 범위로 돌아오고 이평 설정은 다시 잠긴다');
+        await page.selectOption('#trend', 'up'); await page.selectOption('#maS', '3'); await page.selectOption('#maP', '3'); await page.uncheck('#two');
+        await page.selectOption('#trend', 'all'); await page.selectOption('#strong', '');
+        await page.waitForFunction(() => document.querySelectorAll('.tile').length === 25);
+
         // ---- 서버가 연결을 잊으면(재시작) 안내
         await page.evaluate(() => sessionStorage.setItem('multi-tracking-token', 'f'.repeat(64)));
         await page.reload();
@@ -617,6 +663,11 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await morning.ctx.close();
         const evening = await openAt('2026-12-08T21:00:00');
         assert.match(await evening.edge(.999), /^12-08 (19:5\d|20:00) · /, '장 마감 뒤는 20:00까지');
+        // 장 마감 뒤에도 보고 있는 날(오늘)의 마지막 값으로 추세를 고른다(묵은 값 제외는 장중에만 적용)
+        await evening.p.selectOption('#trend', 'up');
+        await evening.p.waitForFunction(() => !!document.querySelector('.tile[data-code="100010"]') && !document.querySelector('.tile[data-code="100011"]'));
+        await evening.p.selectOption('#trend', 'down');
+        await evening.p.waitForFunction(() => !!document.querySelector('.tile[data-code="100011"]') && !document.querySelector('.tile[data-code="100010"]'));
         await evening.ctx.close();
 
         await context.close();

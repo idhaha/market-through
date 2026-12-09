@@ -22,8 +22,8 @@ function createSupplyCollector({ stocks, strength, candles, daily = null, openDa
 
     const candleWindow = () => { const m = minuteOfDay(now()); return m >= 10 && m < 470; };
     const strengthWindow = () => { const m = minuteOfDay(now()); return m < 480 || m >= 1205 || openDate(dayKey(now())) === false; };
-    // 일봉(멀티 트래킹 이평선, 2026-12-09): 종목을 등록하면 1분 안에, 그 뒤에는 날마다 한 번. 장 시작 무렵(07:50~09:10)과 00:10 전은 피한다.
-    const dailyWindow = () => { const m = minuteOfDay(now()); return m >= 10 && !(m >= 470 && m < 550); };
+    // 일봉(멀티 트래킹 이평선, 2026-12-09): 종목을 등록하면 1분 안에, 그 뒤에는 날마다 한 번. 장 시작 무렵(07:50~09:10)은 피한다. 새 거래일이 된 직후(00:01)부터 받아 자정 뒤 빈 구간을 줄인다(2026-12-09).
+    const dailyWindow = () => { const m = minuteOfDay(now()); return m >= 1 && !(m >= 470 && m < 550); };
     function previousTradingDay() {
         for (let i = 1; i <= 14; i++) {
             const day = dayKey(now() - i * 86400000), open = openDate(day);

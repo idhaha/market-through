@@ -14,7 +14,7 @@ const RANK_ROWS = 20, MAX_CODES = 20, OPEN = 480, CLOSE = 1200;
 const CODE = /^[0-9A-Za-z]{6}$/, DAY = /^\d{4}-\d{2}-\d{2}$/;
 // 화면 설정(2026-12-09): 메인 화면 설정 파일(user_settings)의 multiTracking 칸에 저장해 어느 PC에서 열어도 같다. 아래 이름과 값만 받는다.
 const SETTINGS = { tab: /^(rank|reg)$/, rankview: /^(all|turnover|views)$/, cols: /^[0-9]{1,2}$/, height: /^[0-9]{3}$/, range: /^(30|50|100|auto)$/,
-    strong: /^((ge|le)[0-9]{2,3})?$/, topmost: /^(true|false)$/, 'theme-colors': /^[{][^]{0,4000}[}]$/ };
+    strong: /^((ge|le)[0-9]{2,3})?$/, trend: /^(all|up|down)$/, mas: /^(3|5|10|20)$/, map: /^(3|5|10|20)$/, two: /^(true|false)$/, topmost: /^(true|false)$/, 'theme-colors': /^[{][^]{0,4000}[}]$/ };
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
 const kstDay = t => new Date(t + 9 * 3600000).toISOString().slice(0, 10);
 const kstMinute = t => { const d = new Date(t + 9 * 3600000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };

@@ -186,7 +186,7 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
         const kept = { cols: '6', strong: '', 'theme-colors': '{"반도체":1}', tab: 'rank' };
         assert.deepEqual((await get('/api/multi-tracking/settings')).settings, kept);
         assert.deepEqual(JSON.parse(fs.readFileSync(userSettings, 'utf8')), { tabs: [1], contents: { a: 1 }, memoHtml: 'm', updatedAt: 5, multiTracking: kept }, '다른 설정은 그대로');
-        for (const bad of [{ cols: 'x' }, { unknown: '1' }, { tab: 'other' }, { cols: 6 }, { 'theme-colors': 'x'.repeat(5000) }, [], null])
+                for (const bad of [{ cols: 'x' }, { unknown: '1' }, { tab: 'other' }, { cols: 6 }, { 'theme-colors': 'x'.repeat(5000) }, [], null])
             assert.equal((await saveSettings(bad)).status, 400, JSON.stringify(bad));
         // 메인 화면의 평소 저장(server.js POST /api/settings)이 이 칸을 지우지 않는다
         const source = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf8');
@@ -197,6 +197,9 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
         mainSave({ body: { tabs: [2], contents: {}, multiTracking: { cols: '1' }, updatedAt: 9 } }, { json() {}, status: () => ({ json() {} }) });
         const afterMain = JSON.parse(fs.readFileSync(userSettings, 'utf8'));
         assert.deepEqual([afterMain.tabs, afterMain.multiTracking], [[2], kept], '메인 화면 저장 뒤에도 남는다');
+        assert.equal((await saveSettings({ trend: 'up', mas: '3', map: '20', two: 'true' })).status, 200, '추세 설정은 저장된다');
+        for (const bad of [{ trend: 'sideways' }, { mas: '4' }, { map: '' }, { two: 'yes' }])
+            assert.equal((await saveSettings(bad)).status, 400, JSON.stringify(bad));
 
         // ---- 이평선 재료: 저장된 일봉만, 필요한 날까지 없으면 503
         clock.t = at('2026-12-08T10:30:20');
