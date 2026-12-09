@@ -56,11 +56,15 @@ stocks.slice(0, 24).forEach((stock, i) => { // 마지막 종목은 자료 없음
 // 장 초반에 체결강도가 600%까지 튄 종목
 fs.appendFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-08', '100004_AL.jsonl'), Array.from({ length: 20 }, (_, i) => JSON.stringify(['p', '20261208' + hm(480 + i) + '00', 600, 50000, i])).join(String.fromCharCode(10)) + String.fromCharCode(10));
 
+const userSettings = path.join(root, 'user_settings_autosaved.json');
+fs.writeFileSync(userSettings, JSON.stringify({ tabs: [], contents: {} }));
 const session = req => /sid=admin/.test(req.headers.cookie || '') ? { email: 'admin@x' } : /sid=user/.test(req.headers.cookie || '') ? { email: 'user@x' } : null;
 const tracking = createMultiTracking({
     supply: { get store() { return supply.store; }, configure: (...args) => supply.configure(...args) },
     supplyMinute: query => kis.query(query), supplyDays: code => kis.store.dates(code),
-    strength, minuteStore, openDate, session, now
+    strength, minuteStore, openDate, session, now, settingsFile: () => userSettings,
+    daily: { saved: symbol => symbol === '100001_AL' ? { through: '20261207', rows: Array.from({ length: 120 }, (_, i) => {
+        const day = new Date(Date.parse('2026-12-07T00:00:00Z') - (119 - i) * 86400000).toISOString().slice(0, 10).replaceAll('-', ''); return { dt: day, open_pric: '50000', cur_prc: String(49700 + i % 5 * 150) }; }) } : null }
 });
 tracking.setRank('turnover', [{ stk_cd: '100003', stk_nm: '시험종목3' }, { stk_cd: '999999', stk_nm: '미등록종목' }, { stk_cd: '100001', stk_nm: '시험종목1' }]);
 tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_cd: '100007', stk_nm: '시험종목7' }]);
@@ -86,6 +90,8 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         // ---- 쿠키 없는 앱 창: 주소의 여는 토큰으로 연결
         const launch = (await (await fetch(base + '/api/multi-tracking/window', { method: 'POST', headers: { cookie: 'sid=admin', 'Content-Type': 'application/json' }, body: '{}' })).json()).token;
         const context = await browser.newContext({ viewport: { width: 1500, height: 900 } });
+        // 화면 시계도 시험 날(12/8 장중)로: 이평선의 '오늘 시가'가 화면 날짜를 본다
+        await context.addInitScript(start => { const real = Date.now.bind(Date), offset = start - real(); Date.now = () => real() + offset; }, clock.t);
         const page = await context.newPage();
         page.on('pageerror', error => errors.push(error.message));
         page.on('console', message => { if (message.type() === 'error' && !/favicon|409|Failed to load resource/.test(message.text())) errors.push(message.text()); });
@@ -119,6 +125,18 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         for (const key of ['strengthRed', 'strengthBlue', 'strengthBase', 'foreign', 'institution', 'program', 'supplyBase']) assert.ok(painted[key] > 20, key + ' ' + JSON.stringify(painted));
         assert.equal(await page.locator('.tile[data-code="100025"] .info').textContent(), '저장 자료 없음');
         await shot(page, '1-reg-today');
+
+        // 이평선: 다른 카드와 같은 색(5일 자홍). 저장된 일봉이 있는 종목에만 그린다(2026-12-09)
+        const magenta = code => page.evaluate(code => {
+            const canvas = document.querySelector(`.tile[data-code="${code}"] canvas`), ratio = devicePixelRatio, third = (canvas.clientHeight - 12) / 3;
+            const data = canvas.getContext('2d').getImageData(0, 0, Math.floor((canvas.clientWidth - 36) * ratio), Math.floor(third * ratio)).data;
+            let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 80 && data[i + 2] > 200 && data[i + 3] > 100) n++; return n;
+        }, code);
+        await page.waitForFunction(() => performance.getEntriesByType('resource').some(e => e.name.includes('multi-tracking/day-ma')));
+        await page.waitForTimeout(500);
+        assert.ok(await magenta('100001') > 20, '이평선 ' + await magenta('100001'));
+        assert.equal(await magenta('100002'), 0, '일봉이 없는 종목에는 없다');
+        await shot(page, '9-ma');
 
         // 체결강도 세로축은 모든 종목이 같다(2026-12-08): 튄 종목이 있어도 50~150%, 범위를 넘는 부분은 그리지 않는다
         const axisLabels = () => page.evaluate(() => {
@@ -282,12 +300,45 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         }
         await page.selectOption('#cols', '4');
 
+        // ---- 열 수는 종목이 가장 많은 테마 묶음까지만(2026-12-09). 고른 값은 기억해 두고 묶음이 커지면 되돌린다
+        const colOptions = () => page.locator('#cols option').allTextContents();
+        const themesBefore = Object.fromEntries(supply.store.config().stocks.map(s => [s.code, s.theme || '']));
+        const codesNow = () => supply.store.config().stocks.map(s => s.code);
+        await page.selectOption('#cols', '12');
+        await supply.configure(codesNow(), supply.store.config().revision, undefined, Object.fromEntries(codesNow().map((code, i) => [code, '묶음' + Math.floor(i / 5)])));
+        await reloadAll();
+        await page.waitForFunction(() => document.querySelectorAll('#cols option').length === 5, null, { timeout: 5000 });
+        assert.deepEqual([await colOptions(), await page.inputValue('#cols'), await columnsIn()], [['1', '2', '3', '4', '5'], '5', 5]);
+        await page.click('[data-tab="rank"]');
+        await page.waitForFunction(() => document.querySelectorAll('#cols option').length === 11);
+        assert.equal(await page.inputValue('#cols'), '12', '순위 탭은 테마가 없어 제한하지 않는다');
+        await page.click('[data-tab="reg"]');
+        await page.waitForFunction(() => document.querySelectorAll('#cols option').length === 5);
+        await supply.configure(codesNow(), supply.store.config().revision, undefined, themesBefore);
+        await reloadAll();
+        await page.waitForFunction(() => document.getElementById('cols').value === '12', null, { timeout: 5000 });
+        assert.equal((await colOptions()).length, 11);
+        await page.selectOption('#cols', '4');
+
+        // 찾기 · 거르기로 일부만 보일 때는 보이는 묶음 기준, 지우면 고른 열 수로 돌아온다
+        await page.selectOption('#cols', '12');
+        await page.fill('#filter', '조선');
+        assert.deepEqual([await colOptions(), await page.inputValue('#cols'), await columnsIn()], [['1', '2'], '2', 2]);
+        await page.fill('#filter', '');
+        assert.deepEqual([(await colOptions()).length, await page.inputValue('#cols')], [11, '12']);
+        await page.selectOption('#cols', '4');
+
         // 더 불러오기: 하루씩 앞에 붙고 지난날은 캔들, 더 없으면 비활성 · 당일로 복귀
         await page.click('#more');
         await page.waitForFunction(() => /2026-12-07 ~ 2026-12-08/.test(document.getElementById('main').dataset.state));
         await page.waitForTimeout(500);
         painted = await paintOf('100001');
         assert.ok(painted.priceRed > 20 && painted.priceLine > 50, '지난날 캔들 + 오늘 선 ' + JSON.stringify(painted));
+        assert.ok(await page.evaluate(() => {
+            const canvas = document.querySelector('.tile[data-code="100001"] canvas'), ratio = devicePixelRatio, third = (canvas.clientHeight - 12) / 3;
+            const data = canvas.getContext('2d').getImageData(0, 0, Math.floor((canvas.clientWidth - 36) / 2 * ratio), Math.floor(third * ratio)).data;
+            let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 80 && data[i + 2] > 200 && data[i + 3] > 100) n++; return n > 10;
+        }), '지난날 구간에도 이평선');
         await page.click('#more');
         await page.waitForFunction(() => /2026-12-04 ~ 2026-12-08/.test(document.getElementById('main').dataset.state) && document.getElementById('more').disabled);
         await page.waitForTimeout(500);
@@ -498,6 +549,36 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         clock.t = at('2026-12-08T21:00:00');
         await reloadAll();
         await page.waitForFunction(() => /당일 2026-12-08/.test(document.getElementById('main').dataset.state));
+
+        // ---- 고른 탭 · 체결강도 범위 · 열 · 순위 보기는 창을 다시 읽어도 남는다(2026-12-09)
+        await page.click('[data-tab="rank"]');
+        await page.click('[data-view="views"]');
+        await page.selectOption('#strong', 'ge50');
+        await page.selectOption('#cols', '6');
+        await page.reload();
+        await page.waitForFunction(() => document.querySelectorAll('.tile .no').length > 0);
+        assert.deepEqual([await page.getAttribute('[data-tab="rank"]', 'class'), await page.getAttribute('[data-view="views"]', 'class'), await page.inputValue('#strong'), await page.inputValue('#cols')], ['on', 'on', 'ge50', '6']);
+        assert.equal(await page.getAttribute('[data-tab="reg"]', 'class'), '');
+        assert.equal(await page.locator('.group[data-rank="turnover"]').count(), 0, '저장한 순위 보기로 열린다');
+        // 다른 PC(저장값이 없는 새 브라우저)에서 같은 계정으로 열어도 같은 설정이다
+        await page.waitForTimeout(500);
+        const other = await browser.newContext({ viewport: { width: 1500, height: 900 } });
+        await other.addCookies([{ name: 'sid', value: 'admin', url: base }]);
+        const second = await other.newPage();
+        second.on('pageerror', error => errors.push(error.message));
+        await second.goto(base + '/multi-tracking.html');
+        await second.waitForFunction(() => document.querySelectorAll('.tile .no').length > 0);
+        assert.deepEqual([await second.getAttribute('[data-tab="rank"]', 'class'), await second.getAttribute('[data-view="views"]', 'class'), await second.inputValue('#strong'), await second.inputValue('#cols')], ['on', 'on', 'ge50', '6']);
+        // 메인 화면 설정처럼 계정이 달라도 같은 값이다
+        const another = await browser.newContext();
+        await another.addCookies([{ name: 'sid', value: 'user', url: base }]);
+        const third = await another.newPage();
+        await third.goto(base + '/multi-tracking.html');
+        await third.waitForFunction(() => document.querySelectorAll('.tile .no').length > 0);
+        assert.deepEqual([await third.getAttribute('[data-tab="rank"]', 'class'), await third.inputValue('#strong'), await third.inputValue('#cols')], ['on', 'ge50', '6'], '설정 파일은 계정 공통');
+        await other.close(); await another.close();
+        await page.selectOption('#strong', ''); await page.selectOption('#cols', '4'); await page.click('[data-view="all"]'); await page.click('[data-tab="reg"]');
+        await page.waitForTimeout(800);
 
         // ---- 서버가 연결을 잊으면(재시작) 안내
         await page.evaluate(() => sessionStorage.setItem('multi-tracking-token', 'f'.repeat(64)));

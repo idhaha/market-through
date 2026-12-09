@@ -66,3 +66,31 @@ test('다른 API와 예전 키움 연속조회 키는 그대로 지나간다', a
     await http.post('https://api.kiwoom.com/api/dostk/chart', { stk_cd: '005930_AL', base_dt: '20261120' }, { headers: { 'api-id': 'ka10081', 'cont-yn': 'Y', 'next-key': 'KIWOOM' } });
     assert.deepEqual(seen, ['ka10060', 'ka10081']);
 });
+
+test('일봉 수집(멀티 트래킹 이평선): 하루 한 번만 키움을 부르고, 저장분 읽기는 부르지 않는다', async t => {
+    const directory = setup(t), calls = [];
+    const store = () => createKiwoomDailyStore({ directory, now: () => NOW, log: () => {} });
+    const first = store();
+    const service = require('../../day-ma-service').createDayMaService({ kiwoomHttp: first.wrap(kiwoom(calls)), getKiwoomToken: async () => 'T', now: () => NOW });
+    assert.equal(first.saved('005930_AL'), null);
+    assert.equal(first.covers('005930_AL', '20261118'), false);
+    await service.query({ target: 'stock:005930', from: '20261118', to: '20261118' });
+    assert.equal(calls.length, 1, '종목마다 한 번');
+    const again = store(); // 서버를 다시 시작해도
+    assert.equal(again.covers('005930_AL', '20261118'), true, '같은 날은 다시 받지 않는다');
+    assert.equal(again.saved('005930_AL').through, '20261118');
+    assert.equal(again.saved('005930_AL').rows.length, 600);
+    assert.equal(again.covers('005930_AL', '20261119'), false, '다음 거래일에는 다시 받는다');
+    await service.query({ target: 'stock:005930', from: '20261119', to: '20261119' });
+    assert.deepEqual([calls.length, store().saved('005930_AL').through, store().covers('005930_AL', '20261119')], [2, '20261119', true]);
+    assert.equal(calls.length, 2);
+});
+
+test('상장한 지 얼마 안 된 종목(600봉 미만)도 받은 것으로 본다', async t => {
+    const directory = setup(t);
+    const rows = DAYS.slice(1, 31).map(dt => ({ dt, cur_prc: '100', open_pric: '100' }));
+    const store = createKiwoomDailyStore({ directory, now: () => NOW, log: () => {} });
+    const http = store.wrap({ post: async () => ({ data: { return_code: 0, stk_dt_pole_chart_qry: rows }, headers: { 'cont-yn': 'N' } }) });
+    await ask(http, DAYS[1]);
+    assert.equal(store.covers('005930_AL', DAYS[1]), true);
+});

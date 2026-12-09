@@ -7,10 +7,14 @@
 //  - 테마 · 순서 변경은 종목추가 창과 같은 등록 목록을 바꾼다. 종목 추가 · 삭제는 막는다.
 // 창 연결은 주문창과 같은 두 단계 토큰이다(여는 토큰 5분 · 한 번 → 창 토큰 24시간, 서버 메모리).
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 
 const LAUNCH_MS = 5 * 60000, GRANT_MS = 86400000;
 const RANK_ROWS = 20, MAX_CODES = 20, OPEN = 480, CLOSE = 1200;
 const CODE = /^[0-9A-Za-z]{6}$/, DAY = /^\d{4}-\d{2}-\d{2}$/;
+// 화면 설정(2026-12-09): 메인 화면 설정 파일(user_settings)의 multiTracking 칸에 저장해 어느 PC에서 열어도 같다. 아래 이름과 값만 받는다.
+const SETTINGS = { tab: /^(rank|reg)$/, rankview: /^(all|turnover|views)$/, cols: /^[0-9]{1,2}$/, height: /^[0-9]{3}$/, range: /^(30|50|100|auto)$/,
+    strong: /^((ge|le)[0-9]{2,3})?$/, topmost: /^(true|false)$/, 'theme-colors': /^[{][^]{0,4000}[}]$/ };
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
 const kstDay = t => new Date(t + 9 * 3600000).toISOString().slice(0, 10);
 const kstMinute = t => { const d = new Date(t + 9 * 3600000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
@@ -20,7 +24,39 @@ const price = value => { const n = Math.abs(Number(String(value ?? '').replace(/
 const rankCode = value => { const text = String(value || '').replace(/_(AL|NX)$/i, '').replace(/[^0-9A-Za-z]/g, ''); return text.length === 7 && text.startsWith('A') ? text.slice(1) : text; };
 
 function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minuteStore, openDate = () => null, openDelays = () => ({}),
-    session, now = Date.now, log = () => {} }) {
+    session, settingsFile = null, daily = null, now = Date.now, log = () => {} }) {
+    // ---- 화면 설정 저장: 메인 화면 설정 파일의 한 칸(모든 계정 공통, 메인 화면 설정과 같은 방식)
+    function readSettings() {
+        try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); }
+        catch (error) { if (error.code === 'ENOENT') return null; throw error; } // 깨진 파일은 덮어쓰지 않는다
+    }
+    const settings = () => (settingsFile && readSettings()?.multiTracking) || null;
+    function saveSettings(input) {
+        const entries = input && typeof input === 'object' && !Array.isArray(input) ? Object.entries(input) : [];
+        if (!entries.length || entries.some(([key, value]) => !Object.hasOwn(SETTINGS, key) || typeof value !== 'string' || !SETTINGS[key].test(value)))
+            throw failure('잘못된 멀티 트래킹 설정입니다.');
+        const all = settingsFile && readSettings();
+        // 설정 파일이 없을 때 이 칸만으로 만들면 메인 화면이 빈 설정으로 읽으므로 만들지 않는다.
+        if (!all) throw failure('메인 화면 설정 파일이 아직 없어 저장하지 못했습니다.', 409);
+        all.multiTracking = { ...(all.multiTracking || {}), ...Object.fromEntries(entries) };
+        const file = settingsFile(), temp = `${file}.${process.pid}.mt.tmp`;
+        fs.writeFileSync(temp, JSON.stringify(all, null, 2));
+        fs.renameSync(temp, file);
+    }
+    // ---- 이평선 재료(day-ma.js): 저장된 일봉만 읽는다. 아직 필요한 날까지 저장되지 않았으면 503(화면이 잠시 뒤 다시 묻는다).
+    function dayMa(input = {}) {
+        const code = String(input.target || '').replace(/^stock:/, ''), from = String(input.from || ''), to = String(input.to || '');
+        if (!CODE.test(code) || !/^[0-9]{8}$/.test(from) || !/^[0-9]{8}$/.test(to) || from > to) throw failure('잘못된 이평 조회 조건입니다.');
+        const dashed = day => `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`, compact = day => day.replaceAll('-', '');
+        const yesterday = compact(kstDay(now() - 86400000)), through = to < yesterday ? to : yesterday;
+        let need = dashed(through);
+        if (!openDay(need)) need = previousOpenDay(need);
+        const record = daily?.saved(`${code}_AL`);
+        if (!record || record.through < compact(need)) throw failure('저장된 일봉이 아직 없습니다.', 503);
+        const first = compact(kstDay(Date.parse(dashed(from) + 'T00:00:00+09:00') - 140 * 86400000)); // 60일선에 필요한 앞선 날
+        const rows = record.rows.filter(row => row.dt >= first && row.dt <= through).map(row => [String(row.dt), price(row.open_pric), price(row.cur_prc)]).filter(row => row[1] && row[2]);
+        return { success: true, target: `stock:${code}`, through, rows };
+    }
     // ---- 순위 기억
     const ranks = { turnover: null, views: null };
     function setRank(kind, items) {
@@ -140,7 +176,7 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
     const expired = '멀티 트래킹 창 연결이 끝났습니다(서버 재시작 등). 메인 화면에서 멀티 트래킹 버튼을 다시 누르세요.';
     const tidy = () => { const t = now(); for (const map of [launches, grants]) for (const [key, value] of map) if (value.expiresAt <= t) map.delete(key); };
     const exchangePath = '/multi-tracking/window-exchange';
-    const windowPaths = ['/multi-tracking/overview', '/multi-tracking/data', '/multi-tracking/arrange']; // 창 토큰으로 쓸 수 있는 곳
+    const windowPaths = ['/multi-tracking/overview', '/multi-tracking/data', '/multi-tracking/arrange', '/multi-tracking/settings', '/multi-tracking/day-ma']; // 창 토큰으로 쓸 수 있는 곳
     const handles = req => (req.path === exchangePath && !!req.headers['x-mt-launch']) || (!!req.headers['x-mt-token'] && windowPaths.includes(req.path));
     function authorize(req, res, next) {
         if (req.path === exchangePath) {
@@ -179,11 +215,14 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
             const launch = launches.get(String(req.body?.token || ''));
             res.json({ connected: !!(launch && launch.email === req.authUser.email && launch.used && grants.has(launch.grant)) });
         }));
+        app.get('/api/multi-tracking/settings', route((req, res) => res.json({ success: true, settings: settings() })));
+        app.post('/api/multi-tracking/settings', route((req, res) => { saveSettings(req.body?.settings); res.json({ success: true }); }));
+        app.get('/api/multi-tracking/day-ma', route((req, res) => res.json(dayMa(req.query))));
         app.get('/api/multi-tracking/overview', route((req, res) => res.json(overview())));
         app.get('/api/multi-tracking/data', route(async (req, res) => res.json(await data(req.query))));
         app.post('/api/multi-tracking/arrange', route(async (req, res) => res.json(await arrange(req.body))));
     }
-    return { setRank, overview, data, arrange, handles, authorize, mount };
+    return { setRank, overview, data, arrange, settings, handles, authorize, mount };
 }
 
 module.exports = { createMultiTracking, LAUNCH_MS };

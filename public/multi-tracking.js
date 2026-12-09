@@ -30,6 +30,40 @@
         return body;
     }
 
+    // 이평선(day-ma.js)의 일봉은 이 창의 저장분 조회로 받는다
+    window.RankDayMaSource = (target, from, to) => request('/api/multi-tracking/day-ma?' + new URLSearchParams({ target, from, to }));
+    const timeOf = (day, minute) => Date.parse(day + 'T' + hhmm(minute) + ':00+09:00');
+
+    // ---- 설정 기억(2026-12-09): 서버의 설정 파일에 저장해 어느 PC에서 열어도 같다. 이 PC의 localStorage는 서버를 읽기 전의 임시값이다.
+    const PREFS = ['tab', 'rankview', 'cols', 'height', 'range', 'strong', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
+    let unsent = null;
+    function remember(key, value) {
+        localStorage.setItem(PREF + key, value);
+        touched.add(key);
+        if (!unsent) {
+            unsent = {};
+            setTimeout(async () => { // 한 번에 여러 값이 바뀌면 묶어 보낸다
+                const body = JSON.stringify({ settings: unsent });
+                unsent = null;
+                try { await request('/api/multi-tracking/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }); }
+                catch { toast('설정을 서버에 저장하지 못했습니다. 이 PC에만 남습니다.'); }
+            });
+        }
+        unsent[key] = String(value);
+    }
+    const touched = new Set(); // 서버 설정이 오기 전에 이 창에서 바꾼 것은 덮어쓰지 않는다
+    async function loadSettings() {
+        let saved;
+        try { saved = (await request('/api/multi-tracking/settings')).settings; }
+        catch { return; } // 못 읽으면 이 PC의 값으로 연다
+        for (const key of PREFS) {
+            if (touched.has(key)) continue;
+            if (saved) { if (saved[key] == null) localStorage.removeItem(PREF + key); else localStorage.setItem(PREF + key, saved[key]); }
+            else if (localStorage.getItem(PREF + key) != null) remember(key, localStorage.getItem(PREF + key)); // 서버에 처음: 이 PC의 값을 올린다
+        }
+        if (saved) applySettings();
+    }
+
     // ---- 상태
     let tab = 'reg', overview = null, days = [], hover = null, dragging = null, busy = false, again = null, fullAt = 0, structureKey = '';
     const cache = new Map();        // 날짜 → 종목 → { price, strength, supply }
@@ -37,8 +71,7 @@
     const rankOrder = { turnover: [], views: [] }; // 순위 탭에서 목록마다 보던 칸 순서(순위가 바뀌어도 제자리)
     // 순위 탭: 거래대금 순위와 실시간 조회순위를 섞지 않고 따로 놓는다. 보기: 모두 · 대금순위만 · 조회순위만
     const RANKS = { turnover: { title: '거래대금 순위', color: '#b45309' }, views: { title: '실시간 조회순위', color: '#0e7490' } };
-    let rankView = localStorage.getItem('multi-tracking-rankview');
-    if (!RANKS[rankView]) rankView = 'all';
+    let rankView = 'all';
     const rankKinds = () => rankView === 'all' ? Object.keys(RANKS) : [rankView];
     const tiles = new Map();
     // 확대 구간: 불러온 날들을 이어 붙인 시간축의 분 위치 [처음, 끝]. null이면 전체. 모든 칸이 함께 쓴다.
@@ -62,7 +95,7 @@
         if (colors[theme] == null) {
             const used = PALETTE.map((_, i) => Object.values(colors).filter(value => value === i).length);
             colors[theme] = used.indexOf(Math.min(...used));
-            localStorage.setItem('multi-tracking-theme-colors', JSON.stringify(colors));
+            remember('theme-colors', JSON.stringify(colors));
         }
         return PALETTE[colors[theme] % PALETTE.length];
     }
@@ -196,6 +229,13 @@
             c.fillStyle = '#64748b';
             days.forEach((day, i) => { for (let m = OPEN; m < CLOSE; m += step) if (seen(i, m) && x(i, m) <= pw - 26) c.fillText(days.length > 1 && m === OPEN ? day.slice(5) : hhmm(m), x(i, m) + 1, h - 2); });
         }
+        // 다른 카드와 같은 일봉 기준 이평선(5 · 10 · 20 · 60일, docs/MINUTE_DAILY_MA.md). 세로축은 가격으로만 정하고 밖은 잘린다.
+        const averages = y => {
+            const points = data.flatMap((part, i) => (part?.price.rows || []).map(row => ({ t: timeOf(days[i], row[0]), i, m: row[0], open: row[1] })));
+            const [top, height] = areas.price;
+            window.RankDayMa?.draw(c, { target: 'stock:' + code, candles: points, visible: points.filter(p => seen(p.i, p.m)), x: p => x(p.i, p.m), y,
+                left: 0, right: pw, top: top - 2, bottom: top + height + 2, redraw: () => { if (tile.visible && tiles.size) draw(tile); } });
+        };
         // 가격: 선(오늘) 또는 캔들(지난날)
         const hasPrice = data.some(part => part?.price.rows.length);
         const priceValues = data.flatMap((part, i) => {
@@ -225,6 +265,7 @@
                     c.fillRect(px, Math.min(y(o), y(close)), width, Math.max(1, Math.abs(y(o) - y(close))));
                 }
             }));
+            averages(y);
         } else empty(areas.price);
         // 체결강도: 100%가 늘 영역 가운데. 강도 축 선택이 숫자면 모든 종목이 같은 범위이고 넘는 부분은 그리지 않는다(영역에서 잘림. 세로선 값은 실제 값).
         // '자동'이면 종목마다 자료가 다 들어오게 연다.
@@ -454,6 +495,22 @@
         }
     }
 
+    // 열 수(2026-12-09): 등록 종목 탭에서는 지금 보이는 테마 묶음(테마 없음 포함) 중 종목이 가장 많은 묶음의 수까지만 고를 수 있다.
+    // 고른 값은 그대로 기억하고, 묶음보다 크면 묶음 크기로 줄여 보여 준다. 반환: 화면의 열 수가 바뀌었는지
+    const COLUMNS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12];
+    function fitCols(shown = overview?.stocks) {
+        let max = COLUMNS.at(-1);
+        if (tab === 'reg' && overview && shown?.length) {
+            const nameOf = groupNamer(overview.stocks), sizes = new Map();
+            for (const stock of shown) sizes.set(nameOf(stock), (sizes.get(nameOf(stock)) || 0) + 1);
+            max = Math.min(max, Math.max(...sizes.values()));
+        }
+        const list = [...new Set([...COLUMNS.filter(n => n <= max), max])], select = $('cols'), before = select.value;
+        if ([...select.options].map(option => option.value).join() !== list.join()) select.replaceChildren(...list.map(n => new Option(String(n))));
+        const wanted = Number(localStorage.getItem(PREF + 'cols')) || 4;
+        select.value = String(list.filter(n => n <= wanted).at(-1) || list[0]);
+        return select.value !== before;
+    }
     function layout() {
         const cols = Number($('cols').value);
         main.style.setProperty('--cols', cols);
@@ -509,7 +566,9 @@
         const key = JSON.stringify([tab, word, $('strong').value, overview.stocks.map(s => s.theme), tab === 'reg' ? overview.stocks.map(groupNamer(overview.stocks)) : '', tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
         const rebuild = key !== structureKey;
         if (rebuild && document.activeElement?.closest?.('.tile select')) return;
+        const resized = fitCols(stocks);
         if (rebuild) { structureKey = key; build(stocks); }
+        else if (resized) layout();
         for (const tile of tiles.values()) {
             tile.idle = idleText(tile.stock); tile.price.textContent = lastPrice(tile.code);
             tile.drawn = false;
@@ -533,9 +592,10 @@
     }
 
     // ---- 조작
+    function markTab() { document.querySelectorAll('[data-tab]').forEach(button => button.classList.toggle('on', button.dataset.tab === tab)); }
     document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => {
-        tab = button.dataset.tab;
-        document.querySelectorAll('[data-tab]').forEach(other => other.classList.toggle('on', other === button));
+        tab = button.dataset.tab; remember('tab', tab);
+        markTab();
         $('filter').value = ''; hover = null; scrollTo(0, 0); paint(); void reload('view');
     }));
     $('today').addEventListener('click', () => { if (!overview) return; days = [overview.sessionDay]; zoom = null; paint(); void reload('view'); });
@@ -546,32 +606,34 @@
     });
     const redraw = () => { for (const tile of tiles.values()) { tile.drawn = false; if (tile.visible) draw(tile); } };
     const applyHeight = () => main.style.setProperty('--plot', $('height').value + 'px');
-    // 열 · 높이 · 강도 축 선택은 이 PC의 창에 기억한다
-    for (const [id, apply] of [['cols', () => layout()], ['height', applyHeight], ['range', () => {}]]) {
-        const select = $(id), saved = localStorage.getItem('multi-tracking-' + id);
-        if (saved && [...select.options].some(option => option.value === saved)) select.value = saved;
-        select.addEventListener('change', () => { localStorage.setItem('multi-tracking-' + id, select.value); apply(); redraw(); });
-    }
-    applyHeight();
+    for (const [id, apply] of [['cols', () => layout()], ['height', applyHeight], ['range', () => {}]])
+        $(id).addEventListener('change', () => { remember(id, $(id).value); apply(); redraw(); });
     $('filter').addEventListener('input', paint);
-    $('strong').value = ''; // 열 때는 늘 전체(브라우저가 되살린 선택으로 종목이 숨지 않게)
-    $('strong').addEventListener('change', () => { hover = null; scrollTo(0, 0); paint(); });
+    $('strong').addEventListener('change', () => { remember('strong', $('strong').value); hover = null; scrollTo(0, 0); paint(); });
     $('sortRank').addEventListener('click', () => { rankOrder.turnover = []; rankOrder.views = []; paint(); });
     const markView = () => document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('on', button.dataset.view === rankView));
     document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
-        rankView = button.dataset.view; localStorage.setItem('multi-tracking-rankview', rankView);
+        rankView = button.dataset.view; remember('rankview', rankView);
         markView(); hover = null; scrollTo(0, 0); paint(); void reload('view');
     }));
-    markView();
     document.addEventListener('dragover', event => { if (!dragging) return; if (event.clientY < 120) scrollBy(0, -18); else if (event.clientY > innerHeight - 70) scrollBy(0, 18); });
     addEventListener('resize', () => { layout(); redraw(); });
     const topmost = $('topmost');
-    topmost.checked = localStorage.getItem('multi-tracking-topmost') === 'true';
     const sendTopmost = () => window.chrome?.webview?.postMessage('topmost:' + topmost.checked);
-    topmost.addEventListener('change', () => { localStorage.setItem('multi-tracking-topmost', String(topmost.checked)); sendTopmost(); });
-    sendTopmost();
+    topmost.addEventListener('change', () => { remember('topmost', String(topmost.checked)); sendTopmost(); });
+    // 저장된 값(localStorage)을 화면에 적용한다. 없는 값은 처음 상태.
+    function applySettings() {
+        const saved = key => localStorage.getItem(PREF + key);
+        tab = saved('tab') === 'rank' ? 'rank' : 'reg'; markTab();
+        rankView = RANKS[saved('rankview')] ? saved('rankview') : 'all'; markView();
+        for (const [id, fallback] of [['height', '312'], ['range', '50'], ['strong', '']])
+            $(id).value = [...$(id).options].some(option => option.value === saved(id)) ? saved(id) : fallback;
+        applyHeight(); fitCols();
+        topmost.checked = saved('topmost') === 'true'; sendTopmost();
+    }
+    applySettings();
     // 메인 화면에서 버튼을 다시 누르면 앱이 열린 창에 새 여는 토큰을 준다(앱이 항상 위를 끄므로 되돌린다)
-    window.refreshNativeMultiTrackingCredentials = next => { sendTopmost(); ready = exchange(next); void reload('full'); };
+    window.refreshNativeMultiTrackingCredentials = next => { sendTopmost(); ready = exchange(next); return reload('full'); };
     // 장중(평일 08:00~20:01)에만 1분마다. 서버가 휴장일이라고 하면 멈춘다. 날짜가 바뀌면 한 번 다시 읽는다.
     setInterval(() => {
         if (document.hidden || linkError) return;
@@ -582,5 +644,5 @@
     }, 60000);
     // 숨어 있던 창이 다시 보이면 1분 주기를 기다리지 않고 바로 읽는다. 마감 뒤에 다시 봐도 놓친 구간이 채워진다.
     document.addEventListener('visibilitychange', () => { if (!document.hidden && !linkError && overview) void reload('view'); });
-    void reload('full');
+    void loadSettings().then(() => reload('full'));
 })();

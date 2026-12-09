@@ -53,7 +53,8 @@ flows('2026-12-08', '10:10', 300, -70, 60);
 const tracking = createMultiTracking({
     supply: { get store() { return supply.store; }, configure: (...args) => supply.configure(...args) },
     supplyMinute: query => kis.query(query), supplyDays: code => kis.store.dates(code),
-    strength, minuteStore, openDate, openDelays: () => ({}),
+    strength, minuteStore, openDate, openDelays: () => ({}), settingsFile: () => path.join(root, 'user_settings_autosaved.json'),
+    daily: { saved: symbol => symbol === '005930_AL' ? { through: '20261207', rows: [{ dt: '20261204', open_pric: '+100', cur_prc: '-110' }, { dt: '20261207', open_pric: '120', cur_prc: '130' }] } : null },
     session: req => sessions[req.headers.cookie] || null, now
 });
 const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user@x' } };
@@ -172,6 +173,41 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
             assert.equal((await get('/api/multi-tracking/overview')).sessionDay, expected, time);
         }
         fs.rmSync(path.join(root, 'kiwoom-strength-live', '2026-12-09'), { recursive: true });
+
+        // ---- 화면 설정은 메인 화면 설정 파일의 multiTracking 칸에 저장한다(2026-12-09)
+        const userSettings = path.join(root, 'user_settings_autosaved.json');
+        const saveSettings = (settings, who = admin) => call('/api/multi-tracking/settings', { ...who, body: { settings } });
+        assert.equal((await get('/api/multi-tracking/settings')).settings, null);
+        assert.equal((await saveSettings({ cols: '6' })).status, 409, '설정 파일이 없으면 만들지 않는다');
+        assert.equal(fs.existsSync(userSettings), false);
+        fs.writeFileSync(userSettings, JSON.stringify({ tabs: [1], contents: { a: 1 }, memoHtml: 'm', updatedAt: 5 }));
+        assert.equal((await saveSettings({ cols: '6', strong: 'ge100', 'theme-colors': '{"반도체":1}' })).status, 200);
+        assert.equal((await saveSettings({ tab: 'rank', strong: '' }, { token })).status, 200, '창 토큰으로도 저장');
+        const kept = { cols: '6', strong: '', 'theme-colors': '{"반도체":1}', tab: 'rank' };
+        assert.deepEqual((await get('/api/multi-tracking/settings')).settings, kept);
+        assert.deepEqual(JSON.parse(fs.readFileSync(userSettings, 'utf8')), { tabs: [1], contents: { a: 1 }, memoHtml: 'm', updatedAt: 5, multiTracking: kept }, '다른 설정은 그대로');
+        for (const bad of [{ cols: 'x' }, { unknown: '1' }, { tab: 'other' }, { cols: 6 }, { 'theme-colors': 'x'.repeat(5000) }, [], null])
+            assert.equal((await saveSettings(bad)).status, 400, JSON.stringify(bad));
+        // 메인 화면의 평소 저장(server.js POST /api/settings)이 이 칸을 지우지 않는다
+        const source = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf8');
+        const from = source.indexOf("app.post('/api/settings', "), to = source.indexOf("app.post('/api/settings/memo'", from);
+        let mainSave = null;
+        new Function('app', 'fs', 'SETTINGS_FILE', 'writeJsonAtomically', 'console', source.slice(from, to))(
+            { post: (url, handler) => { mainSave = handler; } }, fs, userSettings, (file, value) => fs.writeFileSync(file, JSON.stringify(value)), { log() {}, error() {} });
+        mainSave({ body: { tabs: [2], contents: {}, multiTracking: { cols: '1' }, updatedAt: 9 } }, { json() {}, status: () => ({ json() {} }) });
+        const afterMain = JSON.parse(fs.readFileSync(userSettings, 'utf8'));
+        assert.deepEqual([afterMain.tabs, afterMain.multiTracking], [[2], kept], '메인 화면 저장 뒤에도 남는다');
+
+        // ---- 이평선 재료: 저장된 일봉만, 필요한 날까지 없으면 503
+        clock.t = at('2026-12-08T10:30:20');
+        const ma = query => call('/api/multi-tracking/day-ma?' + query, { token });
+        const bars = await ma('target=stock:005930&from=20261208&to=20261208');
+        assert.deepEqual([bars.status, bars.body.through, bars.body.rows], [200, '20261207', [['20261204', 100, 110], ['20261207', 120, 130]]]);
+        assert.equal((await ma('target=stock:000660&from=20261208&to=20261208')).status, 503, '저장분 없음');
+        clock.t = at('2026-12-09T10:00:00');
+        assert.equal((await call('/api/multi-tracking/day-ma?target=stock:005930&from=20261209&to=20261209', admin)).status, 503, '전날 일봉이 아직 없으면 그리지 않게');
+        clock.t = at('2026-12-08T10:30:20');
+        assert.equal((await ma('target=index:kospi&from=20261208&to=20261208')).status, 400);
 
         // ---- 테마 · 순서: 구성은 그대로, 계속 저장 표시 유지
         clock.t = at('2026-12-08T10:31:00');

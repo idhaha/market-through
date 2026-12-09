@@ -44,9 +44,15 @@
         if (state.failed && state.failed.key === key && Date.now() - state.failed.at < RETRY_MS) return;
         state.pending = (async () => {
             try {
-                const response = await fetch(`/api/day-ma?target=${encodeURIComponent(target)}&from=${want}&to=${to}`, { cache: 'no-store' });
-                const result = await response.json();
-                if (!response.ok || !Array.isArray(result.rows)) throw new Error(result.error || '이평 일봉 조회 실패');
+                // 멀티 트래킹 창(2026-12-09)은 창 토큰으로 저장분만 읽는 자기 조회(RankDayMaSource)를 준다.
+                let result;
+                if (window.RankDayMaSource) result = await window.RankDayMaSource(target, want, to);
+                else {
+                    const response = await fetch(`/api/day-ma?target=${encodeURIComponent(target)}&from=${want}&to=${to}`, { cache: 'no-store' });
+                    result = await response.json();
+                    if (!response.ok) throw new Error(result.error || '이평 일봉 조회 실패');
+                }
+                if (!Array.isArray(result.rows)) throw new Error(result.error || '이평 일봉 조회 실패');
                 // 서버가 답한 끝 날이 화면 시계와 하루 어긋나도(자정 무렵) 같은 요청을 되풀이하지 않게, 요청한 범위는 받은 것으로 본다.
                 const through = String(result.through || need);
                 accept(state, result.rows, want, through > need ? through : need);

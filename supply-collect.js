@@ -5,6 +5,8 @@
 //   새 날부터 받는다(키움 저장소는 끝난 날만 저장한다). 2026-12-08 전에는 직전 거래일만 받아 새로 등록한 종목의 지난날이 비었다.
 // - 체결강도: 키움 ka10046이 가장 최근 거래일의 분 자료만 주므로 그날 밤 20:05~다음 거래일 08:00에 채운다.
 //   휴장일에는 낮에도 이어 받는다. 80종목 × 약 12건(ka10046 연속조회 + ka10047 날짜 확인) = 약 1,000건, 1초 간격이다.
+// - 일봉(2026-12-09): 멀티 트래킹 이평선용 직전 거래일까지의 일봉을 공용 일봉 저장소에 채운다. 저장소에 있으면 부르지 않고,
+//   없을 때만 받는다(등록 1분 안, 새 거래일이 된 밤 00:10 뒤). 위 두 작업이 도는 동안은 기다렸다가 부른다.
 // - 이미 있는 파일은 건너뛰므로 서버가 다시 시작해도 남은 종목부터 이어 받는다. 계속 저장 종목을 먼저 받는다.
 const kst = t => new Date(t + 9 * 3600000);
 const dayKey = t => kst(t).toISOString().slice(0, 10);
@@ -14,12 +16,14 @@ const { retentionStart } = require('./supply-prune');
 const MAX_ATTEMPTS = 3;                 // 키움 분봉: 지난날을 다시 받을 수 있어 그날 밤은 세 번까지만
 const STRENGTH_RETRY_MS = 10 * 60000;   // 체결강도: 그날 밤을 놓치면 못 받으므로 횟수 제한 없이 10분 뒤 다시
 
-function createSupplyCollector({ stocks, strength, candles, openDate, now = Date.now, log = () => {} }) {
+function createSupplyCollector({ stocks, strength, candles, daily = null, openDate, now = Date.now, log = () => {} }) {
     const done = new Set(), attempts = new Map(), retryAt = new Map();
-    const running = { candles: null, strength: null };
+    const running = { candles: null, strength: null, daily: null };
 
     const candleWindow = () => { const m = minuteOfDay(now()); return m >= 10 && m < 470; };
     const strengthWindow = () => { const m = minuteOfDay(now()); return m < 480 || m >= 1205 || openDate(dayKey(now())) === false; };
+    // 일봉(멀티 트래킹 이평선, 2026-12-09): 종목을 등록하면 1분 안에, 그 뒤에는 날마다 한 번. 장 시작 무렵(07:50~09:10)과 00:10 전은 피한다.
+    const dailyWindow = () => { const m = minuteOfDay(now()); return m >= 10 && !(m >= 470 && m < 550); };
     function previousTradingDay() {
         for (let i = 1; i <= 14; i++) {
             const day = dayKey(now() - i * 86400000), open = openDate(day);
@@ -87,6 +91,16 @@ function createSupplyCollector({ stocks, strength, candles, openDate, now = Date
                 const open = () => strengthWindow() && strength.sessionDay() === day;
                 jobs.push(once('strength', () => pass('strength', '체결강도', day, open, (code, d) => strength.collect(code, d, () => !open()))));
             }
+        }
+        if (daily && dailyWindow()) {
+            const previous = previousTradingDay();
+            const open = () => dailyWindow() && previousTradingDay() === previous;
+            // 분봉 · 체결강도 수집과 겹치지 않게, 그쪽이 도는 동안에는 기다렸다가 한 종목씩 받는다.
+            const one = async (code, day) => {
+                while (running.candles || running.strength) await Promise.allSettled([running.candles, running.strength]);
+                return open() ? daily(code, day) : 'aborted';
+            };
+            if (previous) jobs.push(once('daily', () => pass('daily', '일봉', previous.replaceAll('-', ''), open, one)));
         }
         return Promise.all(jobs);
     }

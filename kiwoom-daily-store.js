@@ -98,6 +98,14 @@ function createKiwoomDailyStore({ directory, now = Date.now, log = console.warn 
             }
         };
     }
-    return { wrap, fileOf };
+    // 저장된 종목 일봉(통합 수정주가)만 읽는다. 키움을 부르지 않는다. 가장 최근에 이어 받은 구간 { through, rows } 또는 null.
+    function saved(symbol) {
+        const value = load('ka10081', symbol, '1'), range = value.ranges.at(-1);
+        if (!range) return null;
+        return { through: range[1], rows: [...value.rows.values()].filter(row => row.dt >= range[0] && row.dt <= range[1]).sort((a, b) => String(a.dt).localeCompare(String(b.dt))) };
+    }
+    // base까지의 요청을 파일에서 답할 수 있는지(있으면 다시 받지 않는다)
+    const covers = (symbol, base) => !!fromStore(load('ka10081', symbol, '1'), base);
+    return { wrap, fileOf, saved, covers };
 }
 module.exports = { createKiwoomDailyStore };

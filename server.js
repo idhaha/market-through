@@ -174,7 +174,8 @@ const multiTracking = require('./multi-tracking').createMultiTracking({
     strength: { listDays: code => strengthService.listDays(code), stored: (code, day) => strengthService.stored(code, day) },
     minuteStore: { read: (symbol, day) => kiwoomMinuteStore.read(symbol, day), days: symbol => kiwoomMinuteStore.days(symbol) },
     openDate: date => tradingSession.openDate(date), openDelays: days => require('./market-open-delay').openDelayMap(days),
-    session: req => getSessionFromRequest(req), log: message => fileLog(message)
+    session: req => getSessionFromRequest(req), log: message => fileLog(message),
+    settingsFile: () => SETTINGS_FILE, daily: { saved: symbol => kiwoomDailyStore.saved(symbol) }
 });
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
@@ -303,7 +304,8 @@ createRankIndependentRelay({
 const kiwoomMinuteStore = require('./kiwoom-minute-store').createKiwoomMinuteStore({ directory: path.join(__dirname, 'data', 'kiwoom-minute') });
 const minuteStoreOptions = { minuteStore: kiwoomMinuteStore, keepStock: code => { try { return supplyService.store.config().archive.some(stock => stock.code === code); } catch { return false; } } };
 // 지난날 키움 일봉(ka10081 종목 · ka20006 지수) 저장(2026-11-22, kiwoom-daily-store.js): 다 받은 구간은 파일에서 답한다.
-const kiwoomDailyHttp = require('./kiwoom-daily-store').createKiwoomDailyStore({ directory: path.join(__dirname, 'data', 'kiwoom-daily'), log: fileLog }).wrap(indexHttp);
+const kiwoomDailyStore = require('./kiwoom-daily-store').createKiwoomDailyStore({ directory: path.join(__dirname, 'data', 'kiwoom-daily'), log: fileLog });
+const kiwoomDailyHttp = kiwoomDailyStore.wrap(indexHttp);
 const concentrationChartService = createConcentrationChartService({ axios: kiwoomDailyHttp, getAccessToken, marketCache, ...minuteStoreOptions,
     directoryFile: path.join(__dirname, 'data', 'stock-directory.json') });
 const supplyService = createSupplyService({
@@ -3053,7 +3055,8 @@ app.post('/api/settings', (req, res) => {
         }
 
         // Routine settings saves must never replace the last explicitly saved memo.
-        for (const key of ['memoHtml', 'memoDelta', 'memoUpdatedAt']) {
+        // multiTracking(2026-12-09)은 멀티 트래킹 창만 바꾼다. 메인 화면의 저장이 지우지 않게 같이 지킨다.
+        for (const key of ['memoHtml', 'memoDelta', 'memoUpdatedAt', 'multiTracking']) {
             if (savedSettings && Object.prototype.hasOwnProperty.call(savedSettings, key)) {
                 settings[key] = savedSettings[key];
             } else {
@@ -3315,6 +3318,14 @@ app.listen(PORT, async () => {
     setInterval(() => void strengthService.tick(() => supplyService.store.config().stocks.map(stock => stock.code)), 2000).unref();
     const supplyCollector = require('./supply-collect').createSupplyCollector({ stocks: () => supplyService.store.config().stocks,
         strength: strengthService, candles: (code, day) => concentrationChartService.collectMinuteDay(code, day),
+        // 일봉(멀티 트래킹 이평선): 공용 일봉 저장소(kiwoom-daily-store)에 직전 거래일까지 있으면 부르지 않는다. 없을 때만 한 번 받고
+        // (등록 1분 안 · 배포 직후 · 새 거래일이 된 밤 00:10 뒤), 부를 때는 다른 조회와 겹치지 않게 종목 사이를 3초 띄운다.
+        daily: async (code, day) => {
+            if (kiwoomDailyStore.covers(`${code}_AL`, day)) return 'skip';
+            await new Promise(resolve => setTimeout(resolve, 3000));
+            await dayMaService.query({ target: `stock:${code}`, from: day, to: day });
+            return kiwoomDailyStore.covers(`${code}_AL`, day) ? 'saved' : 'none';
+        },
         openDate: day => tradingSession.openDate(day), log: message => fileLog(message) });
     const collectSupplyFiles = () => supplyCollector.tick().catch(error => fileLog('[등록 종목 수집] 실패: ' + error.message));
     collectSupplyFiles(); setInterval(collectSupplyFiles, 60000).unref();

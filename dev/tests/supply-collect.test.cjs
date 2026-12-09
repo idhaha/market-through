@@ -71,3 +71,41 @@ test('키움 분봉 실패는 세 번까지만 다시 하고, 중간에 중단�
     await aborted.collector.tick(); assert.deepEqual(seen, ['222222']);
     await aborted.collector.tick(); assert.deepEqual(seen, ['222222', '222222', '111111']);
 });
+
+// ---- 일봉(멀티 트래킹 이평선, 2026-12-09)
+function withDaily(clock, overrides = {}) {
+    const got = [];
+    const run = make(clock, { daily: async (code, day) => { got.push([code, day]); return 'saved'; }, ...overrides });
+    return { ...run, got };
+}
+
+test('일봉은 장중에도 등록 종목마다 직전 거래일까지를 한 번 받고, 새로 등록한 종목은 다음 점검에서 받는다', async () => {
+    const list = [{ code: '111111' }, { code: '222222', keep: true }];
+    const { collector, got, calls, state } = withDaily('2026-12-07T10:00:00', { stocks: () => list });
+    await collector.tick(); await collector.tick();
+    assert.deepEqual(got, [['222222', '20261204'], ['111111', '20261204']]);
+    list.push({ code: '333333' }); await collector.tick();
+    assert.deepEqual(got.slice(2), [['333333', '20261204']], '새 종목만');
+    assert.deepEqual(calls, [], '장중에 분봉 · 체결강도는 받지 않는다');
+    state.clock = at('2026-12-08T10:00:00'); await collector.tick();
+    assert.deepEqual(got.slice(3).map(row => row[1]), ['20261207', '20261207', '20261207'], '다음 거래일에 한 번씩 더');
+});
+
+test('일봉은 장 시작 무렵(07:50~09:10)과 자정~00:10에는 받지 않는다', async () => {
+    for (const [clock, count] of [['2026-12-07T00:05:00', 0], ['2026-12-07T07:49:00', 2], ['2026-12-07T07:50:00', 0], ['2026-12-07T09:09:00', 0], ['2026-12-07T09:10:00', 2], ['2026-12-05T13:00:00', 2]]) {
+        const { collector, got } = withDaily(clock); await collector.tick();
+        assert.equal(got.length, count, clock);
+    }
+});
+
+test('일봉은 분봉 · 체결강도 수집이 끝난 뒤에 받는다(새벽 · 밤)', async () => {
+    for (const clock of ['2026-12-08T00:30:00', '2026-12-07T21:00:00']) {
+        const order = [];
+        const slow = name => async () => { await new Promise(resolve => setTimeout(resolve, 2)); order.push(name); return 'saved'; };
+        const { collector } = make(clock, { candles: slow('candles'), daily: async () => { order.push('daily'); return 'saved'; },
+            strength: { sessionDay: () => '2026-12-07', collect: slow('strength') } });
+        await collector.tick();
+        assert.deepEqual(order.slice(-2), ['daily', 'daily'], clock + ' ' + order.join(','));
+        assert.equal(order.indexOf('daily'), order.length - 2, clock);
+    }
+});
