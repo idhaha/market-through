@@ -14,6 +14,8 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-tracking-ui-'));
 const at = text => Date.parse(text + '+09:00');
 const clock = { t: at('2026-12-08T14:30:20') };
 const now = () => clock.t;
+// 장중 오늘 칸의 가로 폭(분): 지금(14:30) + 1시간을 10분 단위로 올린 15:30까지, 08:00부터 450분(2026-12-09). 지난날 · 장 마감 뒤는 720.
+const WIDTH = 450;
 const brokerCalls = [];
 const refuse = async (...args) => { brokerCalls.push(args[0]); throw new Error('증권사를 불렀습니다'); };
 const http = { get: refuse, post: refuse };
@@ -171,7 +173,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
 
         // 마우스 세로선은 화면의 모든 칸에 같은 시각
         const box = await page.locator('.tile[data-code="100001"] .plot').boundingBox();
-        await page.mouse.move(box.x + (box.width - 36) * ((600 - 480) / 720), box.y + 20);
+        await page.mouse.move(box.x + (box.width - 36) * ((600 - 480) / WIDTH), box.y + 20);
         const infos = await page.locator('.tile[data-code="100001"] .info, .tile[data-code="100002"] .info').allTextContents();
         for (const text of infos) assert.match(text, /^12-08 10:00 · [\d,]+ · 강도 [\d.]+ · 프 [^·]+ 외 [^·]+ 기 /, text);
         assert.deepEqual((await page.locator('.legend').textContent()).match(/프로그램|외국인|기관/g), ['프로그램', '외국인', '기관']);
@@ -179,14 +181,14 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         const inks = () => page.locator('.tile[data-code="100001"] .info span').evaluateAll(list => list.map(el => [el.textContent.split(' ')[0], el.textContent.split(' ')[1], getComputedStyle(el).color]));
         const seenColors = new Set();
         for (let minute = 580; minute <= 860; minute += 20) {
-            await page.mouse.move(box.x + (box.width - 36) * ((minute - 480) / 720), box.y + 20);
+            await page.mouse.move(box.x + (box.width - 36) * ((minute - 480) / WIDTH), box.y + 20);
             const [strong, ...flows] = await inks();
             assert.equal(strong[2], Number(strong[1]) >= 100 ? 'rgb(220, 38, 38)' : 'rgb(37, 99, 235)', strong.join(' '));
             seenColors.add(strong[2]);
             assert.deepEqual(flows.map(f => [f[0], f[2]]), [['프', 'rgb(139, 92, 246)'], ['외', 'rgb(225, 29, 72)'], ['기', 'rgb(22, 163, 74)']]);
         }
         assert.equal(seenColors.size, 2, '100 위 · 아래를 모두 확인');
-        await page.mouse.move(box.x + (box.width - 36) * ((600 - 480) / 720), box.y + 20);
+        await page.mouse.move(box.x + (box.width - 36) * ((600 - 480) / WIDTH), box.y + 20);
         const crosses = await page.locator('.cross').evaluateAll(list => list.filter(el => el.style.display === 'block').map(el => el.style.left));
         assert.ok(crosses.length >= 8 && new Set(crosses).size === 1, '보이는 칸 모두 같은 위치 ' + crosses.length);
         await shot(page, '2-crosshair');
@@ -194,7 +196,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
 
         // 끌어서 확대(2026-12-08): 한 칸에서 오른쪽으로 끌면 모든 칸이 같은 구간, 왼쪽으로 끌면 전체
         const plotOf = async code => page.locator(`.tile[data-code="${code}"] .plot`).boundingBox();
-        const xAt = (box, minute) => box.x + (box.width - 36) * ((minute - 480) / 720);
+        const xAt = (box, minute) => box.x + (box.width - 36) * ((minute - 480) / WIDTH);
         const drag = async (code, fromX, toX) => { const b = await plotOf(code); await page.mouse.move(fromX, b.y + 40); await page.mouse.down(); await page.mouse.move((fromX + toX) / 2, b.y + 40); await page.mouse.move(toX, b.y + 40); };
         const middle = async code => { const b = await plotOf(code); await page.mouse.move(b.x + (b.width - 36) / 2, b.y + 40); return page.locator(`.tile[data-code="${code}"] .info`).textContent(); };
         let b1 = await plotOf('100001');
@@ -221,7 +223,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         b1 = await plotOf('100001');
         await drag('100001', xAt(b1, 900), xAt(b1, 700)); await page.mouse.up();
         assert.doesNotMatch(await page.getAttribute('#main', 'data-state'), /확대/);
-        assert.match(await middle('100001'), /^12-08 14:00 · /);
+        assert.match(await middle('100001'), /^12-08 11:45 · /); // 08:00~15:30(450분)의 가운데
         // 살짝 움직인 클릭은 무시, 두 번 누르면 전체(전체 보기 단추는 없다)
         assert.equal(await page.locator('#unzoom').count(), 0);
         await drag('100001', xAt(b1, 700), xAt(b1, 700) + 4); await page.mouse.up();
@@ -587,6 +589,35 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.selectOption('#height', '540'); await page.selectOption('#range', '30');
         await page.reload();
         assert.deepEqual([await page.inputValue('#height'), await page.inputValue('#range')], ['540', '30'], '선택은 이 PC에 남는다');
+
+        // ---- 가로축(2026-12-09): 장중 오늘 칸은 지금 + 1시간(10분 단위 올림)까지만, 지난날과 장 마감 뒤는 08:00~20:00 전체
+        // 서버 시계를 앞뒤로 옮기므로 시각마다 새 여는 토큰으로 새 창을 연다.
+        const openAt = async time => {
+            clock.t = at(time);
+            const token = (await (await fetch(base + '/api/multi-tracking/window', { method: 'POST', headers: { cookie: 'sid=admin', 'Content-Type': 'application/json' }, body: '{}' })).json()).token;
+            const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 } });
+            await ctx.addInitScript(start => { const real = Date.now.bind(Date), offset = start - real(); Date.now = () => real() + offset; }, clock.t);
+            const p = await ctx.newPage(); p.on('pageerror', error => errors.push(error.message));
+            await p.goto(base + '/multi-tracking.html#token=' + token);
+            await p.waitForFunction(() => document.querySelectorAll('.tile').length === 25 && /갱신/.test(document.getElementById('main').dataset.state));
+            await p.waitForTimeout(500);
+            const edge = async fraction => {
+                const b = await p.locator('.tile[data-code="100001"] .plot').boundingBox();
+                await p.mouse.move(b.x + (b.width - 36) * fraction, b.y + 20);
+                return p.locator('.tile[data-code="100001"] .info').textContent();
+            };
+            return { p, ctx, edge };
+        };
+        let morning = await openAt('2026-12-08T09:03:10');
+        assert.match(await morning.edge(.999), /^12-08 10:(09|10) · /, '09:03이면 10:10까지');
+        await morning.p.click('#more');
+        await morning.p.waitForFunction(() => /2026-12-07 ~ 2026-12-08/.test(document.getElementById('main').dataset.state));
+        assert.match(await morning.edge(.999), /^12-08 10:(09|10) · /, '더 불러와도 오늘 칸은 같은 끝');
+        assert.match(await morning.edge(.25), /^12-07 1[0-9]:[0-9]{2} · /, '지난날 칸은 전체 폭(08:00~20:00)');
+        await morning.ctx.close();
+        const evening = await openAt('2026-12-08T21:00:00');
+        assert.match(await evening.edge(.999), /^12-08 (19:5\d|20:00) · /, '장 마감 뒤는 20:00까지');
+        await evening.ctx.close();
 
         await context.close();
 

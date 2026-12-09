@@ -132,6 +132,8 @@ async function main(){
         await other.goto(origin+'/vi-monitor.html#token='+await newLaunch());await other.waitForFunction(()=>document.querySelectorAll('#viBody tr[data-code]').length===3);
         assert.equal(await other.locator('#viBody tr[data-code="000660"]').evaluate(el=>el.classList.contains('vi-flash-down')),false);
         // 2026-11-16: once it no longer blinks, the row keeps a light direction background (down: light blue) and the light grey row line.
+        // 부하가 높을 때 스타일 적용이 늦어 빈 값을 읽는 일이 있어, 스타일이 입혀질 때까지 기다린 뒤 값을 확인한다(기대값은 그대로).
+        await other.waitForFunction(()=>{const td=document.querySelector('#viBody tr[data-code="000660"] td');return td&&getComputedStyle(td).backgroundColor!==''&&getComputedStyle(td).boxShadow!==''},null,{timeout:5000}).catch(()=>{});
         assert.deepEqual(await other.locator('#viBody tr[data-code="000660"] td').first().evaluate(td=>[td.parentElement.className,getComputedStyle(td).backgroundColor,getComputedStyle(td).boxShadow]),['vi-dir-down','rgb(239, 246, 255)','rgb(217, 226, 240) 0px -1px 0px 0px inset']);
         assert.equal(await other.locator('#viBody tr[data-code="005930"][data-exchange="KRX"]').evaluate(el=>el.classList.contains('vi-flash-up')),true);await other.close();
         assert.equal((await fetch(origin+'/api/vi-monitor/flash-dismiss',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:'005930',exchange:'KRX',startedAt:0})})).status,401);

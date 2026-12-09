@@ -77,9 +77,15 @@
     // 확대 구간: 불러온 날들을 이어 붙인 시간축의 분 위치 [처음, 끝]. null이면 전체. 모든 칸이 함께 쓴다.
     let zoom = null, zoomDrag = null;
     const MIN_ZOOM = 10;
-    const viewRange = () => zoom || [0, days.length * SPAN];
+    // 가로축: 불러온 날을 이어 붙인다. 장중의 오늘 칸은 지금 + 1시간(10분 단위로 올림)까지만 폭을 주고(2026-12-09 사용자 요청: 오전에는 차트가 안 보임),
+    // 지난날과 장이 끝난 뒤의 오늘은 08:00~20:00 전체다. 오늘은 맨 뒤 칸이라 앞 날의 위치는 변하지 않는다.
+    const dayWidth = i => days[i] === overview?.today && overview.live && Number.isFinite(overview.minute)
+        ? Math.max(60, Math.min(SPAN, Math.ceil((overview.minute + 60) / 10) * 10 - OPEN)) : SPAN;
+    const dayStart = i => { let sum = 0; for (let j = 0; j < i; j++) sum += dayWidth(j); return sum; };
+    const viewTotal = () => dayStart(days.length);
+    const viewRange = () => zoom || [0, viewTotal()];
     const positionAt = f => { const [from, to] = viewRange(); return from + f * (to - from); };
-    const pointAt = u => { const i = Math.max(0, Math.min(days.length - 1, Math.floor(u / SPAN))); return { i, m: OPEN + Math.round(u - i * SPAN) }; };
+    const pointAt = u => { let i = 0; while (i < days.length - 1 && u >= dayStart(i + 1)) i++; return { i, m: OPEN + Math.round(Math.max(0, Math.min(dayWidth(i), u - dayStart(i)))) }; };
     const dataOf = (code, day) => cache.get(day)?.get(code) || null;
     const say = text => { const box = $('message'); box.textContent = text || ''; box.hidden = !text; };
     const toast = text => { const box = $('toast'); box.textContent = text; box.style.display = 'block'; clearTimeout(box.timer); box.timer = setTimeout(() => box.style.display = 'none', 2500); };
@@ -200,8 +206,9 @@
         const pw = w - AXIS, plot = h - 12, third = plot / 3;
         const [from, to] = viewRange(), perMinute = pw / (to - from), dw = SPAN * perMinute;
         const areas = { price: [3, third - 6], strength: [third + 6, third - 11], supply: [third * 2 + 3, third - 6] };
-        const x = (i, m) => (i * SPAN + m - OPEN - from) * perMinute;
-        const seen = (i, m) => { const u = i * SPAN + m - OPEN; return u >= from && u <= to; };
+        const starts = days.map((day, i) => dayStart(i));
+        const x = (i, m) => (starts[i] + m - OPEN - from) * perMinute;
+        const seen = (i, m) => { const u = starts[i] + m - OPEN; return u >= from && u <= to; };
         // 확대하면 밖의 점을 잇는 선이 옆 축 · 옆 영역으로 넘치지 않게 영역마다 자른다
         const clipped = ([top, height], paint) => { c.save(); c.beginPath(); c.rect(0, top - 2, pw, height + 4); c.clip(); paint(); c.restore(); };
         const data = days.map(day => dataOf(code, day));
@@ -220,7 +227,10 @@
             if (inside(open)) { c.save(); c.setLineDash([2, 3]); c.strokeStyle = '#94a3b8'; c.beginPath(); c.moveTo(open, 0); c.lineTo(open, plot); c.stroke(); c.restore(); }
             c.fillStyle = '#64748b';
             if (zoom) return;
-            if (days.length === 1) for (const [m, label] of [[480, '08'], [720, '12'], [960, '16'], [1200, '20']]) c.fillText(label, Math.min(pw - 12, x(i, m)), h - 2);
+            if (days.length === 1) {
+                const marks = dayWidth(i) < SPAN ? Array.from({ length: Math.floor(dayWidth(i) / 60) + 1 }, (_, k) => OPEN + k * 60) : [480, 720, 960, 1200];
+                for (const m of marks) c.fillText(String(Math.floor(m / 60)).padStart(2, '0'), Math.min(pw - 12, x(i, m)), h - 2);
+            }
             else if (dw >= 30 || i % Math.ceil(30 / dw) === 0) c.fillText(day.slice(5), start + 2, h - 2);
         });
         if (zoom) {
@@ -348,7 +358,7 @@
             if (!hover) { tile.cross.style.display = 'none'; tile.info.textContent = tile.idle; continue; }
             const { i, m } = pointAt(positionAt(hover.f)), [from, to] = viewRange();
             tile.cross.style.display = 'block';
-            tile.cross.style.left = at(Math.max(0, Math.min(1, (i * SPAN + m - OPEN - from) / (to - from))));
+            tile.cross.style.left = at(Math.max(0, Math.min(1, (dayStart(i) + m - OPEN - from) / (to - from))));
             const part = dataOf(tile.code, days[i]), time = days[i].slice(5) + ' ' + hhmm(m);
             const priceRow = rowAt(part?.price.rows, m), strengthRow = rowAt(part?.strength, m), supplyRow = rowAt(part?.supply, m);
             // 체결강도 글자는 100 이상 빨강 · 미만 파랑, 수급 글자는 투자자별 색, 순서는 프 · 외 · 기
@@ -433,7 +443,7 @@
             zoomDrag = null; showSelection();
             if (Math.abs(moved) <= 8) return;
             if (moved < 0) { setZoom(null); return; }
-            const total = days.length * SPAN, from = Math.floor(positionAt(done.from)), width = Math.max(MIN_ZOOM, Math.ceil(positionAt(done.to)) - from);
+            const total = viewTotal(), from = Math.floor(positionAt(done.from)), width = Math.max(MIN_ZOOM, Math.ceil(positionAt(done.to)) - from);
             const start = Math.max(0, Math.min(from, total - width));
             setZoom([start, Math.min(total, start + width)]);
         });

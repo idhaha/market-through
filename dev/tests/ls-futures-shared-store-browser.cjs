@@ -25,12 +25,11 @@ const {createSupplyStore}=require('../../supply-store'),{timestamp}=require('../
   for(const f of ['rank-chart-axis.js','rank-market-supply-chart.js'])await page.addScriptTag({path:'public/'+f});
   // Initial settings restore only: no history, refresh or range buttons.
   await page.evaluate(()=>{
-   applyRankCombinedMarketSupplyDisplaySettings({selected:'futures',mode:'minute'});
-   applyRankCombinedMarketSupplySecondaryDisplaySettings({selected:'futures',mode:'minute'});
    applyRankTestMarketSupplyDisplaySettings({selected:'futures',mode:'minute'});
+   applyRankTestMarketSupplySecondaryDisplaySettings({selected:'futures',mode:'minute'});
   });
-  await page.waitForFunction(()=>getTestMarketSupplyCandleDiagnostics().flowPoints===5&&getCombinedMarketSupplyCandleDiagnostics().flowPoints===5&&getCombinedMarketSupplySecondaryCandleDiagnostics().flowPoints===5);
+  await page.waitForFunction(()=>getTestMarketSupplyCandleDiagnostics().flowPoints===5&&getTestMarketSupplySecondaryCandleDiagnostics().flowPoints===5);
   assert.deepEqual(errors,[]);
-  console.log('Initial settings restore: both regular cards and test card show all five shared day/night observations, including the interior night.');
+  console.log('Initial settings restore: both market supply cards (위 · 아래) show all five shared day/night observations, including the interior night.');
  }finally{await browser.close();fs.rmSync(directory,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

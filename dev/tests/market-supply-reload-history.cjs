@@ -16,16 +16,16 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
   await page.goto('http://history.test/');
   await page.addStyleTag({content:fs.readFileSync('public/style.css','utf8')});
   for(const file of ['rank-chart-axis.js','rank-market-supply-chart.js'])await page.addScriptTag({path:'public/'+file});
-  await page.evaluate(()=>applyRankCombinedMarketSupplyDisplaySettings({selected:'futures',mode:'minute'}));
-  await page.evaluate(()=>applyRankCombinedMarketSupplySecondaryDisplaySettings({selected:'futures',mode:'minute'}));
-  await page.waitForFunction(()=>getCombinedMarketSupplyCandleDiagnostics().flowPoints===1);
   await page.evaluate(()=>applyRankTestMarketSupplyDisplaySettings({selected:'futures',mode:'minute'}));
-  await page.waitForFunction(()=>getTestMarketSupplyCandleDiagnostics().flowPoints===2&&getCombinedMarketSupplyCandleDiagnostics().flowPoints===2&&getCombinedMarketSupplySecondaryCandleDiagnostics().flowPoints===2);
-  assert.ok(calls.filter(url=>url.startsWith('/api/market-supply/chart?')&&url.includes('mode=minute')).every(url=>url.includes('prices=0')),'Both cards request stored flow without waiting for prices');
-  assert.ok(calls.some(url=>url.startsWith('/api/market-supply/chart?')&&url.includes('cursor=20261029')));
-  await page.evaluate(()=>refreshRankCombinedMarketSupplyChart());
-  assert.equal(await page.evaluate(()=>getCombinedMarketSupplyCandleDiagnostics().flowPoints),2);
+  await page.waitForFunction(()=>getTestMarketSupplyCandleDiagnostics().flowPoints===2);
+  await page.evaluate(()=>applyRankTestMarketSupplySecondaryDisplaySettings({selected:'futures',mode:'minute'}));
+  await page.waitForFunction(()=>getTestMarketSupplySecondaryCandleDiagnostics().flowPoints===2);
+  assert.ok(calls.filter(url=>url.includes('mode=minute')&&url.startsWith('/api/')).every(url=>url.includes('prices=0')),'Both cards request stored flow without waiting for prices');
+  await page.evaluate(()=>refreshRankTestMarketSupplyChart());
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(()=>getTestMarketSupplyCandleDiagnostics().flowPoints),2);
+  assert.equal(await page.evaluate(()=>getTestMarketSupplySecondaryCandleDiagnostics().flowPoints),2);
   assert.deepEqual(errors,[]);
-  console.log('Reload: normal market supply catches up to test chart through an empty stored date; refresh preserves both days.');
+  console.log('Reload: both market supply cards (위 · 아래) show both stored days; refresh preserves them.');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
