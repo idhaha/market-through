@@ -38,6 +38,11 @@ main{padding:8px}
 .tile.dragging{opacity:.35}
 .tile.before{box-shadow:-4px 0 0 #0f172a}
 .th{display:flex;gap:5px;align-items:center;padding:3px 5px;white-space:nowrap}
+.pin{flex:none;margin-left:auto;width:22px;height:20px;padding:0;border:0;background:transparent;color:#94a3b8;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.th select+.pin,.th .tail+.pin{margin-left:2px}
+.pin svg{width:20px;height:18px;pointer-events:none;fill:currentColor}
+.pin[aria-pressed="true"]{color:#339af0}
+.pin:focus-visible{outline:2px solid #339af0;outline-offset:1px;border-radius:3px}
 .tile{container-type:inline-size}
 /* 열이 많아 칸이 좁으면 이름을 첫 줄에 따로 두고 나머지는 다음 줄로 넘긴다 */
 @container (max-width:230px){.th{flex-wrap:wrap;row-gap:1px}.th .name{flex:1 0 calc(100% - 40px)}.th select,.th .tail{margin-left:0}}
@@ -61,10 +66,8 @@ main{padding:8px}
 .trend{display:inline-flex;gap:4px;align-items:center;padding:1px 5px;border:1px solid #eab308;border-radius:5px;background:#fef9c3}
 .trend .sep{border-left:1px solid #d4b106;height:16px;margin:0 3px}
 .trend select:disabled{background:#e2e8f0;color:#64748b}
-.legend{position:relative;min-height:22px}
-.two{position:absolute;top:0;display:inline-flex;gap:4px;align-items:center;padding:0 6px;border:1px solid #eab308;border-radius:5px;background:#fef9c3;color:#334155;z-index:2;white-space:nowrap}
-.two.off{color:#94a3b8;background:#f8fafc;border-color:#cbd5e1}
+.legend{min-height:22px}
 
-@media (max-width:1700px){.trend{gap:2px;padding:0 3px}.trend .sep{margin:0 1px}.trend label,.trend b{font-size:11px}}
-@media (max-width:1350px){header .row{font-size:10px;gap:2px}.row h1{font-size:12px}.row .cap,.trend .sep{display:none}.row button{padding:2px 3px}.trend label,.trend b{font-size:10px}.trend select{padding:2px 0}}
-.legend .txt{display:inline-block;max-width:var(--two-left,100%);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;vertical-align:top}
+@media (max-width:1700px){.trend{gap:2px;padding:0 3px}.trend .cap{display:none}.trend select{padding:2px 0}.trend .sep{margin:0 1px}.trend label,.trend b{font-size:11px}}
+@media (max-width:1350px){header .row{font-size:10px;gap:2px}.row h1{font-size:12px}.row .cap,.trend .sep{display:none}.row button{padding:2px 3px}.trend label,.trend b{font-size:10px}.trend,.trend label{gap:1px}.trend select{padding:0;font-size:10px}.trend{padding:0 1px}.row>#filter{min-width:44px}}
+.legend .txt{display:inline-block;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;vertical-align:top}

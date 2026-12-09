@@ -35,8 +35,12 @@
     const timeOf = (day, minute) => Date.parse(day + 'T' + hhmm(minute) + ':00+09:00');
 
     // ---- 설정 기억(2026-12-09): 서버의 설정 파일에 저장해 어느 PC에서 열어도 같다. 이 PC의 localStorage는 서버를 읽기 전의 임시값이다.
-    const PREFS = ['tab', 'rankview', 'cols', 'height', 'range', 'strong', 'trend', 'mas', 'map', 'two', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
+    const PREFS = ['tab', 'rankview', 'cols', 'height', 'range', 'strong', 'trend', 'mas', 'map', 'hold', 'pins', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
     let unsent = null;
+    // 핀(2026-12-09): 핀을 누른 종목은 체결강도 범위 · 추세 필터에 걸려도 늘 보인다. 찾기는 핀 종목에도 적용한다. 코드를 쉼표로 이어 저장한다.
+    let pins = new Set();
+    const loadPins = text => { pins = new Set((text || '').split(',').filter(code => /^[0-9A-Za-z]{6}$/.test(code))); };
+    const PIN_SVG = locked => '<svg viewBox="0 0 28 24" aria-hidden="true"><path d="M5 2h10v2l-2 1v5l3 3v2H4v-2l3-3V5L5 4zM9 15h2v6H9z"/>' + (locked ? '<path d="M18 13v-3a3 3 0 0 1 6 0v3" fill="none" stroke="currentColor" stroke-width="2"/><rect x="17" y="12" width="8" height="9" rx="1"/>' : '') + '</svg>';
     function remember(key, value) {
         localStorage.setItem(PREF + key, value);
         touched.add(key);
@@ -395,7 +399,7 @@
     }
     // 추세 필터(2026-12-09): 체결강도와 프로그램이 같은 방향으로 움직이는 종목만. 각 값을 최근 N개(분) 이동평균과 비교한다.
     // 한 분의 상태: 현재값 > 이평이고 이평이 1분 전보다 같거나 높으면 상승(+1), 현재값 < 이평이고 이평이 같거나 낮으면 하락(-1), 아니면 보합(0).
-    // 체크하면 최근 2분이 같은 상태일 때만 인정한다. 이평은 값이 3개 이상 있어야 하고(장 초반은 있는 만큼), 장중에 마지막 값이 10분 넘게 묵었으면 판단하지 않는다.
+    // '연속 N분'(기본 2)은 최근 N분이 모두 같은 상태일 때만 인정한다(클수록 늦지만 깜빡임이 줄어든다). 이평은 값이 3개 이상 있어야 하고(장 초반은 있는 만큼), 장중에 마지막 값이 10분 넘게 묵었으면 판단하지 않는다.
     const averageAt = (values, i, n) => { const part = values.slice(Math.max(0, i - n + 1), i + 1); return part.length >= 3 ? part.reduce((a, b) => a + b, 0) / part.length : null; };
     function stateAt(values, i, n) {
         if (i < 1) return 0;
@@ -403,37 +407,28 @@
         if (m1 == null || m0 == null) return 0;
         return now > m1 && m1 >= m0 ? 1 : now < m1 && m1 <= m0 ? -1 : 0;
     }
-    function trendOf(rows, pick, n, two) {
+    function trendOf(rows, pick, n, hold) {
         const kept = rows.filter(row => Number.isFinite(pick(row))), values = kept.map(pick), last = values.length - 1;
         if (last < 0) return 0;
         if (days.at(-1) === overview?.today && overview.live && overview.minute - kept[last][0] > 10) return 0;
         const state = stateAt(values, last, n);
-        return two ? (state === stateAt(values, last - 1, n) ? state : 0) : state;
+        for (let j = 1; j < hold; j++) if (stateAt(values, last - j, n) !== state) return 0;
+        return state;
     }
     function trendMatch(code) {
         const mode = $('trend').value;
         if (mode === 'all') return true;
         const part = dataOf(code, days.at(-1));
         if (!part) return false;
-        const two = $('two').checked, strength = trendOf(part.strength, row => row[1], +$('maS').value, two), program = trendOf(part.supply || [], row => row[3], +$('maP').value, two);
+        const hold = +$('hold').value, strength = trendOf(part.strength, row => row[1], +$('maS').value, hold), program = trendOf(part.supply || [], row => row[3], +$('maP').value, hold);
         return mode === 'up' ? strength > 0 && program > 0 : strength < 0 && program < 0;
     }
     // 추세 필터를 켜면 체결강도 범위는 전체로 잠그고, 끄면 고른 범위로 돌려 놓는다(고른 값은 strongChoice에 남는다).
     let strongChoice = '';
     function syncTrend() {
         const mode = $('trend').value, on = mode !== 'all';
-        for (const id of ['maS', 'maP', 'two']) $(id).disabled = !on;
-        $('twoLabel').classList.toggle('off', !on);
-        $('twoText').textContent = mode === 'up' ? '최근 2분 연속으로 이평 위 · 이평 상승' : mode === 'down' ? '최근 2분 연속으로 이평 아래 · 이평 하락' : '최근 2분 연속 조건';
+        for (const id of ['maS', 'maP', 'hold']) $(id).disabled = !on;
         $('strong').disabled = on; $('strong').value = on ? '' : strongChoice;
-        alignTwo();
-    }
-    // 판단 조건 체크박스는 둘째 줄에서 '추세' 글자 바로 아래에 놓는다(윗줄이 옆으로 밀려도 따라간다)
-    function alignTwo() {
-        const word = $('trendWord').getBoundingClientRect(), legend = document.querySelector('.legend').getBoundingClientRect();
-        const left = Math.max(0, word.left - legend.left - 7);
-        $('twoLabel').style.left = left + 'px';
-        document.querySelector('.legend').style.setProperty('--two-left', Math.max(60, left - 8) + 'px'); // 글이 길면 체크박스 앞에서 줄임표로 끊는다
     }
     const filtering = () => !!(filterWord() || $('strong').value || $('trend').value !== 'all'); // 일부만 보일 때는 순서 · 테마를 끌어 옮기지 않는다
     function makeTile(stock) {
@@ -462,6 +457,15 @@
             tail.append(element('span', 'badge', '대금 ' + rank(stock.turnover) + ' · 조회 ' + rank(stock.views)), ' ', element('span', 'badge', stock.registered ? '등록' : '미등록'));
             head.append(tail);
         }
+        const pin = element('button', 'pin'); pin.type = 'button';
+        const paintPin = () => { const on = pins.has(stock.code); pin.setAttribute('aria-pressed', String(on)); pin.setAttribute('aria-label', on ? '고정 해제' : '고정'); pin.title = on ? '고정됨 · 체결강도 · 추세 조건에 걸려도 늘 보임(찾기는 제외, 누르면 해제)' : '고정 · 체결강도 · 추세 조건에 걸려도 이 종목은 늘 보임(찾기는 제외)'; pin.innerHTML = PIN_SVG(on); };
+        pin.addEventListener('click', event => {
+            event.stopPropagation();
+            if (pins.has(stock.code)) pins.delete(stock.code); else pins.add(stock.code);
+            remember('pins', [...pins].slice(-100).join(','));
+            paintPin(); hover = null; paint();
+        });
+        paintPin(); head.append(pin); // 머리줄 맨 오른쪽(좁은 칸에서 줄이 넘어가면 둘째 줄 오른쪽 끝)
         plot.append(canvas, selection, cross);
         el.append(head, info, plot);
         const tile = { code: stock.code, stock, el, canvas, cross, selection, info, price, idle: '', drawn: false, visible: false };
@@ -614,8 +618,8 @@
     // 구성이 같으면 값만 다시 그린다(1분 갱신이 선택 상자 · 끌기를 끊지 않게)
     function paint() {
         if (!overview || dragging) return;
-        const word = filterWord(), stocks = stocksOfTab().filter(stock => (!word || (stock.name || '').includes(word) || (stock.theme || '').includes(word)) && strengthMatch(stock.code) && trendMatch(stock.code));
-        const key = JSON.stringify([tab, word, $('strong').value, $('trend').value, overview.stocks.map(s => s.theme), tab === 'reg' ? overview.stocks.map(groupNamer(overview.stocks)) : '', tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
+        const word = filterWord(), stocks = stocksOfTab().filter(stock => (!word || (stock.name || '').includes(word) || (stock.theme || '').includes(word)) && (pins.has(stock.code) || strengthMatch(stock.code) && trendMatch(stock.code))); // 핀은 체결강도 · 추세 조건만 이긴다(찾기에는 지면 숨는다)
+        const key = JSON.stringify([tab, word, [...pins].sort().join(), $('strong').value, $('trend').value, overview.stocks.map(s => s.theme), tab === 'reg' ? overview.stocks.map(groupNamer(overview.stocks)) : '', tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
         const rebuild = key !== structureKey;
         if (rebuild && document.activeElement?.closest?.('.tile select')) return;
         const resized = fitCols(stocksOfTab()); // 거르는 중에도 열 수는 등록 전체 기준(카드 폭이 거름 때문에 커지지 않게, 2026-12-09)
@@ -663,9 +667,7 @@
     $('filter').addEventListener('input', paint);
     $('strong').addEventListener('change', () => { strongChoice = $('strong').value; remember('strong', strongChoice); hover = null; scrollTo(0, 0); paint(); });
     $('trend').addEventListener('change', () => { remember('trend', $('trend').value); syncTrend(); hover = null; scrollTo(0, 0); paint(); });
-    for (const id of ['maS', 'maP']) $(id).addEventListener('change', () => { remember(id.toLowerCase(), $(id).value); hover = null; paint(); });
-    $('two').addEventListener('change', () => { remember('two', String($('two').checked)); hover = null; paint(); });
-    document.querySelector('header .row').addEventListener('scroll', alignTwo);
+    for (const id of ['maS', 'maP', 'hold']) $(id).addEventListener('change', () => { remember(id.toLowerCase(), $(id).value); hover = null; paint(); });
     const markView = () => document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('on', button.dataset.view === rankView));
     document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
         rankView = button.dataset.view; remember('rankview', rankView);
@@ -674,7 +676,7 @@
         markView(); hover = null; scrollTo(0, 0); paint(); void reload('view');
     }));
     document.addEventListener('dragover', event => { if (!dragging) return; if (event.clientY < 120) scrollBy(0, -18); else if (event.clientY > innerHeight - 70) scrollBy(0, 18); });
-    addEventListener('resize', () => { layout(); redraw(); alignTwo(); });
+    addEventListener('resize', () => { layout(); redraw(); });
     const topmost = $('topmost');
     const sendTopmost = () => window.chrome?.webview?.postMessage('topmost:' + topmost.checked);
     topmost.addEventListener('change', () => { remember('topmost', String(topmost.checked)); sendTopmost(); });
@@ -683,11 +685,11 @@
         const saved = key => localStorage.getItem(PREF + key);
         tab = saved('tab') === 'rank' ? 'rank' : 'reg'; markTab();
         rankView = RANKS[saved('rankview')] ? saved('rankview') : 'all'; markView();
-        for (const [id, fallback] of [['height', '312'], ['range', '50'], ['strong', ''], ['trend', 'all'], ['maS', '3'], ['maP', '3']]) {
+        for (const [id, fallback] of [['height', '312'], ['range', '50'], ['strong', ''], ['trend', 'all'], ['maS', '3'], ['maP', '3'], ['hold', '2']]) {
             const key = id.toLowerCase().replace('mas', 'mas').replace('map', 'map');
             $(id).value = [...$(id).options].some(option => option.value === saved(key)) ? saved(key) : fallback;
         }
-        strongChoice = $('strong').value; $('two').checked = saved('two') === 'true'; syncTrend();
+        strongChoice = $('strong').value; loadPins(saved('pins')); syncTrend();
         applyHeight(); fitCols();
         topmost.checked = saved('topmost') === 'true'; sendTopmost();
     }
