@@ -618,7 +618,7 @@
         const key = JSON.stringify([tab, word, $('strong').value, $('trend').value, overview.stocks.map(s => s.theme), tab === 'reg' ? overview.stocks.map(groupNamer(overview.stocks)) : '', tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
         const rebuild = key !== structureKey;
         if (rebuild && document.activeElement?.closest?.('.tile select')) return;
-        const resized = fitCols(stocks);
+        const resized = fitCols(stocksOfTab()); // 거르는 중에도 열 수는 등록 전체 기준(카드 폭이 거름 때문에 커지지 않게, 2026-12-09)
         if (rebuild) { structureKey = key; build(stocks); }
         else if (resized) layout();
         for (const tile of tiles.values()) {

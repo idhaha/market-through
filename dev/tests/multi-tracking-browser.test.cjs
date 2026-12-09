@@ -333,10 +333,13 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         assert.equal((await colOptions()).length, 11);
         await page.selectOption('#cols', '4');
 
-        // 찾기 · 거르기로 일부만 보일 때는 보이는 묶음 기준, 지우면 고른 열 수로 돌아온다
+        // 찾기 · 거르기로 일부만 보여도 열 수 선택지와 카드 폭은 그대로다(2026-12-09: 추세 필터를 켜면 카드 하나가 전체 폭으로 커지던 문제)
         await page.selectOption('#cols', '12');
+        const tileWidth = code => page.locator(`.tile[data-code="${code}"]`).evaluate(el => Math.round(el.getBoundingClientRect().width));
+        const widthBefore = await tileWidth('100009');
         await page.fill('#filter', '조선');
-        assert.deepEqual([await colOptions(), await page.inputValue('#cols'), await columnsIn()], [['1', '2'], '2', 2]);
+        assert.deepEqual([(await colOptions()).length, await page.inputValue('#cols'), await columnsIn()], [11, '12', 2]);
+        assert.equal(await tileWidth('100009'), widthBefore, '거르는 중에도 카드 폭이 같다');
         await page.fill('#filter', '');
         assert.deepEqual([(await colOptions()).length, await page.inputValue('#cols')], [11, '12']);
         await page.selectOption('#cols', '4');
@@ -604,6 +607,8 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         const trendTileCodes = () => page.locator('.tile').evaluateAll(list => list.map(el => el.dataset.code));
         assert.deepEqual([await page.isDisabled('#maS'), await page.isDisabled('#maP'), await page.isDisabled('#two')], [true, true, true], '추세 전체면 이평 설정 · 체크박스 비활성');
         assert.deepEqual([await page.inputValue('#maS'), await page.inputValue('#maP')], ['3', '3'], '이평 기본은 3분');
+        const widthOf = code => page.locator(`.tile[data-code="${code}"]`).evaluate(el => Math.round(el.getBoundingClientRect().width));
+        const widthAll = await widthOf('100010');
         await page.selectOption('#strong', 'ge50');
         await page.selectOption('#trend', 'up');
         await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100010"]') && !document.querySelector('.tile[data-code="100011"]'));
@@ -614,6 +619,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         assert.equal(await page.locator('.legend').textContent().then(text => /끌면 확대/.test(text)), false, '확대 안내 문구는 없다');
         await page.check('#two');
         await page.waitForTimeout(200);
+        assert.ok(Math.abs(await widthOf('100010') - widthAll) <= 15, '추세 필터를 켜고 체크박스를 눌러도 카드 폭은 그대로다(묶음 칸 간격 차이 정도만 허용)');
         assert.ok((await trendTileCodes()).includes('100010') && !(await trendTileCodes()).includes('100011'), '2분 연속 조건에서도 꾸준히 오르는 종목은 남는다');
         await page.selectOption('#trend', 'down');
         await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100011"]') && !document.querySelector('.tile[data-code="100010"]'));
