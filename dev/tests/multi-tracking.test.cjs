@@ -200,7 +200,7 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
         assert.equal((await saveSettings({ trend: 'up', mas: '3', map: '20', hold: '4' })).status, 200, '추세 설정은 저장된다');
         assert.equal((await saveSettings({ pins: '100010,100011' })).status, 200, '핀 목록은 저장된다');
         assert.equal((await saveSettings({ pins: '' })).status, 200, '핀을 모두 풀면 빈 값');
-        for (const bad of [{ trend: 'sideways' }, { mas: '4' }, { map: '' }, { hold: '6' }, { hold: '0' }, { pins: 'abc' }, { pins: '100010,' }])
+        for (const bad of [{ trend: 'sideways' }, { mas: '1' }, { mas: '21' }, { map: '' }, { hold: '6' }, { hold: '0' }, { pins: 'abc' }, { pins: '100010,' }])
             assert.equal((await saveSettings(bad)).status, 400, JSON.stringify(bad));
 
         // ---- 이평선 재료: 저장된 일봉만, 필요한 날까지 없으면 503

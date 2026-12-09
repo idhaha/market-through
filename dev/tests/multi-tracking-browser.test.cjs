@@ -627,6 +627,10 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.selectOption('#hold', '4'); await page.waitForTimeout(200);
         assert.deepEqual([await has('100012'), await has('100010')], [false, true], '연속 4분: 3분 반등은 빠지고 꾸준히 오른 종목은 남는다');
         await page.selectOption('#hold', '2'); await page.waitForTimeout(200);
+        assert.deepEqual(await page.locator('#maS option').allTextContents().then(list => [list.length, list[0], list.at(-1)]), [19, '2', '20'], '이평은 2~20을 1분 단위로 고른다');
+        await page.selectOption('#maS', '2'); await page.selectOption('#maP', '2'); await page.waitForTimeout(200);
+        assert.ok(await has('100010') && !await has('100011'), '이평 2분에서도 오르는 종목만 잡힌다');
+        await page.selectOption('#maS', '3'); await page.selectOption('#maP', '3'); await page.waitForTimeout(200);
         assert.ok(Math.abs(await widthOf('100010') - widthAll) <= 15, '추세 필터를 켜고 체크박스를 눌러도 카드 폭은 그대로다(묶음 칸 간격 차이 정도만 허용)');
         assert.ok((await trendTileCodes()).includes('100010') && !(await trendTileCodes()).includes('100011'), '2분 연속 조건에서도 꾸준히 오르는 종목은 남는다');
         await page.selectOption('#trend', 'down');

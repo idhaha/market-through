@@ -399,8 +399,8 @@
     }
     // 추세 필터(2026-12-09): 체결강도와 프로그램이 같은 방향으로 움직이는 종목만. 각 값을 최근 N개(분) 이동평균과 비교한다.
     // 한 분의 상태: 현재값 > 이평이고 이평이 1분 전보다 같거나 높으면 상승(+1), 현재값 < 이평이고 이평이 같거나 낮으면 하락(-1), 아니면 보합(0).
-    // '연속 N분'(기본 2)은 최근 N분이 모두 같은 상태일 때만 인정한다(클수록 늦지만 깜빡임이 줄어든다). 이평은 값이 3개 이상 있어야 하고(장 초반은 있는 만큼), 장중에 마지막 값이 10분 넘게 묵었으면 판단하지 않는다.
-    const averageAt = (values, i, n) => { const part = values.slice(Math.max(0, i - n + 1), i + 1); return part.length >= 3 ? part.reduce((a, b) => a + b, 0) / part.length : null; };
+    // '연속 N분'(기본 2)은 최근 N분이 모두 같은 상태일 때만 인정한다(클수록 늦지만 깜빡임이 줄어든다). 이평은 값이 3개(이평 2는 2개) 이상 있어야 하고(장 초반은 있는 만큼), 장중에 마지막 값이 10분 넘게 묵었으면 판단하지 않는다.
+    const averageAt = (values, i, n) => { const part = values.slice(Math.max(0, i - n + 1), i + 1); return part.length >= Math.min(n, 3) ? part.reduce((a, b) => a + b, 0) / part.length : null; };
     function stateAt(values, i, n) {
         if (i < 1) return 0;
         const now = values[i], m1 = averageAt(values, i, n), m0 = averageAt(values, i - 1, n);
