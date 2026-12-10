@@ -10,7 +10,6 @@ button{cursor:pointer}
 button.on{background:#1e293b;color:#fff;border-color:#1e293b}
 button:disabled{opacity:.4;cursor:default}
 .gap{width:4px}
-.row>.sp{flex:1 1 0}
 .row button{padding:3px 7px}
 .row select{padding:3px 2px}
 .row>#filter{flex:0 1 130px;width:130px;min-width:64px}
@@ -18,7 +17,7 @@ button:disabled{opacity:.4;cursor:default}
 @media (max-width:1500px){header .row{gap:3px;font-size:11px}.row h1{font-size:13px;margin:0}.row button{padding:2px 4px}.row select{padding:2px 0}.row .gap{width:0}.row #rankView{margin-left:0;padding-left:4px;gap:1px}}
 #rankView{display:inline-flex;gap:3px;padding-left:6px;border-left:1px solid #cbd5e1}
 .note{color:#64748b}
-.legend{margin-top:4px;color:#475569}
+.row>.legend{flex:1 1 0;min-width:0;margin:0 0 0 10px;color:#475569;overflow:hidden}
 .legend b{display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 3px 0 10px}
 .legend .line{background:#334155;margin-left:3px}
 .legend .red{background:#dc2626}
@@ -64,10 +63,12 @@ main{padding:8px}
 #toast{position:fixed;right:14px;bottom:14px;background:#0f172a;color:#fff;padding:8px 12px;border-radius:6px;display:none;z-index:30}
 
 .trend{display:inline-flex;gap:4px;align-items:center;padding:1px 5px;border:1px solid #eab308;border-radius:5px;background:#fef9c3}
+.trend .short,.trend .cap2{display:none}
+.trend option.rec{font-weight:700}
 .trend .sep{border-left:1px solid #d4b106;height:16px;margin:0 3px}
 .trend select:disabled{background:#e2e8f0;color:#64748b}
-.legend{min-height:22px}
+.ctl{margin-top:4px;flex-wrap:wrap;overflow-x:visible}
 
-@media (max-width:1700px){.trend{gap:2px;padding:0 3px}.trend .cap{display:none}.trend select{padding:2px 0}.trend .sep{margin:0 1px}.trend label,.trend b{font-size:11px}}
-@media (max-width:1350px){header .row{font-size:10px;gap:2px}.row h1{font-size:12px}.row .cap,.trend .sep{display:none}.row button{padding:2px 3px}.trend label,.trend b{font-size:10px}.trend,.trend label{gap:1px}.trend select{padding:0;font-size:10px}.trend{padding:0 1px}.row>#filter{min-width:44px}}
-.legend .txt{display:inline-block;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;vertical-align:top}
+/* 아주 좁은 창에서는 둘째 줄이 줄바꿈되기 전에 글자를 줄인다 */
+@media (max-width:1000px){.trend .cap2{display:inline;font-size:10px}.trend .full{display:none}.trend .short{display:inline}.trend .cap{display:none}.trend label,.trend b{font-size:10px}.trend,.trend label{gap:1px}.trend select{padding:0;font-size:10px}.trend{padding:0 1px}}
+.legend .txt{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

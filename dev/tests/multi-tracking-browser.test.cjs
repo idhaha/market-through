@@ -106,6 +106,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         const context = await browser.newContext({ viewport: { width: 1500, height: 900 } });
         // 화면 시계도 시험 날(12/8 장중)로: 이평선의 '오늘 시가'가 화면 날짜를 본다
         await context.addInitScript(start => { const real = Date.now.bind(Date), offset = start - real(); Date.now = () => real() + offset; }, clock.t);
+        await context.addInitScript(() => { const draw = CanvasRenderingContext2D.prototype.fillText; window.__texts = []; CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...rest) { if (window.__texts.length < 20000) window.__texts.push([String(text), x, this.canvas.clientWidth]); return draw.call(this, text, x, y, ...rest); }; });
         const page = await context.newPage();
         page.on('pageerror', error => errors.push(error.message));
         page.on('console', message => { if (message.type() === 'error' && !/favicon|409|Failed to load resource/.test(message.text())) errors.push(message.text()); });
@@ -271,7 +272,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.selectOption('#strong', '');
         assert.equal(await page.locator('.tile').count(), 25, '전체로 돌아온다');
 
-        // ---- 늘 있는 조작은 제목 쪽에 고정, 있다가 없다가 하는 조작은 그 오른쪽(항상 위 제외)
+        // ---- 첫째 줄: 제목 · 탭 · 순위 보기 · 범례 · 항상 위, 둘째 줄: 열 ~ 테마 찾기(2026-12-10 두 줄 위치를 맞바꿈). 탭을 바꿔도 같은 자리
         const FIXED = ['[data-tab="rank"]', '[data-tab="reg"]', '#today', '#more', '#cols', '#height', '#range', '#strong', '#filter', '#topmost'];
         const places = async () => Promise.all(FIXED.map(async s => { const r = await page.locator(s).boundingBox(); return [s, Math.round(r.x), Math.round(r.y)]; }));
         const regPlaces = await places();
@@ -279,18 +280,24 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.click('[data-tab="rank"]');
         await page.waitForFunction(() => document.querySelectorAll('.tile .no').length === 5);
         assert.deepEqual(await places(), regPlaces, '순위 탭에서도 같은 자리');
+        const rankGroup = await page.evaluate(() => { const group = document.querySelector('.group[data-rank]'), main = document.getElementById('main'); return [group.getBoundingClientRect().width, main.clientWidth, Number(group.dataset.count)]; });
+        assert.ok(rankGroup[0] >= rankGroup[1] - 20, '순위 묶음은 늘 전체 폭: ' + rankGroup);
         const placeOf = async selector => page.locator(selector).boundingBox();
-        for (const selector of ['#rankView']) {
-            assert.ok((await placeOf(selector)).x >= (await placeOf('#more')).x + (await placeOf('#more')).width && (await placeOf(selector)).x + (await placeOf(selector)).width <= (await placeOf('#cols')).x, selector + ' 는 가운데');
-        }
-        assert.ok((await placeOf('#topmost')).x > (await placeOf('#filter')).x + (await placeOf('#filter')).width, '항상 위가 맨 오른쪽');
+        const legendBox = await placeOf('.legend'), rankViewBox = await placeOf('#rankView'), moreBox = await placeOf('#more'), colsBox = await placeOf('#cols'), topBox = await placeOf('#topmost');
+        assert.ok(rankViewBox.x >= moreBox.x + moreBox.width && rankViewBox.x + rankViewBox.width <= legendBox.x + 1, '순위 보기는 범례 앞(가운데)');
+        assert.ok(topBox.x >= legendBox.x + legendBox.width - 1 && topBox.x + topBox.width > 1400, '항상 위가 첫째 줄 맨 오른쪽');
+        assert.ok(colsBox.y > topBox.y + 10 && (await placeOf('#filter')).y > topBox.y + 10, '열 ~ 테마 찾기는 둘째 줄');
+        assert.ok((await placeOf('#filter')).x < colsBox.x, '종목 찾기는 둘째 줄 맨 왼쪽');
+        assert.ok((await page.locator('.legend').textContent()).includes('지난날 캔들'), '범례는 첫째 줄');
         // 가장 많이 나온 상태(순위 탭)에서도 한 줄. 175% 배율 PC 전체 화면(1646)과 기본 창(1250)
         for (const width of [1646, 1500, 1250]) {
             await page.setViewportSize({ width, height: 900 });
-            const line = await page.evaluate(() => { const row = document.querySelector('header .row'); return { over: row.scrollWidth - row.clientWidth,
-                middles: [...row.children].filter(el => el.offsetWidth && !/gap|sp/.test(el.className)).map(el => Math.round(el.offsetTop + el.offsetHeight / 2)) }; });
-            assert.ok(line.over <= 0, width + 'px에서 넘침 ' + line.over);
-            assert.ok(Math.max(...line.middles) - Math.min(...line.middles) <= 4, width + 'px 한 줄 ' + line.middles);
+            const lines = await page.evaluate(() => [...document.querySelectorAll('header .row')].map(row => ({ over: row.scrollWidth - row.clientWidth,
+                middles: [...row.children].filter(el => el.offsetWidth && !/gap|sp/.test(el.className)).map(el => Math.round(el.offsetTop + el.offsetHeight / 2)) })));
+            lines.forEach((line, k) => {
+                assert.ok(line.over <= 0, width + 'px ' + (k + 1) + '째 줄 넘침 ' + line.over);
+                assert.ok(Math.max(...line.middles) - Math.min(...line.middles) <= 4, width + 'px ' + (k + 1) + '째 줄 한 줄 ' + line.middles);
+            });
             await shot(page, '7-header-' + width);
         }
         await page.setViewportSize({ width: 1500, height: 900 });
@@ -606,45 +613,62 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.click('[data-tab="reg"]');
         await page.waitForFunction(() => document.querySelectorAll('.tile').length >= 5);
         const trendTileCodes = () => page.locator('.tile').evaluateAll(list => list.map(el => el.dataset.code));
-        assert.deepEqual([await page.isDisabled('#maS'), await page.isDisabled('#maP'), await page.isDisabled('#hold')], [true, true, true], '추세 전체면 이평 · 연속 분 설정 비활성');
-        assert.deepEqual([await page.inputValue('#maS'), await page.inputValue('#maP'), await page.inputValue('#hold')], ['3', '3', '2'], '이평 기본은 3분, 연속은 2분');
+        assert.deepEqual([await page.isDisabled('#maS'), await page.isDisabled('#maP'), await page.isDisabled('#bars'), await page.isDisabled('#hits')], [true, true, true, true], '추세 전체면 이평 · 봉 수 · 횟수 설정 비활성');
+        assert.deepEqual([await page.inputValue('#maS'), await page.inputValue('#maP'), await page.inputValue('#bars'), await page.inputValue('#hits')], ['5', '5', '2', '2'], '기본은 이평 5분 · 2봉 중 2회(2026-12-10 분석 추천값)');
+        assert.deepEqual(await page.evaluate(() => ['maS', 'maP', 'bars', 'hits'].map(id => [...document.getElementById(id).options].filter(option => option.classList.contains('rec')).map(option => option.value).join())), ['5,7', '5,7', '2,4', '2,3'], '추천값은 굵게 표시');
         const widthOf = code => page.locator(`.tile[data-code="${code}"]`).evaluate(el => Math.round(el.getBoundingClientRect().width));
         const widthAll = await widthOf('100010');
         await page.selectOption('#strong', 'ge50');
         await page.selectOption('#trend', 'up');
         await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100010"]') && !document.querySelector('.tile[data-code="100011"]'));
-        assert.deepEqual([await page.isDisabled('#strong'), await page.inputValue('#strong'), await page.isDisabled('#maS'), await page.isDisabled('#hold')], [true, '', false, false], '켜면 체결강도 범위는 전체로 잠기고 이평 설정은 켜진다');
-        const holdBox = await page.locator('#hold').boundingBox(), wordBox = await page.locator('#trendWord').boundingBox();
-        assert.ok(Math.abs(holdBox.y - wordBox.y) < 12, '연속 분 선택은 첫째 줄(추세 글자와 같은 줄)');
+        assert.deepEqual([await page.isDisabled('#strong'), await page.inputValue('#strong'), await page.isDisabled('#maS'), await page.isDisabled('#hits')], [true, '', false, false], '켜면 체결강도 범위는 전체로 잠기고 이평 설정은 켜진다');
+        const holdBox = await page.locator('#bars').boundingBox(), wordBox = await page.locator('#trendWord').boundingBox();
+        assert.ok(Math.abs(holdBox.y - wordBox.y) < 12, '봉 수 선택은 첫째 줄(추세 글자와 같은 줄)');
         assert.equal(await page.locator('#twoLabel').count(), 0, '둘째 줄의 체크박스는 없다');
         assert.equal(await page.locator('.legend').textContent().then(text => /끌면 확대/.test(text)), false, '확대 안내 문구는 없다');
-        // 연속 N분: 반등한 지 3분 된 100012는 1~3분에서 잡히고 4분 이상이면 빠진다
+        // x봉 중 y회: 마지막 3분만 반등한 100012는 5봉 중 3회까지는 잡히고 4회부터는 빠진다
         const has = code => trendTileCodes().then(list => list.includes(code));
-        await page.selectOption('#hold', '1'); await page.waitForTimeout(200);
-        assert.equal(await has('100012'), true, '연속 1분: 반등 종목도 잡힌다');
-        await page.selectOption('#hold', '3'); await page.waitForTimeout(200);
-        assert.equal(await has('100012'), true, '연속 3분: 아직 잡힌다');
-        await page.selectOption('#hold', '4'); await page.waitForTimeout(200);
-        assert.deepEqual([await has('100012'), await has('100010')], [false, true], '연속 4분: 3분 반등은 빠지고 꾸준히 오른 종목은 남는다');
-        await page.selectOption('#hold', '2'); await page.waitForTimeout(200);
+        await page.selectOption('#maS', '3'); await page.selectOption('#maP', '3'); await page.selectOption('#bars', '5'); await page.selectOption('#hits', '3'); await page.waitForTimeout(200);
+        assert.equal(await has('100012'), true, '이평 3분 · 5봉 중 3회: 3분 반등 종목도 잡힌다(연속이 아니어도 된다)');
+        await page.selectOption('#hits', '4'); await page.waitForTimeout(200);
+        assert.deepEqual([await has('100012'), await has('100010')], [false, true], '5봉 중 4회: 3분 반등은 빠지고 꾸준히 오른 종목은 남는다');
+        await page.selectOption('#bars', '3'); await page.waitForTimeout(200);
+        assert.equal(await page.inputValue('#hits'), '3', '봉 수를 줄이면 횟수도 그 수로 낮아진다');
+        assert.equal(await page.evaluate(() => [...document.querySelector('#hits').options].find(option => option.value === '4').disabled), true, '봉 수보다 큰 횟수는 고를 수 없다');
+        assert.equal(await has('100012'), true, '3봉 중 3회: 반등 3분이 막 채워졌다');
+        await page.selectOption('#bars', '5'); await page.selectOption('#hits', '3'); await page.waitForTimeout(200);
         assert.deepEqual(await page.locator('#maS option').allTextContents().then(list => [list.length, list[0], list.at(-1)]), [19, '2', '20'], '이평은 2~20을 1분 단위로 고른다');
         await page.selectOption('#maS', '2'); await page.selectOption('#maP', '2'); await page.waitForTimeout(200);
         assert.ok(await has('100010') && !await has('100011'), '이평 2분에서도 오르는 종목만 잡힌다');
         await page.selectOption('#maS', '3'); await page.selectOption('#maP', '3'); await page.waitForTimeout(200);
-        assert.ok(Math.abs(await widthOf('100010') - widthAll) <= 15, '추세 필터를 켜고 체크박스를 눌러도 카드 폭은 그대로다(묶음 칸 간격 차이 정도만 허용)');
-        assert.ok((await trendTileCodes()).includes('100010') && !(await trendTileCodes()).includes('100011'), '2분 연속 조건에서도 꾸준히 오르는 종목은 남는다');
+        assert.ok(Math.abs(await widthOf('100010') - widthAll) <= 2, '추세 필터를 켜도 카드 폭은 그대로다(묶음에 종목이 하나만 남아도 같은 크기): ' + widthAll + ' → ' + await widthOf('100010'));
+        assert.ok((await trendTileCodes()).includes('100010') && !(await trendTileCodes()).includes('100011'), '5봉 중 3회 조건에서도 꾸준히 오르는 종목은 남는다');
         await page.selectOption('#trend', 'down');
         await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100011"]') && !document.querySelector('.tile[data-code="100010"]'));
-        await page.selectOption('#maS', '10'); await page.selectOption('#maP', '5'); await page.selectOption('#hold', '3');
+        await page.selectOption('#maS', '10'); await page.selectOption('#maP', '5'); await page.selectOption('#bars', '6'); await page.selectOption('#hits', '2');
         await page.reload();
         await page.waitForFunction(() => document.querySelectorAll('.tile').length > 0);
-        assert.deepEqual([await page.inputValue('#trend'), await page.inputValue('#maS'), await page.inputValue('#maP'), await page.inputValue('#hold'), await page.isDisabled('#strong')], ['down', '10', '5', '3', true], '추세 설정은 창을 다시 열어도 남는다');
+        assert.deepEqual([await page.inputValue('#trend'), await page.inputValue('#maS'), await page.inputValue('#maP'), await page.inputValue('#bars'), await page.inputValue('#hits'), await page.isDisabled('#strong')], ['down', '10', '5', '6', '2', true], '추세 설정은 창을 다시 열어도 남는다');
         await page.selectOption('#trend', 'all');
-        assert.deepEqual([await page.inputValue('#strong'), await page.isDisabled('#strong'), await page.isDisabled('#maS'), await page.isDisabled('#hold')], ['ge50', false, true, true], '끄면 고른 체결강도 범위로 돌아오고 이평 설정은 다시 잠긴다');
-        await page.selectOption('#trend', 'up'); await page.selectOption('#maS', '3'); await page.selectOption('#maP', '3'); await page.selectOption('#hold', '2');
+        assert.deepEqual([await page.inputValue('#strong'), await page.isDisabled('#strong'), await page.isDisabled('#maS'), await page.isDisabled('#hits')], ['ge50', false, true, true], '끄면 고른 체결강도 범위로 돌아오고 이평 설정은 다시 잠긴다');
+        await page.selectOption('#trend', 'up'); await page.selectOption('#maS', '3'); await page.selectOption('#maP', '3'); await page.selectOption('#bars', '5'); await page.selectOption('#hits', '3');
         await page.selectOption('#trend', 'all'); await page.selectOption('#strong', '');
         await page.waitForFunction(() => document.querySelectorAll('.tile').length === 25);
 
+        // ---- 수급 오른쪽 세로축(2026-12-09): 종목수급 카드와 같은 단위(주 · 천주)로 최대 · 0 · 최소를 세로축 자리에 쓴다
+        const axisTexts = await page.evaluate(() => window.__texts.filter(([text, x, width]) => x > width - 40 && /^-?[0-9,]+(천주|주)$|^0$/.test(text)).map(item => item[0]));
+        assert.ok(axisTexts.some(text => /천주$/.test(text)) && axisTexts.includes('0'), '수급 세로축에 천주 단위 수치와 0이 쓰인다: ' + axisTexts.slice(0, 6));
+        // 금액 보기(2026-12-10): 세로축이 억 · 만 단위로 바뀌고 수량으로 돌리면 천주로 돌아온다. 설정은 다시 열어도 남는다
+        await page.evaluate(() => { window.__texts.length = 0; });
+        await page.selectOption('#unit', 'amt');
+        await page.waitForTimeout(600);
+        const amountTexts = await page.evaluate(() => window.__texts.filter(([text, x, width]) => x > width - 40 && /^-?[0-9.,]+(천|만|십만|백만|천만|억|십억|백억|천억|조|원)$/.test(text)).map(item => item[0]));
+        assert.ok(amountTexts.some(text => /억$/.test(text)) && !amountTexts.some(text => /천주$/.test(text)), '금액 보기: 수급 세로축이 십억 · 억 단위: ' + amountTexts.slice(0, 5));
+        await page.reload();
+        await page.waitForFunction(() => document.querySelectorAll('.tile').length > 0);
+        assert.equal(await page.inputValue('#unit'), 'amt', '수급 단위 선택은 창을 다시 열어도 남는다');
+        await page.selectOption('#unit', 'qty');
+        assert.equal(await page.locator('#bars option').count(), 50, '봉 수는 1~50');
         // ---- 핀(2026-12-09): 누른 종목은 추세 조건에 걸려도 늘 보이고(찾기에는 숨음), 창을 다시 열어도 남는다
         const pinOf = code => page.locator('.tile[data-code="' + code + '"] .pin');
         await page.click('[data-tab="reg"]');

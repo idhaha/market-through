@@ -35,7 +35,7 @@
     const timeOf = (day, minute) => Date.parse(day + 'T' + hhmm(minute) + ':00+09:00');
 
     // ---- 설정 기억(2026-12-09): 서버의 설정 파일에 저장해 어느 PC에서 열어도 같다. 이 PC의 localStorage는 서버를 읽기 전의 임시값이다.
-    const PREFS = ['tab', 'rankview', 'cols', 'height', 'range', 'strong', 'trend', 'mas', 'map', 'hold', 'pins', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
+    const PREFS = ['tab', 'rankview', 'cols', 'height', 'range', 'strong', 'trend', 'mas', 'map', 'bars', 'hits', 'unit', 'pins', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
     let unsent = null;
     // 핀(2026-12-09): 핀을 누른 종목은 체결강도 범위 · 추세 필터에 걸려도 늘 보인다. 찾기는 핀 종목에도 적용한다. 코드를 쉼표로 이어 저장한다.
     let pins = new Set();
@@ -96,6 +96,39 @@
     const kstNow = () => new Date(Date.now() + 9 * 3600000);
     const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
     const won = v => Math.round(v).toLocaleString('ko-KR');
+    // 오른쪽 세로축 수급 글자: 종목수급 카드와 같은 단위(1000 이상은 천주, 미만은 주)
+    const shares = v => { const thousand = Math.abs(v) >= 1000; return (thousand ? Math.trunc(v / 1000) : Math.round(v)).toLocaleString('ko-KR') + (thousand ? '천주' : '주'); };
+    // 금액 보기(2026-12-10): 분마다 늘어난 수량에 그 분의 가격(분봉 종가)을 곱해 쌓는다. 지난 분의 값은 이후 가격이 변해도 바뀌지 않아 선이 출렁이지 않는다.
+    // 금액 글자: 10의 거듭제곱 단위(천 · 만 · 십만 · 백만 · 천만 · 억 · 십억 · 백억 · 천억 · 조 · 십조 · 백조 · 천조 · 경 …) 앞에 1~9.9를 붙인다. 예) 2.5천억, -4억
+    const MONEY_UNITS = ['', '', '', '천', '만', '십만', '백만', '천만', '억', '십억', '백억', '천억', '조', '십조', '백조', '천조', '경', '십경', '백경', '천경'];
+    const money = v => {
+        const a = Math.abs(v);
+        if (a < 1000) return Math.round(v).toLocaleString('ko-KR') + '원';
+        const power = Math.min(MONEY_UNITS.length - 1, Math.floor(Math.log10(a) + 1e-9)), scaled = v / 10 ** power;
+        return String(Math.round(scaled * 10) / 10) + MONEY_UNITS[power];
+    };
+    const amounts = new WeakMap();
+    function flowRows(part) {
+        if (!part) return [];
+        if ($('unit').value !== 'amt') return part.supply;
+        const hit = amounts.get(part.supply);
+        if (hit && hit.prices === part.price.rows) return hit.rows;
+        const prices = part.price.rows, before = [0, 0, 0], total = [0, 0, 0];
+        let k = 0, last = null;
+        const rows = part.supply.map(row => {
+            while (k < prices.length && prices[k][0] <= row[0]) { last = prices[k].at(-1); k++; }
+            const price = last ?? prices[0]?.at(-1), out = [row[0]];
+            for (let j = 0; j < 3; j++) {
+                const value = row[j + 1];
+                if (value === 0) out.push(0); // 0은 자료 없음(선을 끊는다)
+                else if (value == null || !price) out.push(null);
+                else { total[j] += (value - before[j]) * price; before[j] = value; out.push(total[j]); }
+            }
+            return out;
+        });
+        amounts.set(part.supply, { prices, rows });
+        return rows;
+    }
     const qty = v => v == null ? '—' : Math.abs(v) >= 1000 ? Math.trunc(v / 1000).toLocaleString('ko-KR') + '천' : String(v);
 
     function colorOf(theme) {
@@ -309,15 +342,26 @@
             label(100, base, '#0f172a'); label(hi, y(hi), '#dc2626'); label(lo, y(lo), '#2563eb');
         } else empty(areas.strength);
         // 종목수급: 0은 그리지 않고 선을 끊는다(종목 수급 카드와 같은 정책)
-        const hasFlow = data.some(part => part?.supply.some(row => row[1] != null || row[2] != null || row[3] != null));
-        const flows = data.flatMap((part, i) => part ? part.supply.filter(row => seen(i, row[0])).flatMap(row => [row[1], row[2], row[3]]).filter(v => v != null) : []);
+        const flowData = data.map(flowRows), amount = $('unit').value === 'amt';
+        const hasFlow = flowData.some(rows => rows.some(row => row[1] != null || row[2] != null || row[3] != null));
+        const flows = data.flatMap((part, i) => part ? flowData[i].filter(row => seen(i, row[0])).flatMap(row => [row[1], row[2], row[3]]).filter(v => v != null) : []);
         if (hasFlow) {
-            const y = scaleY(areas.supply, range([...flows, 0]));
+            const [flowLow, flowHigh] = range([...flows, 0]), y = scaleY(areas.supply, [flowLow, flowHigh]);
             baseline(y(0));
+            // 오른쪽 세로축: 최대 · 0 · 최소(종목수급 카드와 같은 단위). 칸 폭에 맞게 글자를 줄이고, 겹치면 0 글자를 뺀다.
+            const flowAxis = (value, py) => {
+                let size = 10, text = value === 0 ? '0' : amount ? money(value) : shares(value);
+                c.font = size + 'px sans-serif';
+                while (size > 7 && c.measureText(text).width > AXIS - 4) { size--; c.font = size + 'px sans-serif'; }
+                c.fillStyle = '#475569'; c.textAlign = 'left'; c.fillText(text, pw + 3, Math.max(areas.supply[0] + 7, Math.min(areas.supply[0] + areas.supply[1] - 1, py + 3)));
+                c.font = '10px sans-serif';
+            };
+            flowAxis(flowHigh, y(flowHigh)); flowAxis(flowLow, y(flowLow));
+            if (Math.min(Math.abs(y(0) - y(flowHigh)), Math.abs(y(0) - y(flowLow))) >= 10) flowAxis(0, y(0));
             for (const [index, color] of FLOWS.map(([, color], k) => [k + 1, color])) clipped(areas.supply, () => data.forEach((part, i) => {
                 if (!part) return;
                 c.strokeStyle = color; c.lineWidth = 1.2; c.beginPath(); let on = false;
-                for (const row of part.supply) {
+                for (const row of flowData[i]) {
                     const value = row[index];
                     if (value === 0) { on = false; continue; }
                     if (value == null) continue;
@@ -364,13 +408,13 @@
             tile.cross.style.display = 'block';
             tile.cross.style.left = at(Math.max(0, Math.min(1, (dayStart(i) + m - OPEN - from) / (to - from))));
             const part = dataOf(tile.code, days[i]), time = days[i].slice(5) + ' ' + hhmm(m);
-            const priceRow = rowAt(part?.price.rows, m), strengthRow = rowAt(part?.strength, m), supplyRow = rowAt(part?.supply, m);
+            const priceRow = rowAt(part?.price.rows, m), strengthRow = rowAt(part?.strength, m), supplyRow = rowAt(flowRows(part), m), amount = $('unit').value === 'amt';
             // 체결강도 글자는 100 이상 빨강 · 미만 파랑, 수급 글자는 투자자별 색, 순서는 프 · 외 · 기
             const colored = (text, color) => { const node = element('span', '', text); node.style.color = color; return node; };
             const parts = [
                 priceRow ? [won(priceRow.at(-1))] : null,
                 strengthRow ? [colored('강도 ' + strengthRow[1].toFixed(1), strengthRow[1] >= 100 ? '#dc2626' : '#2563eb')] : null,
-                supplyRow ? [2, 0, 1].flatMap((k, order) => [order ? ' ' : '', colored(FLOWS[k][0] + ' ' + qty(supplyRow[k + 1]), FLOWS[k][1])]) : null
+                supplyRow ? [2, 0, 1].flatMap((k, order) => [order ? ' ' : '', colored(FLOWS[k][0] + ' ' + (amount ? (supplyRow[k + 1] == null ? '—' : money(supplyRow[k + 1])) : qty(supplyRow[k + 1])), FLOWS[k][1])]) : null
             ].filter(Boolean);
             tile.info.replaceChildren(time + ' · ', ...(parts.length ? parts.flatMap((part, k) => k ? [' · ', ...part] : part) : ['자료 없음']));
         }
@@ -399,7 +443,7 @@
     }
     // 추세 필터(2026-12-09): 체결강도와 프로그램이 같은 방향으로 움직이는 종목만. 각 값을 최근 N개(분) 이동평균과 비교한다.
     // 한 분의 상태: 현재값 > 이평이고 이평이 1분 전보다 같거나 높으면 상승(+1), 현재값 < 이평이고 이평이 같거나 낮으면 하락(-1), 아니면 보합(0).
-    // '연속 N분'(기본 2)은 최근 N분이 모두 같은 상태일 때만 인정한다(클수록 늦지만 깜빡임이 줄어든다). 이평은 값이 3개(이평 2는 2개) 이상 있어야 하고(장 초반은 있는 만큼), 장중에 마지막 값이 10분 넘게 묵었으면 판단하지 않는다.
+    // 'x봉 중 y회'(기본 5봉 중 3회)는 최근 x분 가운데 y분 이상이 같은 상태(상승이면 이평 위 · 상승, 하락이면 이평 아래 · 하락)일 때 인정한다. 연속이 아니어도 된다. 이평은 값이 3개(이평 2는 2개) 이상 있어야 하고(장 초반은 있는 만큼), 장중에 마지막 값이 10분 넘게 묵었으면 판단하지 않는다.
     const averageAt = (values, i, n) => { const part = values.slice(Math.max(0, i - n + 1), i + 1); return part.length >= Math.min(n, 3) ? part.reduce((a, b) => a + b, 0) / part.length : null; };
     function stateAt(values, i, n) {
         if (i < 1) return 0;
@@ -407,27 +451,33 @@
         if (m1 == null || m0 == null) return 0;
         return now > m1 && m1 >= m0 ? 1 : now < m1 && m1 <= m0 ? -1 : 0;
     }
-    function trendOf(rows, pick, n, hold) {
+    function trendOf(rows, pick, n, bars, hits, dir) {
         const kept = rows.filter(row => Number.isFinite(pick(row))), values = kept.map(pick), last = values.length - 1;
-        if (last < 0) return 0;
-        if (days.at(-1) === overview?.today && overview.live && overview.minute - kept[last][0] > 10) return 0;
-        const state = stateAt(values, last, n);
-        for (let j = 1; j < hold; j++) if (stateAt(values, last - j, n) !== state) return 0;
-        return state;
+        if (last < 0) return false;
+        if (days.at(-1) === overview?.today && overview.live && overview.minute - kept[last][0] > 10) return false;
+        let count = 0;
+        for (let j = 0; j < bars; j++) if (stateAt(values, last - j, n) === dir) count++;
+        return count >= hits;
     }
     function trendMatch(code) {
         const mode = $('trend').value;
         if (mode === 'all') return true;
         const part = dataOf(code, days.at(-1));
         if (!part) return false;
-        const hold = +$('hold').value, strength = trendOf(part.strength, row => row[1], +$('maS').value, hold), program = trendOf(part.supply || [], row => row[3], +$('maP').value, hold);
-        return mode === 'up' ? strength > 0 && program > 0 : strength < 0 && program < 0;
+        const bars = +$('bars').value, hits = +$('hits').value, dir = mode === 'up' ? 1 : -1;
+        return trendOf(part.strength, row => row[1], +$('maS').value, bars, hits, dir) && trendOf(part.supply || [], row => row[3], +$('maP').value, bars, hits, dir);
     }
     // 추세 필터를 켜면 체결강도 범위는 전체로 잠그고, 끄면 고른 범위로 돌려 놓는다(고른 값은 strongChoice에 남는다).
     let strongChoice = '';
+    // 횟수는 봉 수를 넘을 수 없다: 봉 수보다 큰 횟수 선택지는 막고, 이미 골라 둔 값이 넘으면 봉 수로 낮춘다
+    function limitHits() {
+        const bars = +$('bars').value;
+        for (const option of $('hits').options) option.disabled = +option.value > bars;
+        if (+$('hits').value > bars) $('hits').value = String(bars);
+    }
     function syncTrend() {
         const mode = $('trend').value, on = mode !== 'all';
-        for (const id of ['maS', 'maP', 'hold']) $(id).disabled = !on;
+        for (const id of ['maS', 'maP', 'bars', 'hits']) $(id).disabled = !on;
         $('strong').disabled = on; $('strong').value = on ? '' : strongChoice;
     }
     const filtering = () => !!(filterWord() || $('strong').value || $('trend').value !== 'all'); // 일부만 보일 때는 순서 · 테마를 끌어 옮기지 않는다
@@ -570,12 +620,13 @@
     function layout() {
         const cols = Number($('cols').value);
         main.style.setProperty('--cols', cols);
-        const unit = (main.clientWidth - 16) / cols;
+        // 카드 폭은 열 수로만 정한다(묶음 테두리 5px×2 + 안쪽 여백 4px×2 = 18px, 카드 사이 6px). 묶음 폭은 카드 n장이 딱 들어가는 폭이라 종목이 적어도 카드 크기가 같다(2026-12-10).
+        const frame = 18, gap = 6, tile = (main.clientWidth - 16 - frame - gap * (cols - 1)) / cols;
         // 묶음 폭은 종목 수만큼(열 수까지). 열이 남아도 다른 테마는 다음 줄에서 시작한다(CSS .groups).
         main.querySelectorAll('.group').forEach(group => {
             const n = Math.min(cols, Number(group.dataset.count));
             group.style.setProperty('--cols', n);
-            group.style.width = Math.floor(n === cols ? main.clientWidth - 16 : unit * n - 8) + 'px';
+            group.style.width = (n === cols ? main.clientWidth - 16 : Math.floor(tile * n + gap * (n - 1) + frame)) + 'px';
         });
     }
     function build(stocks) {
@@ -660,6 +711,7 @@
         if (!older) return;
         days = [older, ...days]; zoom = null; paint(); toast('이전 거래일 ' + older + ' 을 붙였습니다'); void reload('view');
     });
+    $('unit').addEventListener('change', () => { remember('unit', $('unit').value); hover = null; redraw(); showHover(); });
     const redraw = () => { for (const tile of tiles.values()) { tile.drawn = false; if (tile.visible) draw(tile); } };
     const applyHeight = () => main.style.setProperty('--plot', $('height').value + 'px');
     for (const [id, apply] of [['cols', () => layout()], ['height', applyHeight], ['range', () => {}]])
@@ -667,7 +719,7 @@
     $('filter').addEventListener('input', paint);
     $('strong').addEventListener('change', () => { strongChoice = $('strong').value; remember('strong', strongChoice); hover = null; scrollTo(0, 0); paint(); });
     $('trend').addEventListener('change', () => { remember('trend', $('trend').value); syncTrend(); hover = null; scrollTo(0, 0); paint(); });
-    for (const id of ['maS', 'maP', 'hold']) $(id).addEventListener('change', () => { remember(id.toLowerCase(), $(id).value); hover = null; paint(); });
+    for (const id of ['maS', 'maP', 'bars', 'hits']) $(id).addEventListener('change', () => { if (id === 'bars') limitHits(); remember(id.toLowerCase(), $(id).value); if (id === 'bars') remember('hits', $('hits').value); hover = null; paint(); });
     const markView = () => document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('on', button.dataset.view === rankView));
     document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
         rankView = button.dataset.view; remember('rankview', rankView);
@@ -685,11 +737,11 @@
         const saved = key => localStorage.getItem(PREF + key);
         tab = saved('tab') === 'rank' ? 'rank' : 'reg'; markTab();
         rankView = RANKS[saved('rankview')] ? saved('rankview') : 'all'; markView();
-        for (const [id, fallback] of [['height', '312'], ['range', '50'], ['strong', ''], ['trend', 'all'], ['maS', '3'], ['maP', '3'], ['hold', '2']]) {
+        for (const [id, fallback] of [['height', '312'], ['range', '50'], ['strong', ''], ['trend', 'all'], ['maS', '5'], ['maP', '5'], ['bars', '2'], ['hits', '2'], ['unit', 'qty']]) {
             const key = id.toLowerCase().replace('mas', 'mas').replace('map', 'map');
             $(id).value = [...$(id).options].some(option => option.value === saved(key)) ? saved(key) : fallback;
         }
-        strongChoice = $('strong').value; loadPins(saved('pins')); syncTrend();
+        strongChoice = $('strong').value; loadPins(saved('pins')); limitHits(); syncTrend();
         applyHeight(); fitCols();
         topmost.checked = saved('topmost') === 'true'; sendTopmost();
     }
