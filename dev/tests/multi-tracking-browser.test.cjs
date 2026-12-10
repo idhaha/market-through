@@ -65,6 +65,8 @@ for (const [code, dir] of [['100010', 1], ['100011', -1], ['100012', 0]]) {
         flows.push({ t: at('2026-12-08T' + hm(m).replace(/(\d\d)(\d\d)/, '$1:$2') + ':00'), foreign: 0, institution: 0, program: step * 9000 });
     }
     fs.appendFileSync(live, lines.join(String.fromCharCode(10)) + String.fromCharCode(10)); kis.store.mergeMany(code, flows);
+    // B 방식의 세로 1칸(평소 1분 변화): 직전 거래일 프로그램이 매분 9,000주씩 움직였다
+    kis.store.mergeMany(code, Array.from({ length: 30 }, (_, k) => ({ t: at('2026-12-07T' + hm(600 + k).replace(/(\d\d)(\d\d)/, '$1:$2') + ':00'), foreign: 0, institution: 0, program: 100000 + 9000 * k })));
 }
 
 // 장 초반에 체결강도가 600%까지 튄 종목
@@ -273,7 +275,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         assert.equal(await page.locator('.tile').count(), 25, '전체로 돌아온다');
 
         // ---- 첫째 줄: 제목 · 탭 · 순위 보기 · 범례 · 항상 위, 둘째 줄: 열 ~ 테마 찾기(2026-12-10 두 줄 위치를 맞바꿈). 탭을 바꿔도 같은 자리
-        const FIXED = ['[data-tab="rank"]', '[data-tab="reg"]', '#today', '#more', '#cols', '#height', '#range', '#strong', '#filter', '#topmost'];
+        const FIXED = ['[data-tab="rank"]', '[data-tab="reg"]', '#today', '#more', '#cols', '#height', '#range', '#strong', '#filter', '#unit', '#topmost'];
         const places = async () => Promise.all(FIXED.map(async s => { const r = await page.locator(s).boundingBox(); return [s, Math.round(r.x), Math.round(r.y)]; }));
         const regPlaces = await places();
         assert.equal(await page.locator('#refresh, #stamp').count(), 0, '새로고침 단추와 안내 글은 없다');
@@ -288,6 +290,8 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         assert.ok(topBox.x >= legendBox.x + legendBox.width - 1 && topBox.x + topBox.width > 1400, '항상 위가 첫째 줄 맨 오른쪽');
         assert.ok(colsBox.y > topBox.y + 10 && (await placeOf('#filter')).y > topBox.y + 10, '열 ~ 테마 찾기는 둘째 줄');
         assert.ok((await placeOf('#filter')).x < colsBox.x, '종목 찾기는 둘째 줄 맨 왼쪽');
+        const unitBox = await placeOf('#unit'), filterBox = await placeOf('#filter');
+        assert.ok(unitBox.x > filterBox.x + filterBox.width && unitBox.x + unitBox.width < colsBox.x, '수급 단위는 종목 찾기 바로 오른쪽(열 선택 앞)');
         assert.ok((await page.locator('.legend').textContent()).includes('지난날 캔들'), '범례는 첫째 줄');
         // 가장 많이 나온 상태(순위 탭)에서도 한 줄. 175% 배율 PC 전체 화면(1646)과 기본 창(1250)
         for (const width of [1646, 1500, 1250]) {
@@ -620,12 +624,14 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.waitForFunction(() => document.querySelectorAll('.tile').length >= 5);
         const trendTileCodes = () => page.locator('.tile').evaluateAll(list => list.map(el => el.dataset.code));
         assert.deepEqual([await page.isDisabled('#maS'), await page.isDisabled('#maP'), await page.isDisabled('#bars'), await page.isDisabled('#hits')], [true, true, true, true], '추세 전체면 이평 · 봉 수 · 횟수 설정 비활성');
-        assert.deepEqual([await page.inputValue('#maS'), await page.inputValue('#maP'), await page.inputValue('#bars'), await page.inputValue('#hits')], ['5', '5', '2', '2'], '기본은 이평 5분 · 2봉 중 2회(2026-12-10 분석 추천값)');
-        assert.deepEqual(await page.evaluate(() => ['maS', 'maP', 'bars', 'hits'].map(id => [...document.getElementById(id).options].filter(option => option.classList.contains('rec')).map(option => option.value).join())), ['5,7', '5,7', '2,4', '2,3'], '추천값은 굵게 표시');
+        assert.deepEqual([await page.inputValue('#maS'), await page.inputValue('#maP'), await page.inputValue('#bars'), await page.inputValue('#hits')], ['5', '5', '3', '2'], '기본은 3번 중 2회(2026-12-11 분석 추천값)');
+        assert.deepEqual(await page.evaluate(() => ['maS', 'maP', 'bars', 'hits'].map(id => [...document.getElementById(id).options].filter(option => option.classList.contains('rec')).map(option => option.value).join())), ['20', '20', '3', '2'], '추천값은 굵게 표시');
         const widthOf = code => page.locator(`.tile[data-code="${code}"]`).evaluate(el => Math.round(el.getBoundingClientRect().width));
         const widthAll = await widthOf('100010');
         await page.selectOption('#strong', 'ge50');
         await page.selectOption('#trend', 'up');
+        assert.deepEqual([await page.inputValue('#method'), await page.inputValue('#gap'), await page.inputValue('#angleS'), await page.inputValue('#angleP')], ['B', '20', '15', '15'], '처음 방식은 B(길이 20 · 15° · 15°)');
+        await page.selectOption('#method', 'A'); // 아래는 A 방식의 확인
         await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100010"]') && !document.querySelector('.tile[data-code="100011"]'));
         assert.deepEqual([await page.isDisabled('#strong'), await page.inputValue('#strong'), await page.isDisabled('#maS'), await page.isDisabled('#hits')], [true, '', false, false], '켜면 체결강도 범위는 전체로 잠기고 이평 설정은 켜진다');
         const holdBox = await page.locator('#bars').boundingBox(), wordBox = await page.locator('#trendWord').boundingBox();
@@ -660,6 +666,58 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.selectOption('#trend', 'all');
         assert.deepEqual([await page.inputValue('#strong'), await page.isDisabled('#strong'), await page.isDisabled('#maS'), await page.isDisabled('#hits')], ['ge50', false, true, true], '끄면 고른 체결강도 범위로 돌아오고 이평 설정은 다시 잠긴다');
         await page.selectOption('#trend', 'up'); await page.selectOption('#maS', '3'); await page.selectOption('#maP', '3'); await page.selectOption('#bars', '5'); await page.selectOption('#hits', '3');
+        // ---- B 방식(2026-12-11): '측정' 봉 앞과 이은 기울기. 세로 1칸은 종목별 평소 1분 변화(서버 계산). 이평은 쓰지 않는다.
+        assert.deepEqual([await page.inputValue('#method'), await page.inputValue('#gap'), await page.inputValue('#angleS'), await page.inputValue('#angleP'), await page.inputValue('#step')], ['A', '20', '15', '15', '1'], '위에서 A로 바꿔 둔 상태, B의 처음 값은 길이 20 · 15° · 15°, 시작 간격 1');
+        await page.selectOption('#maS', '5'); await page.selectOption('#maP', '5'); await page.selectOption('#bars', '1'); await page.waitForTimeout(200);
+        const shown = () => page.evaluate(() => [document.querySelector('.trend .ma').offsetWidth > 0, document.querySelector('.trend .slope').offsetWidth > 0]);
+        assert.deepEqual(await shown(), [true, false], 'A면 이평 설정만 보인다');
+        // 100012는 9분 내리고 마지막 3분 반등한다. 이 자료의 평소 1분 변화(지난날 + 오늘의 중앙값)는 체결강도 0.5%p · 프로그램 9,000주다.
+        const cellsOf = (await tracking.data({ date: '2026-12-08', codes: '100012' })).stocks['100012'].cell;
+        assert.deepEqual(cellsOf, { s: 0.5, p: 9000 }, '세로 1칸은 1분 변화 크기의 중앙값');
+        await page.selectOption('#method', 'B'); await page.selectOption('#gap', '8'); await page.selectOption('#angleS', '0'); await page.selectOption('#angleP', '0'); await page.waitForTimeout(200);
+        assert.deepEqual(await shown(), [false, true], 'B면 측정 · 기울기만 보인다');
+        assert.ok((await page.locator('#step').boundingBox()).x < (await page.locator('#gap').boundingBox()).x, '시작 간격이 측정 길이보다 앞');
+        assert.deepEqual(await page.locator('#angleS option').allTextContents(), ['0°', '5°', '10°', '15°', '20°', '25°', '30°', '35°', '40°', '45°', '50°', '55°', '60°']);
+        // 마지막 봉과 8분 앞 봉: 체결강도 +1.5%p = 세로 3칸 / 가로 8칸 → 약 21°. 프로그램 +9,000주 = 1칸 / 8칸 → 약 7°
+        assert.equal(await has('100012'), true, '0°: 조금이라도 올랐으면 통과');
+        await page.selectOption('#angleS', '20'); await page.selectOption('#angleP', '5'); await page.waitForTimeout(200);
+        assert.equal(await has('100012'), true, '체결강도 약 21° · 프로그램 약 7°는 20° · 5° 이상에 든다');
+        await page.selectOption('#angleS', '25'); await page.waitForTimeout(200);
+        assert.deepEqual([await has('100012'), await has('100010')], [false, true], '체결강도 25° 이상에서는 빠지고 가파르게 오른 종목은 남는다');
+        await page.selectOption('#angleS', '20'); await page.selectOption('#angleP', '10'); await page.waitForTimeout(200);
+        assert.equal(await has('100012'), false, '프로그램 각도는 체결강도와 따로 판정한다');
+        // 확인 간격: 마지막 3분만 반등한 100012(A, 이평 3)는 연달은 3번은 모두 오르지만 3봉씩 건너뛰면 한 번뿐이다
+        await page.selectOption('#method', 'A'); await page.selectOption('#maS', '3'); await page.selectOption('#maP', '3'); await page.selectOption('#bars', '3'); await page.selectOption('#hits', '2'); await page.waitForTimeout(200);
+        assert.equal(await has('100012'), true, '확인 간격 1: 3번 중 2회');
+        await page.selectOption('#step', '3'); await page.waitForTimeout(200);
+        assert.deepEqual([await has('100012'), await has('100010')], [false, true], 'A: 3봉 간격으로 확인하면 반등 3분은 한 번만 걸린다');
+        // B에도 같은 확인 간격: 측정 2봉 · 0°로 지금 · 3 · 6봉 전을 보면 100012는 한 번만 오른다
+        await page.selectOption('#method', 'B'); await page.selectOption('#gap', '2'); await page.selectOption('#angleS', '0'); await page.selectOption('#angleP', '0'); await page.waitForTimeout(200);
+        assert.deepEqual([await has('100012'), await has('100010')], [false, true], 'B: 3봉 간격 확인');
+        await page.selectOption('#step', '1'); await page.waitForTimeout(200);
+        assert.equal(await has('100012'), true, 'B: 연달은 확인이면 3번 중 2회를 채운다');
+        // 창 크기 · 열 수가 달라도 결과는 같다
+        const passed = (await trendTileCodes()).sort(), size = page.viewportSize(), cols = await page.inputValue('#cols');
+        await page.setViewportSize({ width: 1000, height: 700 }); await page.selectOption('#cols', '2'); await page.waitForTimeout(300);
+        assert.deepEqual((await trendTileCodes()).sort(), passed, '창 크기 · 열 수는 판정에 영향이 없다');
+        await page.setViewportSize(size); await page.selectOption('#cols', cols);
+        await page.selectOption('#trend', 'down'); await page.selectOption('#angleS', '15'); await page.selectOption('#angleP', '0');
+        await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100011"]') && !document.querySelector('.tile[data-code="100010"]'));
+        assert.deepEqual([await page.locator('#angleS option:checked').textContent(), await page.locator('#angleP option:checked').textContent(), await page.locator('#angleWord').textContent()], ['−15°', '0°', '이하'], '동반 하락은 −각도 이하');
+        await page.selectOption('#step', '12');
+        for (const width of [1646, 1250]) {
+            await page.setViewportSize({ width, height: 900 });
+            for (const method of ['A', 'B']) {
+                await page.selectOption('#method', method);
+                assert.ok(await page.evaluate(() => { const row = document.querySelector('header .row.ctl'); const middles = [...row.children].filter(el => el.offsetWidth).map(el => el.offsetTop + el.offsetHeight / 2); return Math.max(...middles) - Math.min(...middles) <= 4; }), width + 'px ' + method + ' 방식: 둘째 줄은 한 줄');
+            }
+        }
+        await page.setViewportSize(size);
+        await page.reload();
+        await page.waitForFunction(() => document.querySelectorAll('.tile').length > 0);
+        assert.deepEqual([await page.inputValue('#method'), await page.inputValue('#gap'), await page.inputValue('#angleS'), await page.inputValue('#angleP'), await page.inputValue('#step'), await page.inputValue('#trend')], ['B', '2', '15', '0', '12', 'down'], 'B 설정과 확인 간격은 창을 다시 열어도 남는다');
+        await page.selectOption('#step', '1');
+        await page.selectOption('#method', 'A'); await page.selectOption('#trend', 'up'); await page.selectOption('#maS', '3'); await page.selectOption('#maP', '3'); await page.selectOption('#bars', '5'); await page.selectOption('#hits', '3');
         await page.selectOption('#trend', 'all'); await page.selectOption('#strong', '');
         await page.waitForFunction(() => document.querySelectorAll('.tile').length === 25);
 
@@ -783,6 +841,12 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await evening.p.waitForFunction(() => !!document.querySelector('.tile[data-code="100010"]') && !document.querySelector('.tile[data-code="100011"]'));
         await evening.p.selectOption('#trend', 'down');
         await evening.p.waitForFunction(() => !!document.querySelector('.tile[data-code="100011"]') && !document.querySelector('.tile[data-code="100010"]'));
+        // B 방식도 장 마감 뒤에 같은 방향으로 고른다(마지막 값이 묵었어도 장이 끝난 날은 판단한다)
+        await evening.p.selectOption('#method', 'B'); await evening.p.selectOption('#gap', '8'); await evening.p.selectOption('#angleS', '5'); await evening.p.selectOption('#angleP', '5');
+        await evening.p.waitForFunction(() => !!document.querySelector('.tile[data-code="100011"]') && !document.querySelector('.tile[data-code="100010"]'));
+        await evening.p.selectOption('#trend', 'up');
+        await evening.p.waitForFunction(() => !!document.querySelector('.tile[data-code="100010"]') && !document.querySelector('.tile[data-code="100011"]'));
+        await evening.p.selectOption('#method', 'A');
         await evening.ctx.close();
 
         await context.close();

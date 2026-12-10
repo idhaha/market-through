@@ -124,7 +124,7 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
         assert.deepEqual(today['005930'].supply.find(r => r[0] === 575).slice(1), [200, 0, 40]);
         assert.deepEqual(today['005930'].supply.find(r => r[0] === 610).slice(1), [300, -70, 60]);
         assert.ok(today['005930'].supply.every(r => r[0] < 630), '지금 분은 아직 보이지 않음');
-        for (const code of ['000660', '123456']) assert.deepEqual(today[code], { price: { type: 'line', rows: [] }, strength: [], supply: [] });
+        for (const code of ['000660', '123456']) assert.deepEqual(today[code], { cell: { s: null, p: null }, price: { type: 'line', rows: [] }, strength: [], supply: [] });
         // 바뀐 분만
         const part = (await get('/api/multi-tracking/data?date=2026-12-08&codes=005930&since=600')).stocks['005930'];
         assert.deepEqual(part.price.rows, [[629, 70300]]); assert.ok(part.supply.every(r => r[0] >= 600));
@@ -200,7 +200,7 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
         assert.equal((await saveSettings({ trend: 'up', mas: '3', map: '20', bars: '5', hits: '3' })).status, 200, '추세 설정은 저장된다');
         assert.equal((await saveSettings({ pins: '100010,100011' })).status, 200, '핀 목록은 저장된다');
         assert.equal((await saveSettings({ pins: '' })).status, 200, '핀을 모두 풀면 빈 값');
-        for (const bad of [{ trend: 'sideways' }, { mas: '1' }, { mas: '21' }, { map: '' }, { bars: '51' }, { hits: '0' }, { unit: 'won' }, { pins: 'abc' }, { pins: '100010,' }])
+        for (const bad of [{ trend: 'sideways' }, { mas: '1' }, { mas: '21' }, { map: '' }, { bars: '51' }, { hits: '0' }, { unit: 'won' }, { method: 'C' }, { gap: '0' }, { gap: '61' }, { step: '0' }, { step: '31' }, { angles: '12' }, { anglep: '65' }, { angle: '15' }, { pins: 'abc' }, { pins: '100010,' }])
             assert.equal((await saveSettings(bad)).status, 400, JSON.stringify(bad));
 
         // ---- 이평선 재료: 저장된 일봉만, 필요한 날까지 없으면 503
@@ -236,3 +236,17 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
         console.log('multi-tracking: 모든 확인 통과');
     } finally { server.close(); kis.stop(); strength.stop(); fs.rmSync(root, { recursive: true, force: true }); }
 })().catch(error => { console.error(error); process.exit(1); });
+
+// ---- 시작 간격은 시계 기준(2026-12-11): 빈 분이 있어도 마지막 시각에서 간격분씩 거슬러 확인한다
+{
+    const source = fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'multi-tracking.js'), 'utf8').replace(/\r/g, '');
+    const take = name => source.match(new RegExp('\\n    function ' + name + '\\([\\s\\S]*?\\n    }\\n'))[0];
+    const { slopeOf } = new Function('days', 'overview', take('checkAt') + take('slopeOf') + 'return { slopeOf };')(['d'], { live: false });
+    // 17~27분은 내리다가 오른 구간, 0~16분은 계속 오른다. 18~24분 값이 비어 있다.
+    const rows = [[0, 0], [1, 1], [7, 7], [10, 10], [17, 17], [25, 5], [26, 6], [27, 7]];
+    const up = (step, bars, hits) => slopeOf(rows, row => row[1], 1, 7, 0, step, bars, hits, 1);
+    // 시계 기준 확인 시점: 27 · 17 · 7분 → 구간 17(값)~27은 내림, 10~17 오름, 0~7 오름
+    assert.equal(up(10, 3, 2), true);
+    assert.equal(up(10, 3, 3), false);
+    console.log('multi-tracking: 시작 간격 시계 기준 확인 통과');
+}

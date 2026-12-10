@@ -14,7 +14,7 @@ const RANK_ROWS = 20, MAX_CODES = 20, OPEN = 480, CLOSE = 1200;
 const CODE = /^[0-9A-Za-z]{6}$/, DAY = /^\d{4}-\d{2}-\d{2}$/;
 // 화면 설정(2026-12-09): 메인 화면 설정 파일(user_settings)의 multiTracking 칸에 저장해 어느 PC에서 열어도 같다. 아래 이름과 값만 받는다.
 const SETTINGS = { tab: /^(rank|reg)$/, rankview: /^(all|turnover|views)$/, cols: /^[0-9]{1,2}$/, height: /^[0-9]{3}$/, range: /^(30|50|100|auto)$/,
-    strong: /^((ge|le)[0-9]{2,3})?$/, trend: /^(all|up|down)$/, mas: /^([2-9]|1[0-9]|20)$/, map: /^([2-9]|1[0-9]|20)$/, bars: /^([1-9]|[1-4][0-9]|50)$/, hits: /^([1-9]|[1-4][0-9]|50)$/, unit: /^(qty|amt)$/, pins: /^([0-9A-Za-z]{6}(,[0-9A-Za-z]{6}){0,99})?$/, topmost: /^(true|false)$/, 'theme-colors': /^[{][^]{0,4000}[}]$/ };
+    strong: /^((ge|le)[0-9]{2,3})?$/, trend: /^(all|up|down)$/, step: /^([1-9]|[12][0-9]|30)$/, method: /^(A|B)$/, gap: /^([1-9]|[1-5][0-9]|60)$/, angles: /^(0|[1-5]?5|[1-6]0)$/, anglep: /^(0|[1-5]?5|[1-6]0)$/, mas: /^([2-9]|1[0-9]|20)$/, map: /^([2-9]|1[0-9]|20)$/, bars: /^([1-9]|[1-4][0-9]|50)$/, hits: /^([1-9]|[1-4][0-9]|50)$/, unit: /^(qty|amt)$/, pins: /^([0-9A-Za-z]{6}(,[0-9A-Za-z]{6}){0,99})?$/, topmost: /^(true|false)$/, 'theme-colors': /^[{][^]{0,4000}[}]$/ };
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
 const kstDay = t => new Date(t + 9 * 3600000).toISOString().slice(0, 10);
 const kstMinute = t => { const d = new Date(t + 9 * 3600000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
@@ -141,15 +141,53 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         return (result.points || []).map(point => [kstMinute(point.t), quantity(point.foreign), quantity(point.institution), quantity(point.program)])
             .filter(row => inSession(row[0]));
     }
+    // B 방식의 세로 1칸(2026-12-11): 그 종목이 지난 6거래일 + 보는 날 지금까지 '1분 동안 움직인 크기'의 중앙값.
+    // 체결강도 · 프로그램 따로. 연달은 분끼리만 재고, 프로그램 0은 빈 값. 중앙값이 0이면 평균, 20개 미만이면 없음.
+    const CELL_DAYS = 6, CELL_MIN = 20, stepCache = new Map();
+    let stepCacheDay = '';
+    function steps(rows) {
+        const found = [];
+        for (let i = 1; i < rows.length; i++) if (rows[i][0] - rows[i - 1][0] === 1) found.push(Math.abs(rows[i][1] - rows[i - 1][1]));
+        return found;
+    }
+    const strengthPairs = rows => rows.filter(point => Number.isFinite(point.value)).map(point => [point.minute, point.value]);
+    const programPairs = rows => rows.filter(row => row[3]).map(row => [row[0], row[3]]);
+    async function pastSteps(kind, code, day) {
+        const today = kstDay(now());
+        if (stepCacheDay !== today) { stepCache.clear(); stepCacheDay = today; }
+        const days = safe(() => kind === 's' ? strength.listDays(code) : supplyDays(code)).filter(item => item < day).sort().slice(-CELL_DAYS);
+        const all = [];
+        for (const past of days) {
+            const key = `${kind}|${code}|${past}`;
+            let found = stepCache.get(key);
+            if (!found) {
+                found = steps(kind === 's' ? strengthPairs(strengthRows(code, past)) : programPairs(await supplyRows(code, past)));
+                if (found.length) stepCache.set(key, found);
+            }
+            all.push(...found);
+        }
+        return all;
+    }
+    function cellOf(values) {
+        if (values.length < CELL_MIN) return null;
+        values.sort((a, b) => a - b);
+        return values[values.length >> 1] || values.reduce((a, b) => a + b, 0) / values.length || null;
+    }
     async function stockDay(code, day, since) {
         const today = kstDay(now()), from = row => row[0] >= since;
         const strong = strengthRows(code, day);
         const candles = day < today ? candleRows(code, day) : [];
         const line = strong.filter(point => point.price != null).map(point => [point.minute, point.price]);
+        const supplied = await supplyRows(code, day);
+        const cell = {
+            s: cellOf([...await pastSteps('s', code, day), ...steps(strengthPairs(strong))]),
+            p: cellOf([...await pastSteps('p', code, day), ...steps(programPairs(supplied))])
+        };
         return {
+            cell,
             price: candles.length ? { type: 'candle', rows: candles.filter(from) } : { type: 'line', rows: line.filter(from) },
             strength: strong.filter(point => Number.isFinite(point.value)).map(point => [point.minute, point.value]).filter(from),
-            supply: (await supplyRows(code, day)).filter(from)
+            supply: supplied.filter(from)
         };
     }
     async function data(input = {}) {
