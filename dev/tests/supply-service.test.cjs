@@ -356,3 +356,36 @@ test('등록은 MAX_STOCKS종목까지, 계속 저장은 MAX_KEEP종목까지이
     assert.equal(removed.keep, true, '빼기 전에 계속 저장이던 종목은 보관 목록에서도 계속 저장으로 남는다');
     assert.equal(result.stocks.some(stock => stock.keep), false);
 });
+
+test('종목 등록 때 시장 구분(K · Q)을 저장하고, 빈칸은 증권사 호출 없이 채우며, 다시 저장해도 지우지 않는다', async t => {
+    const f = fixture(t, async () => { throw new Error('증권사를 호출하면 안 된다'); });
+    // 등록 때 resolveStock이 준 시장이 저장된다(이 테스트의 fixture는 market 없이 주므로 직접 넣어 본다).
+    f.service.store.configure([{ code: '005930', name: '삼성전자', market: 'K' }, { code: '035720', name: '카카오' }], 0);
+    let config = f.service.store.config();
+    assert.equal(config.stocks[0].market, 'K');
+    assert.equal(config.stocks[1].market, undefined);
+    // 빈칸 채우기: 저장된 목록만 쓰고, 설정 번호는 올리지 않으며, 이미 있는 값은 바꾸지 않는다.
+    const revision = config.revision;
+    assert.equal(f.service.fillMarkets(codes => ({ '035720': 'Q', '005930': 'Q' })), true);
+    config = f.service.store.config();
+    assert.equal(config.revision, revision);
+    assert.deepEqual(config.stocks.map(stock => stock.market), ['K', 'Q']);
+    assert.deepEqual(config.archive.map(stock => stock.market).sort(), ['K', 'Q']);
+    assert.equal(f.service.fillMarkets(() => ({})), false, '채울 것이 없으면 쓰지 않는다');
+    // 이후 종목을 다시 저장해도(이름만 넘겨도) 시장 구분은 남는다.
+    await f.service.configure(['035720', '005930'], revision);
+    assert.deepEqual(f.service.store.config().stocks.map(stock => [stock.code, stock.market]), [['035720', 'Q'], ['005930', 'K']]);
+    assert.equal(f.calls.length, 0);
+});
+
+test('새 종목을 등록하면 종목 목록이 준 시장 구분(K · Q)이 함께 저장된다', async t => {
+    const output = path.resolve(__dirname, '../output'); fs.mkdirSync(output, { recursive: true });
+    const directory = fs.mkdtempSync(path.join(output, 'market-supply-test-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const service = createSupplyService({ directory, now: () => timestamp(today, '101500'), getToken: async () => 'x', pause: async () => {}, log: () => {},
+        resolveStock: async code => ({ code, name: `종목${code}`, market: code === '035720' ? 'Q' : 'K', ...(code === '069500' ? { etf: true } : {}) }),
+        http: { post: async () => { throw new Error('증권사를 호출하면 안 된다'); } } });
+    const result = await service.configure(['005930', '035720', '069500'], 0);
+    assert.deepEqual(result.stocks.map(stock => stock.market), ['K', 'Q', 'K']);
+    assert.equal(result.stocks.some(stock => 'etf' in stock), false, '시장 구분 외의 목록 정보는 저장하지 않는다');
+});

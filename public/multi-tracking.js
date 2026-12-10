@@ -487,6 +487,7 @@
         el.dataset.code = stock.code;
         if (tab === 'reg') head.append(Object.assign(element('span', 'grip', '⠿'), { title: '끌어서 이동' }));
         else head.append(Object.assign(element('span', 'no', stock.no), { title: '순번' }));
+        if (stock.market === 'K' || stock.market === 'Q') head.append(Object.assign(element('span', 'mk ' + stock.market.toLowerCase(), stock.market), { title: stock.market === 'K' ? '코스피' : '코스닥' }));
         head.append(element('span', 'name', stock.name || stock.code), price);
         if (tab === 'reg') {
             if (stock.keep) head.append(element('span', 'keep', '계속'));

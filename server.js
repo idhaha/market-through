@@ -175,7 +175,8 @@ const multiTracking = require('./multi-tracking').createMultiTracking({
     minuteStore: { read: (symbol, day) => kiwoomMinuteStore.read(symbol, day), days: symbol => kiwoomMinuteStore.days(symbol) },
     openDate: date => tradingSession.openDate(date), openDelays: days => require('./market-open-delay').openDelayMap(days),
     session: req => getSessionFromRequest(req), log: message => fileLog(message),
-    settingsFile: () => SETTINGS_FILE, daily: { saved: symbol => kiwoomDailyStore.saved(symbol) }
+    settingsFile: () => SETTINGS_FILE, daily: { saved: symbol => kiwoomDailyStore.saved(symbol) },
+    marketsOf: codes => concentrationChartService.marketsOf(codes)
 });
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
@@ -3312,6 +3313,10 @@ app.listen(PORT, async () => {
     breadthService.start();
     backgroundRefreshService.start();
     concentrationChartService.startStockDirectorySchedule();
+    // 이미 등록된 종목의 시장 구분(K · Q) 빈칸을 저장된 종목 목록으로 채운다(증권사 호출 없음, 2026-12-10). 목록 갱신이 끝난 뒤에도 한 번 더 한다.
+    const fillSupplyMarkets = () => { try { supplyService.fillMarkets(codes => concentrationChartService.marketsOf(codes)); } catch (error) { console.warn('[SupplyMarket]', error.message); } };
+    fillSupplyMarkets();
+    setTimeout(fillSupplyMarkets, 60000).unref();
     lsHistoryPrefetch.start();
     // 등록 종목(최대 80)의 쏠림율 원본 1분봉(새벽) · 체결강도 분봉(밤)을 화면을 열지 않아도 저장한다(supply-collect.js).
     // 장중에는 등록 종목의 체결강도를 ka10095 한 번으로 매분 받는다(strength-service.js tick).

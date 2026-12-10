@@ -23,7 +23,7 @@ const clockMinute = text => Number(text.slice(8, 10)) * 60 + Number(text.slice(1
 const price = value => { const n = Math.abs(Number(String(value ?? '').replace(/[+,]/g, ''))); return Number.isFinite(n) && n > 0 ? n : null; };
 const rankCode = value => { const text = String(value || '').replace(/_(AL|NX)$/i, '').replace(/[^0-9A-Za-z]/g, ''); return text.length === 7 && text.startsWith('A') ? text.slice(1) : text; };
 
-function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minuteStore, openDate = () => null, openDelays = () => ({}),
+function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minuteStore, openDate = () => null, openDelays = () => ({}), marketsOf = () => ({}),
     session, settingsFile = null, daily = null, now = Date.now, log = () => {} }) {
     // ---- 화면 설정 저장: 메인 화면 설정 파일의 한 칸(모든 계정 공통, 메인 화면 설정과 같은 방식)
     function readSettings() {
@@ -109,11 +109,16 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         const config = supply.store.config(), today = kstDay(now()), minute = kstMinute(now());
         const registered = new Set(config.stocks.map(stock => stock.code));
         const items = rankItems(registered);
+        // 시장 구분(K · Q): 등록 종목은 등록할 때 저장한 값, 순위에만 있는 종목은 저장된 종목 목록에서(증권사 호출 없음).
+        const saved = new Map(config.stocks.map(stock => [stock.code, stock.market || '']));
+        let found = {};
+        try { found = marketsOf(items.filter(item => !saved.get(item.code)).map(item => item.code)) || {}; } catch {}
+        for (const item of items) item.market = saved.get(item.code) || found[item.code] || '';
         const codes = [...new Set([...registered, ...items.map(item => item.code)])];
         const dates = savedDates(codes, today), trading = openDay(today), sessionDay = shownDay(codes, today, minute);
         return { success: true, today, sessionDay, minute, trading, live: trading && minute >= OPEN && minute <= CLOSE + 1,
             revision: config.revision,
-            stocks: config.stocks.map(stock => ({ code: stock.code, name: stock.name, theme: stock.theme || '', keep: !!stock.keep })),
+            stocks: config.stocks.map(stock => ({ code: stock.code, name: stock.name, market: stock.market || '', theme: stock.theme || '', keep: !!stock.keep })),
             rank: { turnoverAt: ranks.turnover?.at || null, viewsAt: ranks.views?.at || null, items },
             dates, openDelays: openDelays([...dates, sessionDay, today]) };
     }

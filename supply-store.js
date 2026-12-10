@@ -42,7 +42,9 @@ function createSupplyStore({ directory, now = Date.now, fields: valueFields = fi
         // keep(계속 저장)을 안 넘기면 이전 값을 그대로 둔다.
         // theme(사용자가 적은 테마)은 안 넘기면 이전 값(뺐다가 다시 넣어도 보관 목록의 값)을 둔다.
         const themeOf = stock => typeof stock.theme === 'string' ? stock.theme : (previous.stocks.find(item => item.code === stock.code) || previous.archive.find(item => item.code === stock.code))?.theme || '';
-        const active = stocks.map(stock => ({ code: stock.code, name: stock.name, ...(themeOf(stock) ? { theme: themeOf(stock) } : {}),
+        // market(K 코스피 · Q 코스닥)은 등록할 때 종목 목록에서 확인해 두고, 안 넘기면 이전 값을 둔다(2026-12-10).
+        const marketOf = stock => /^[KQ]$/.test(stock.market) ? stock.market : (previous.stocks.find(item => item.code === stock.code) || previous.archive.find(item => item.code === stock.code))?.market;
+        const active = stocks.map(stock => ({ code: stock.code, name: stock.name, ...(marketOf(stock) ? { market: marketOf(stock) } : {}), ...(themeOf(stock) ? { theme: themeOf(stock) } : {}),
             added_at: previous.stocks.find(item => item.code === stock.code)?.added_at || now(),
             keep: typeof stock.keep === 'boolean' ? stock.keep : Boolean(previous.stocks.find(item => item.code === stock.code)?.keep) }));
         if (active.filter(stock => stock.keep).length > MAX_KEEP) throw failure(`계속 저장은 최대 ${MAX_KEEP}종목까지 지정할 수 있습니다.`);
@@ -50,6 +52,19 @@ function createSupplyStore({ directory, now = Date.now, fields: valueFields = fi
         const next = { revision: previous.revision + 1, stocks: active, archive: [...archive.values()] };
         atomic(configFile, next);
         return next;
+    }
+    // 시장 구분만 채운다(이미 등록된 종목의 빈칸 보충). 설정 번호는 올리지 않아 열린 창의 저장이 충돌하지 않는다.
+    function setMarkets(markets) {
+        const saved = config();
+        let changed = false;
+        const fill = stock => {
+            if (/^[KQ]$/.test(stock.market) || !/^[KQ]$/.test(markets[stock.code])) return stock;
+            changed = true;
+            return { ...stock, market: markets[stock.code] };
+        };
+        const next = { ...saved, stocks: saved.stocks.map(fill), archive: saved.archive.map(fill) };
+        if (changed) atomic(configFile, next);
+        return changed;
     }
     function stockDirectory(code) {
         if (!validCode(code)) throw failure('잘못된 종목코드입니다.');
@@ -148,6 +163,6 @@ function createSupplyStore({ directory, now = Date.now, fields: valueFields = fi
     }
     function marketDay() { return read(path.join(directory, 'market-day.json'), null); }
     function confirmMarketDay(day, confirmedAt) { atomic(path.join(directory, 'market-day.json'), { day, confirmed_at: confirmedAt }); }
-    return { config, configure, dates, points, merge, mergeMany, archiveCompleted, marketDay, confirmMarketDay };
+    return { config, configure, setMarkets, dates, points, merge, mergeMany, archiveCompleted, marketDay, confirmMarketDay };
 }
 module.exports = { createSupplyStore, dayKey, validCode, fields, failure, setReport, MAX_STOCKS, MAX_KEEP };

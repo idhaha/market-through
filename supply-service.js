@@ -98,7 +98,7 @@ function createSupplyService({ directory, http, getToken, resolveStock, now = Da
         const stocks = [];
         for (const code of codes) {
             const saved = known.get(code);
-            const stock = saved?.name ? { code, name: saved.name } : await resolveStock(code);
+            const stock = saved?.name ? { code, name: saved.name, ...(saved.market ? { market: saved.market } : {}) } : await resolveStock(code);
             stocks.push({ ...stock, ...(keep === undefined ? {} : { keep: keep.includes(code) }),
                 ...(themes && Object.hasOwn(themes, code) ? { theme: themes[code].trim() } : {}) });
         }
@@ -106,6 +106,13 @@ function createSupplyService({ directory, http, getToken, resolveStock, now = Da
         store.configure(stocks, revision);
         if (before !== [...codes].sort().join()) cache.clear(); // 순서 · 테마 · 저장 기간만 바꾼 저장은 차트 캐시를 비우지 않는다
         return summary();
+    }
+    // 이미 등록된 종목의 시장 구분(K · Q) 빈칸을 저장된 종목 목록으로 채운다. 증권사를 호출하지 않는다(2026-12-10).
+    function fillMarkets(lookup) {
+        const codes = store.config().stocks.filter(stock => !stock.market).map(stock => stock.code);
+        if (!codes.length) return false;
+        const found = lookup(codes) || {};
+        return store.setMarkets(found);
     }
     // 종목 분봉 수급은 한투 자료(data/kis-supply, broker-stock-supply.js) 한 곳에만 둔다(2026-11-22, 소스는 한 곳).
     // 예전 키움 1분 수집(ka10060 · ka90008 → data/supply/<종목>)은 화면에서 쓰지 않아 없앴다. 이 서비스는
@@ -256,7 +263,7 @@ function createSupplyService({ directory, http, getToken, resolveStock, now = Da
             has_more: Boolean(previousDay), cursor: previousDay,
             date: `${to.slice(0,4)}-${to.slice(4,6)}-${to.slice(6,8)}` };
     }
-    return { summary, configure, query, candles, store, confirmMarket,
+    return { summary, configure, fillMarkets, query, candles, store, confirmMarket,
         futuresAllowed: () => futuresObservationAt(now(), market?.day) };
 }
 module.exports = { createSupplyService, quantity, timestamp, collectingAt, investorObservationAt, futuresObservationAt };

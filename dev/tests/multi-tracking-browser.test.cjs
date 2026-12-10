@@ -27,7 +27,7 @@ const kis = createBrokerStockSupply({ broker: 'kis', directory: path.join(root, 
     credentials: () => ({ domain: 'https://broker.test', appKey: 'x', secretKey: 'x' }), pause: async () => {}, log: () => {} });
 // 25종목(요청 묶음 20 초과) · 테마 3개와 테마 없음
 const themes = ['반도체', '반도체', '반도체', '반도체', '반도체', '2차전지', '2차전지', '2차전지', '조선', '조선'];
-const stocks = Array.from({ length: 25 }, (_, i) => ({ code: String(100001 + i), name: '시험종목' + (i + 1), ...(themes[i] ? { theme: themes[i] } : {}), keep: i === 0 }));
+const stocks = Array.from({ length: 25 }, (_, i) => ({ code: String(100001 + i), name: '시험종목' + (i + 1), ...(i < 2 ? { market: i ? 'Q' : 'K' } : {}), ...(themes[i] ? { theme: themes[i] } : {}), keep: i === 0 }));
 supply.store.configure(stocks, 0);
 
 const hm = minute => String(Math.floor(minute / 60)).padStart(2, '0') + String(minute % 60).padStart(2, '0');
@@ -76,7 +76,7 @@ const session = req => /sid=admin/.test(req.headers.cookie || '') ? { email: 'ad
 const tracking = createMultiTracking({
     supply: { get store() { return supply.store; }, configure: (...args) => supply.configure(...args) },
     supplyMinute: query => kis.query(query), supplyDays: code => kis.store.dates(code),
-    strength, minuteStore, openDate, session, now, settingsFile: () => userSettings,
+    strength, minuteStore, openDate, session, now, settingsFile: () => userSettings, marketsOf: codes => codes.includes('999999') ? { 999999: 'Q' } : {},
     daily: { saved: symbol => symbol === '100001_AL' ? { through: '20261207', rows: Array.from({ length: 120 }, (_, i) => {
         const day = new Date(Date.parse('2026-12-07T00:00:00Z') - (119 - i) * 86400000).toISOString().slice(0, 10).replaceAll('-', ''); return { dt: day, open_pric: '50000', cur_prc: String(49700 + i % 5 * 150) }; }) } : null }
 });
@@ -496,6 +496,11 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         assert.deepEqual(await badges('100001'), ['대금 3위 · 조회 1위', '등록']);
         assert.deepEqual(await badges('999999'), ['대금 2위 · 조회 —', '미등록']);
         assert.equal(await page.locator('.tile[data-code="999999"] .info').textContent(), '미등록 · 저장 자료 없음');
+        // ---- 시장 구분(2026-12-10): 이름 왼쪽에 K(코스피) · Q(코스닥), 순위에만 있는 종목은 저장된 목록에서, 모르면 표시하지 않는다
+        const mark = code => page.locator('.tile[data-code="' + code + '"] .th .mk').allTextContents();
+        assert.deepEqual(await mark('999999'), ['Q'], '순위에만 있는 종목도 저장된 목록으로 시장을 표시');
+        assert.deepEqual(await mark('100003'), [], '시장을 모르는 종목은 표시하지 않는다');
+        assert.equal(await page.evaluate(() => { const th = document.querySelector('.tile[data-code="999999"] .th'); return th.querySelector('.mk').nextElementSibling.className; }), 'name', '시장 표시는 이름 바로 왼쪽');
         await page.click('[data-view="views"]');
         assert.deepEqual(await rows(), [['views', '1', '100001'], ['views', '2', '100007']]);
         await page.click('[data-view="turnover"]');
@@ -676,6 +681,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         const pinOf = code => page.locator('.tile[data-code="' + code + '"] .pin');
         await page.click('[data-tab="reg"]');
         await page.waitForFunction(() => document.querySelectorAll('.tile').length === 25);
+        assert.deepEqual([await page.locator('.tile[data-code="100001"] .th .mk').allTextContents(), await page.locator('.tile[data-code="100002"] .th .mk').allTextContents(), await page.locator('.tile[data-code="100003"] .th .mk').count()], [['K'], ['Q'], 0], '등록 종목은 등록 때 저장한 시장(K · Q)을 이름 왼쪽에 표시');
         assert.equal(await pinOf('100011').getAttribute('aria-pressed'), 'false', '처음엔 핀이 눌려 있지 않다');
         const pinBox = await pinOf('100011').boundingBox(), tileBox = await page.locator('.tile[data-code="100011"]').boundingBox();
         assert.ok(pinBox.x + pinBox.width > tileBox.x + tileBox.width - 12 && pinBox.y < tileBox.y + 24, '핀은 카드 오른쪽 위');

@@ -47,6 +47,9 @@ main{padding:8px}
 @container (max-width:230px){.th{flex-wrap:wrap;row-gap:1px}.th .name{flex:1 0 calc(100% - 40px)}.th select,.th .tail{margin-left:0}}
 .grip{cursor:grab;color:#94a3b8;user-select:none;font-size:14px}
 .no{background:#1e293b;color:#fff;border-radius:4px;min-width:22px;padding:0 4px;text-align:center;font-weight:700;font-size:13px}
+.mk{flex:none;min-width:14px;padding:0 3px;border-radius:3px;text-align:center;font-size:10px;font-weight:700;line-height:15px;color:#fff}
+.mk.k{background:#2563eb}
+.mk.q{background:#16a34a}
 .name{font-weight:700;overflow:hidden;text-overflow:ellipsis}
 .price{font-variant-numeric:tabular-nums}
 .keep{color:#2563eb;font-size:11px}

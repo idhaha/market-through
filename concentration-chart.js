@@ -199,6 +199,15 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
                 || Number(!!a.etf) - Number(!!b.etf) || a.name.localeCompare(b.name, 'ko'))
             .slice(0, 30);
     }
+    // 증권사를 부르지 않고 이미 받아 둔 종목 목록(메모리 또는 저장 파일)에서 시장 구분(K · Q)만 찾는다(2026-12-10).
+    function marketsOf(codes) {
+        let rows = stockDirectory;
+        if (!rows) try { rows = JSON.parse(fs.readFileSync(directoryFile, 'utf8')); } catch { return {}; }
+        if (!Array.isArray(rows)) return {};
+        const wanted = new Set(codes), found = {};
+        for (const row of rows) if (wanted.has(row.code) && /^[KQ]$/.test(row.market)) found[row.code] = row.market;
+        return found;
+    }
     async function searchStocksReady(input){
         const query=normalizeName(input || '');
         if(!query || query.length>80)return [];
@@ -484,7 +493,7 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
             };
         } finally { session.busy = false; }
     }
-    return { query, collectMinuteDay, resolveStock, searchStocks, searchStocksReady, isEtf, refreshStockDirectory, startStockDirectorySchedule };
+    return { query, collectMinuteDay, resolveStock, searchStocks, searchStocksReady, isEtf, marketsOf, refreshStockDirectory, startStockDirectorySchedule };
 }
 
 module.exports = { createConcentrationChartService, calculatePoints, dailyTurnover, barKey, MINUTE_SCOPES, recentCompletedFiveBars, alignedFiveBarDebug };
