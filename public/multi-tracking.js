@@ -618,6 +618,7 @@
         return select.value !== before;
     }
     function layout() {
+        // 카드 크기는 창 폭과 고른 열 수로만 정한다. 거르거나 묶음의 종목 수가 달라도 바뀌지 않는다(2026-12-10 사용자 결정).
         const cols = Number($('cols').value);
         main.style.setProperty('--cols', cols);
         // 카드 폭은 열 수로만 정한다(묶음 테두리 5px×2 + 안쪽 여백 4px×2 = 18px, 카드 사이 6px). 묶음 폭은 카드 n장이 딱 들어가는 폭이라 종목이 적어도 카드 크기가 같다(2026-12-10).

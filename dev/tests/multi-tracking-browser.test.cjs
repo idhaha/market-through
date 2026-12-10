@@ -341,14 +341,15 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         assert.equal((await colOptions()).length, 11);
         await page.selectOption('#cols', '4');
 
-        // 찾기 · 거르기로 일부만 보여도 열 수 선택지와 카드 폭은 그대로다(2026-12-09: 추세 필터를 켜면 카드 하나가 전체 폭으로 커지던 문제)
+        // 찾기 · 거르기로 일부만 보여도 열 수 선택지 · 고른 값 · 카드 크기는 그대로다(2026-12-10 사용자 결정: 창 폭과 고른 열 수 말고는 카드 크기를 바꾸지 않는다)
         await page.selectOption('#cols', '12');
         const tileWidth = code => page.locator(`.tile[data-code="${code}"]`).evaluate(el => Math.round(el.getBoundingClientRect().width));
         const widthBefore = await tileWidth('100009');
         await page.fill('#filter', '조선');
         assert.deepEqual([(await colOptions()).length, await page.inputValue('#cols'), await columnsIn()], [11, '12', 2]);
-        assert.equal(await tileWidth('100009'), widthBefore, '거르는 중에도 카드 폭이 같다');
+        assert.ok(Math.abs(await tileWidth('100009') - widthBefore) <= 2, '거르는 중에도 카드 크기가 같다: ' + widthBefore + ' → ' + await tileWidth('100009'));
         await page.fill('#filter', '');
+        assert.ok(Math.abs(await tileWidth('100009') - widthBefore) <= 2, '거름을 풀어도 카드 크기가 같다');
         assert.deepEqual([(await colOptions()).length, await page.inputValue('#cols')], [11, '12']);
         await page.selectOption('#cols', '4');
 
@@ -629,6 +630,8 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         // x봉 중 y회: 마지막 3분만 반등한 100012는 5봉 중 3회까지는 잡히고 4회부터는 빠진다
         const has = code => trendTileCodes().then(list => list.includes(code));
         await page.selectOption('#maS', '3'); await page.selectOption('#maP', '3'); await page.selectOption('#bars', '5'); await page.selectOption('#hits', '3'); await page.waitForTimeout(200);
+        const groupTops = await page.evaluate(() => [...document.querySelectorAll('.group')].map(group => Math.round(group.getBoundingClientRect().top)));
+        assert.ok(groupTops.length >= 2 && new Set(groupTops).size === groupTops.length, '거르는 중에도 다른 테마는 같은 줄에 놓이지 않는다: ' + groupTops);
         assert.equal(await has('100012'), true, '이평 3분 · 5봉 중 3회: 3분 반등 종목도 잡힌다(연속이 아니어도 된다)');
         await page.selectOption('#hits', '4'); await page.waitForTimeout(200);
         assert.deepEqual([await has('100012'), await has('100010')], [false, true], '5봉 중 4회: 3분 반등은 빠지고 꾸준히 오른 종목은 남는다');
@@ -641,7 +644,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.selectOption('#maS', '2'); await page.selectOption('#maP', '2'); await page.waitForTimeout(200);
         assert.ok(await has('100010') && !await has('100011'), '이평 2분에서도 오르는 종목만 잡힌다');
         await page.selectOption('#maS', '3'); await page.selectOption('#maP', '3'); await page.waitForTimeout(200);
-        assert.ok(Math.abs(await widthOf('100010') - widthAll) <= 2, '추세 필터를 켜도 카드 폭은 그대로다(묶음에 종목이 하나만 남아도 같은 크기): ' + widthAll + ' → ' + await widthOf('100010'));
+        assert.ok(Math.abs(await widthOf('100010') - widthAll) <= 2, '추세 필터를 켜도 카드 크기는 그대로다: ' + widthAll + ' → ' + await widthOf('100010'));
         assert.ok((await trendTileCodes()).includes('100010') && !(await trendTileCodes()).includes('100011'), '5봉 중 3회 조건에서도 꾸준히 오르는 종목은 남는다');
         await page.selectOption('#trend', 'down');
         await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100011"]') && !document.querySelector('.tile[data-code="100010"]'));
@@ -694,6 +697,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.selectOption('#trend', 'all');
         await page.waitForFunction(() => document.querySelectorAll('.tile').length === 25);
 
+        assert.ok(Math.abs(await widthOf('100010') - widthAll) <= 2, '거름을 풀면 카드 폭이 원래대로: ' + widthAll + ' → ' + await widthOf('100010'));
         // ---- 서버가 연결을 잊으면(재시작) 안내
         await page.evaluate(() => sessionStorage.setItem('multi-tracking-token', 'f'.repeat(64)));
         await page.reload();
