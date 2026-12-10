@@ -698,6 +698,45 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.waitForFunction(() => document.querySelectorAll('.tile').length === 25);
 
         assert.ok(Math.abs(await widthOf('100010') - widthAll) <= 2, '거름을 풀면 카드 폭이 원래대로: ' + widthAll + ' → ' + await widthOf('100010'));
+        // ---- 앱 창(2026-12-10): 거르면 열 수를 줄이고 창 폭도 줄여 카드 크기를 그대로 두며, 풀면 창 폭을 되돌린다(앱이 resize-window 메시지로 창을 조절하는 것을 흉내)
+        {
+            const appContext = await browser.newContext({ viewport: { width: 1500, height: 900 } });
+            await appContext.addCookies([{ name: 'sid', value: 'admin', url: base }]);
+            await appContext.addInitScript(start => { const real = Date.now.bind(Date), offset = start - real(); Date.now = () => real() + offset; }, clock.t);
+            await appContext.addInitScript(() => { window.chrome = { webview: { postMessage: message => window.__host(String(message)) } }; });
+            const app = await appContext.newPage();
+            app.on('pageerror', error => errors.push(error.message));
+            const posted = [];
+            await app.exposeFunction('__host', async message => {
+                const found = /^resize-window:(-?\d+),(-?\d+),(\d+),(\d+)$/.exec(message);
+                if (!found) return;
+                posted.push(message);
+                const size = app.viewportSize();
+                await app.setViewportSize({ width: size.width + Number(found[1]), height: size.height });
+                await app.evaluate(() => dispatchEvent(new Event('rank-native-resize-complete')));
+            });
+            await app.goto(base + '/multi-tracking.html');
+            await app.waitForFunction(() => document.querySelectorAll('.tile').length === 25);
+            const shipCode = await app.evaluate(() => [...document.querySelectorAll('.group')].find(group => group.querySelector('h2 span').textContent === '조선').querySelector('.tile').dataset.code);
+            const appTile = () => app.locator('.tile[data-code="' + shipCode + '"]').evaluate(el => Math.round(el.getBoundingClientRect().width));
+            const settle = async () => { await app.waitForTimeout(900); };
+            const tile0 = await appTile(), width0 = app.viewportSize().width;
+            assert.equal(posted.length, 0, '거르지 않으면 창을 건드리지 않는다');
+            await app.fill('#filter', '조선');
+            await app.waitForFunction(() => document.querySelectorAll('.tile').length < 25);
+            await settle();
+            assert.ok(app.viewportSize().width < width0 - 300, '거르면 창 폭이 줄어든다: ' + width0 + ' → ' + app.viewportSize().width);
+            assert.ok(Math.abs(await appTile() - tile0) <= 6, '창을 줄여도 카드 크기는 그대로다: ' + tile0 + ' → ' + await appTile());
+            const filteredBox = await app.evaluate(() => { const group = document.querySelector('.group'), main = document.getElementById('main'); return [Math.round(group.getBoundingClientRect().width), main.clientWidth]; });
+            assert.ok(filteredBox[0] >= filteredBox[1] - 24, '가장 큰 묶음이 한 줄을 채운다(오른쪽이 비지 않는다): ' + filteredBox);
+            await app.fill('#filter', '');
+            await app.waitForFunction(() => document.querySelectorAll('.tile').length === 25);
+            await settle();
+            assert.ok(Math.abs(app.viewportSize().width - width0) <= 20, '풀면 창 폭이 되돌아온다: ' + width0 + ' → ' + app.viewportSize().width);
+            assert.ok(Math.abs(await appTile() - tile0) <= 6, '되돌린 뒤에도 카드 크기는 그대로다: ' + tile0 + ' → ' + await appTile());
+            await appContext.close();
+        }
+
         // ---- 서버가 연결을 잊으면(재시작) 안내
         await page.evaluate(() => sessionStorage.setItem('multi-tracking-token', 'f'.repeat(64)));
         await page.reload();
