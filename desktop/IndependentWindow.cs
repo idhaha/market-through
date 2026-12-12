@@ -86,7 +86,9 @@ internal sealed class IndependentForm : Form {
         Shown += async delegate {
             EnsureVisibleBounds(); boundsRecovery.Start();
             try {
-                var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(folder, "WebView2"));
+                // 최소화된 창에서도 시장경보를 바로 받도록 보이지 않는 창의 타이머 지연을 끈다(2026-12-12)
+                var envOptions = new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=IntensiveWakeUpThrottling" };
+                var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(folder, "WebView2"), envOptions);
                 await web.EnsureCoreWebView2Async(env);
                 web.CoreWebView2.Settings.AreDevToolsEnabled = false;
                 // 노트 창만 기본 오른쪽 메뉴를 켜고 편집 항목(그림 복사 포함)만 남긴다(2026-11-17). 다른 창은 끈다.
@@ -124,6 +126,9 @@ internal sealed class IndependentForm : Form {
                     else if (message.StartsWith("note-dirty:") && pagePath == "/quick-note.html") noteDirty = message == "note-dirty:true";
                     else if (message == "note-close" && pagePath == "/quick-note.html") Close();
                     else if (message.StartsWith("rank-peer-token:") && pagePath == "/rank-independent.html" && System.Text.RegularExpressions.Regex.IsMatch(message.Substring(16), "^[a-f0-9]{64}$")) rankPeerToken = message.Substring(16);
+                    else if (message.StartsWith("alert-popup:")) ShowAlertPopup(message.Substring(12));
+                    else if (message == "alert-popup-close") CloseAlertPopup();
+                    else if (message.StartsWith("save-png:") && pagePath == "/multi-tracking.html") SavePng(message.Substring(9));
                     else if (message == "topmost:true") TopMost = true;
                     else if (message == "topmost:false") TopMost = false;
                     else if (message.StartsWith("page-scale:")) {
@@ -161,7 +166,7 @@ internal sealed class IndependentForm : Form {
         };
         FormClosing += delegate(object sender, FormClosingEventArgs e) {
             if (pagePath == "/quick-note.html" && noteDirty && MessageBox.Show(this, "저장하지 않은 변경 내용을 버리고 닫을까요?", "노트", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) { e.Cancel = true; return; }
-            boundsRecovery.Stop();
+            boundsRecovery.Stop(); CloseAlertPopup();
             NotifyClose();
             exiting = true; if (serverPipe != null) serverPipe.Dispose();
             try {
@@ -191,6 +196,49 @@ internal sealed class IndependentForm : Form {
                     }));
                 }
             } catch { if (exiting) return; }
+        }
+    }
+    // 시장경보 팝업(2026-12-12): 모니터마다 정중앙에 하나씩. 여러 독립창 프로세스가 같은 경보를 받으므로 경보 번호별 뮤텍스를 먼저 잡은 창만 띄운다.
+    // 팝업을 누르면 이 창의 화면이 서버에 확인을 보내고(acknowledgeAll), 다른 창에서 확인돼 화면이 close 메시지를 보내도 닫는다.
+    System.Collections.Generic.List<Form> alertForms = new System.Collections.Generic.List<Form>();
+    Mutex alertLock;
+    void ShowAlertPopup(string payload) {
+        try {
+            var info = json.Deserialize<System.Collections.Generic.Dictionary<string, object>>(payload);
+            string id = Convert.ToString(info["id"]);
+            CloseAlertPopup();
+            var name = "Local\\MarketThrough.AlertPopup." + Convert.ToString(System.Math.Abs(id.GetHashCode()));
+            bool created; var mutex = new Mutex(true, name, out created);
+            if (!created) { mutex.Dispose(); return; }
+            alertLock = mutex;
+            Action acknowledge = delegate {
+                try { web.CoreWebView2.ExecuteScriptAsync("window.MarketAlertWindow&&window.MarketAlertWindow.acknowledgeAll()"); } catch { }
+                CloseAlertPopup();
+            };
+            foreach (var screen in Screen.AllScreens) alertForms.Add(AlertPopupForm.Create(screen, info, acknowledge));
+            foreach (var popup in alertForms) popup.Show();
+        } catch { }
+    }
+    void CloseAlertPopup() {
+        foreach (var popup in alertForms) { try { popup.Close(); popup.Dispose(); } catch { } }
+        alertForms.Clear();
+        if (alertLock != null) { try { alertLock.ReleaseMutex(); } catch { } alertLock.Dispose(); alertLock = null; }
+    }
+    // 멀티 트래킹 화면 PNG(2026-12-12): 화면이 보낸 전체 크기로 스크롤 아래까지 한 장을 찍어 저장 위치를 묻고 저장한다.
+    async void SavePng(string size) {
+        try {
+            var parts = size.Split(','); int w = int.Parse(parts[0]), h = int.Parse(parts[1]);
+            if (w < 1 || h < 1 || w > 8000 || h > 30000) return;
+            string result = await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", "{\"format\":\"png\",\"captureBeyondViewport\":true,\"clip\":{\"x\":0,\"y\":0,\"width\":" + w + ",\"height\":" + h + ",\"scale\":1}}");
+            var match = System.Text.RegularExpressions.Regex.Match(result, "\"data\"\\s*:\\s*\"([^\"]+)\"");
+            if (!match.Success) throw new Exception("그림을 받지 못했습니다.");
+            using (var dialog = new SaveFileDialog { Filter = "PNG 그림|*.png", FileName = "멀티트래킹-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png", OverwritePrompt = true }) {
+                if (dialog.ShowDialog(this) != DialogResult.OK) { web.CoreWebView2.ExecuteScriptAsync("window.multiTrackingPngDone&&window.multiTrackingPngDone(false)"); return; }
+                File.WriteAllBytes(dialog.FileName, Convert.FromBase64String(match.Groups[1].Value));
+                web.CoreWebView2.ExecuteScriptAsync("window.multiTrackingPngDone&&window.multiTrackingPngDone(true," + json.Serialize(Path.GetFileName(dialog.FileName)) + ")");
+            }
+        } catch (Exception error) {
+            try { web.CoreWebView2.ExecuteScriptAsync("window.multiTrackingPngDone&&window.multiTrackingPngDone(false," + json.Serialize("PNG 저장 실패: " + error.Message) + ")"); } catch { }
         }
     }
     void NotifyClose() {
@@ -270,5 +318,54 @@ internal sealed class IndependentForm : Form {
         if (exiting || IsDisposed || !IsHandleCreated) return;
         try { BeginInvoke(new Action(delegate { layoutChangedAt = DateTime.UtcNow; EnsureVisibleBounds(); })); }
         catch (InvalidOperationException) { }
+    }
+}
+
+// 시장경보 팝업 창(2026-12-12): 테두리 없는 맨 위 창, 활성화하지 않고 뜬다(입력 중인 창을 빼앗지 않음). 어디를 눌러도 확인 처리한다.
+internal sealed class AlertPopupForm : Form {
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x00000008 | 0x00000080; return p; } } // NOACTIVATE | TOPMOST | TOOLWINDOW
+    internal static Form Create(Screen screen, System.Collections.Generic.Dictionary<string, object> info, Action acknowledge) {
+        string color = Convert.ToString(info["color"]);
+        Color accent = color == "red" ? Color.FromArgb(201, 0, 0) : color == "blue" ? Color.FromArgb(37, 99, 235) : Color.FromArgb(249, 115, 22);
+        double until = info.ContainsKey("until") ? Convert.ToDouble(info["until"]) : 0;
+        var form = new AlertPopupForm();
+        form.FormBorderStyle = FormBorderStyle.None; form.ShowInTaskbar = false; form.TopMost = true; form.StartPosition = FormStartPosition.Manual;
+        form.BackColor = Color.White; form.Padding = new Padding(8);
+        var area = screen.Bounds;
+        int width = Math.Max(720, Math.Min(1200, (int)(area.Width * 0.6))), height = Math.Max(420, Math.Min(640, (int)(area.Height * 0.5)));
+        form.Size = new Size(width, height);
+        form.Location = new Point(area.Left + (area.Width - width) / 2, area.Top + (area.Height - height) / 2);
+        var border = new Panel { Dock = DockStyle.Fill, BackColor = accent, Padding = new Padding(6) };
+        var body = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+        border.Controls.Add(body); form.Controls.Add(border);
+        Func<string, float, FontStyle, Color, ContentAlignment, int, Label> label = delegate(string text, float size, FontStyle style, Color fore, ContentAlignment align, int h) {
+            return new Label { Text = text, Dock = DockStyle.Top, Height = h, Font = new Font("맑은 고딕", size, style), ForeColor = fore, TextAlign = align, AutoSize = false };
+        };
+        var footer = label("아무 곳이나 눌러 확인(모든 창의 깜박임이 멈춥니다)", 12F, FontStyle.Regular, Color.FromArgb(71, 85, 105), ContentAlignment.MiddleCenter, 44);
+        footer.Dock = DockStyle.Bottom; footer.BackColor = Color.FromArgb(241, 245, 249);
+        var header = label("⚠ 시장경보 · " + Convert.ToString(info["at"]) + " 발동", 18F, FontStyle.Bold, Color.White, ContentAlignment.MiddleLeft, 56);
+        header.BackColor = accent; header.Padding = new Padding(16, 0, 0, 0);
+        var action = label("[조치] " + Convert.ToString(info["action"]), 16F, FontStyle.Regular, Color.FromArgb(30, 41, 59), ContentAlignment.MiddleLeft, 64);
+        var condition = label("[조건] " + Convert.ToString(info["condition"]), 16F, FontStyle.Regular, Color.FromArgb(30, 41, 59), ContentAlignment.MiddleLeft, 64);
+        var count = label(until > 0 ? "" : (info.ContainsKey("final") && Convert.ToBoolean(info["final"]) ? "당일 시장 종료" : ""), 26F, FontStyle.Bold, Color.FromArgb(15, 23, 42), ContentAlignment.MiddleCenter, 64);
+        count.Font = new Font("Consolas", 26F, FontStyle.Bold);
+        var title = label(Convert.ToString(info["title"]), 30F, FontStyle.Bold, accent, ContentAlignment.MiddleCenter, 120);
+        // Dock 순서: 나중에 넣은 것이 맨 위
+        action.Padding = new Padding(24, 0, 24, 0); condition.Padding = new Padding(24, 0, 24, 0);
+        foreach (var c in new Control[] { footer, action, condition, count, title, header }) body.Controls.Add(c);
+        if (until > 0) {
+            var timer = new System.Windows.Forms.Timer { Interval = 100 };
+            timer.Tick += delegate {
+                double left = until - (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds;
+                if (left <= 0) count.Text = "해제 수신 대기";
+                else count.Text = "해제까지(" + ((int)(left / 60000)).ToString("00") + ":" + ((int)(left / 1000) % 60).ToString("00") + ":" + ((int)left % 1000).ToString("000") + ")";
+            };
+            timer.Start(); form.Disposed += delegate { timer.Dispose(); };
+        }
+        EventHandler click = delegate { acknowledge(); };
+        form.Click += click; border.Click += click; body.Click += click;
+        foreach (Control c in body.Controls) c.Click += click;
+        return form;
     }
 }

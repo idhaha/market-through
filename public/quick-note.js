@@ -45,6 +45,7 @@
             return;
         }
         let token = new URLSearchParams(location.hash.slice(1)).get('token') || '';
+        window.MarketAlertWindow?.start({ headers: () => token ? { 'X-Note-Token': token } : null }); // 시장경보(2026-12-12)
         history.replaceState(null, '', location.pathname);
         const noteFetch = (options = {}) => fetch('/api/quick-note', { ...options, headers: { ...options.headers, 'X-Note-Token': token } });
         // nginx error pages (413 too large, 502/504) are HTML, not JSON: turn them into a readable message.

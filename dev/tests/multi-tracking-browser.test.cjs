@@ -397,7 +397,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         // 테마 선택으로 이동 · 새 테마
         await page.selectOption('.tile[data-code="100002"] select', '조선');
         await page.waitForFunction(() => [...document.querySelectorAll('.group')].some(el => el.querySelector('h2 span').textContent === '조선' && !!el.querySelector('.tile[data-code="100002"]')));
-        assert.equal(supply.store.config().stocks.find(s => s.code === '100002').theme, '조선');
+        assert.equal(supply.store.config().stocks.find(s => s.code === '100002').theme, '조선, 반도체', '고른 단어는 맨 앞으로, 나머지는 그대로');
         page.once('dialog', dialog => dialog.accept('로봇'));
         await page.selectOption('.tile[data-code="100003"] select', '__new');
         await page.waitForFunction(() => [...document.querySelectorAll('.group h2 span:first-child')].some(el => el.textContent === '로봇'));
@@ -421,7 +421,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.waitForFunction(() => [...document.querySelectorAll('.group h2 span:first-child')].some(el => el.textContent === '해운'));
         assert.equal(supply.store.config().stocks.find(s => s.code === '100010').theme, '조선', '충돌한 변경은 저장하지 않음');
 
-        // ---- 쉼표로 여러 단어인 테마명은 가장 큰 단어 묶음 하나에(2026-12-09)
+        // ---- 쉼표로 여러 단어인 테마명은 맨 앞 단어의 묶음 하나에(2026-12-12, 예전엔 가장 큰 단어 묶음)
         const themeOf = code => supply.store.config().stocks.find(s => s.code === code).theme || '';
         const backup = Object.fromEntries(['100011', '100012', '100013', '100014', '100015', '100016'].map(code => [code, themeOf(code)]));
         await supply.configure(order(), supply.store.config().revision, undefined,
@@ -429,24 +429,20 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await reloadAll();
         await page.waitForFunction(() => [...document.querySelectorAll('.group h2 span:first-child')].some(el => el.textContent === '수소차'));
         const groupName = code => page.evaluate(code => document.querySelector(`.tile[data-code="${code}"]`).closest('.group').querySelector('h2 span').textContent, code);
-        for (const [code, expected] of [['100011', '반도체'], ['100013', '수소차'], ['100014', '수소차'], ['100015', '원전']])
-            assert.equal(await groupName(code), expected, code);
-        // 100012('원전, 수소차')는 두 테마의 종목수가 같다 → 테마 안 종목들의 가장 최근 체결강도 합이 큰 쪽
-        const files = ['100013', '100014', '100015', '100016'].map(code => path.join(root, 'kiwoom-strength-live', '2026-12-08', code + '_AL.jsonl'));
-        const originals = files.map(file => fs.readFileSync(file, 'utf8'));
-        const strengthLine = (file, time, value) => fs.appendFileSync(file, JSON.stringify(['p', '20261208' + time, value, 50000, 9]) + '\n');
-        for (const [time, hydrogen, nuclear, expected] of [['143700', 30, 200, '원전'], ['143800', 200, 30, '수소차'], ['143900', 100, 100, '원전']]) { // 합도 같으면 앞 단어
-            files.forEach((file, i) => strengthLine(file, time, i < 2 ? hydrogen : nuclear));
-            await reloadAll();
-            await page.waitForFunction(expected => document.querySelector('.tile[data-code="100012"]')?.closest('.group').querySelector('h2 span').textContent === expected, expected, { timeout: 5000 });
-        }
-        files.forEach((file, i) => fs.writeFileSync(file, originals[i]));
+        for (const [code, expected] of [['100011', '반도체'], ['100012', '원전'], ['100013', '전력'], ['100014', '수소차'], ['100015', '원전']])
+            assert.equal(await groupName(code), expected, code + ' 맨 앞 단어의 묶음');
         await reloadAll();
         await page.waitForTimeout(800);
         const titles = await page.locator('.group h2 span:first-child').allTextContents();
         assert.equal(new Set(titles).size, titles.length, '묶음 이름은 겹치지 않는다');
-        assert.ok(!titles.some(title => title.includes(',')) && !titles.includes('전력'), titles.join());
-        assert.equal(await page.inputValue('.tile[data-code="100011"] select'), '반도체, 엔비디아', '선택 상자는 전체 테마명');
+        assert.ok(!titles.some(title => title.includes(',')), titles.join());
+        assert.equal(await page.inputValue('.tile[data-code="100011"] select'), '반도체', '선택 상자는 묶인 묶음 이름');
+        // 고른 단어는 맨 앞으로, 나머지 단어는 그대로(2026-12-12)
+        await page.selectOption('.tile[data-code="100011"] select', '엔비디아');
+        await page.waitForFunction(() => /→ 엔비디아, 반도체/.test(document.getElementById('toast').textContent));
+        assert.equal(themeOf('100011'), '엔비디아, 반도체');
+        await supply.configure(order(), supply.store.config().revision, undefined, { '100011': '반도체, 엔비디아' });
+        await reloadAll(); await page.waitForTimeout(500);
         const dragOnto = (from, to) => page.locator(`.tile[data-code="${from}"] .grip`).dragTo(page.locator(`.tile[data-code="${to}"] .th .name`));
         const asked = [];
         const answer = accept => page.once('dialog', dialog => { asked.push(dialog.message()); return accept ? dialog.accept() : dialog.dismiss(); });
@@ -847,6 +843,26 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await evening.p.selectOption('#trend', 'up');
         await evening.p.waitForFunction(() => !!document.querySelector('.tile[data-code="100010"]') && !document.querySelector('.tile[data-code="100011"]'));
         await evening.p.selectOption('#method', 'A');
+        // 조건을 만족한 시점의 점(2026-12-12): 추세를 켜면 점이 찍히고(체결강도 · 프로그램 각각 최대 '번' 수), 전체로 돌리면 사라진다
+        // PNG 저장 준비(2026-12-12): 보이지 않는 칸까지 모두 그리고 스크롤 포함 전체 크기를 돌려준다. 단추는 앱이 아니면 안내만 한다
+        await evening.p.selectOption('#trend', 'all'); await evening.p.waitForTimeout(300);
+        const capture = await evening.p.evaluate(() => { const size = window.multiTrackingPrepareCapture(); return { ...size, view: innerHeight, tiles: document.querySelectorAll('.tile').length, drawn: [...document.querySelectorAll('.tile canvas')].filter(canvas => canvas.width > 0).length }; });
+        assert.ok(capture.height >= capture.view && capture.width > 0, 'PNG 크기: ' + JSON.stringify(capture));
+        assert.equal(capture.drawn, capture.tiles, '보이지 않는 칸도 모두 그려 둔다');
+        await evening.p.click('#png');
+        assert.match(await evening.p.locator('#toast').textContent(), /창\(앱\)에서 됩니다/);
+        await evening.p.selectOption('#trend', 'up'); await evening.p.waitForTimeout(300);
+        const countDots = () => evening.p.evaluate(async () => {
+            const seen = new Set(), arc = CanvasRenderingContext2D.prototype.arc;
+            CanvasRenderingContext2D.prototype.arc = function (...args) { if (args[2] === 3) seen.add(args[0].toFixed(1) + ',' + args[1].toFixed(1)); return arc.apply(this, args); };
+            document.querySelector('#unit').dispatchEvent(new Event('change'));
+            await new Promise(done => setTimeout(done, 300));
+            CanvasRenderingContext2D.prototype.arc = arc; return [seen.size, document.querySelectorAll('.tile').length];
+        });
+        const [withDots, tilesShown] = await countDots();
+        assert.ok(withDots > 6 * tilesShown, '지난 시점에 만족했던 점까지 모두 찍힌다(마지막 3봉만이면 카드당 최대 6개): ' + withDots + ' / 카드 ' + tilesShown);
+        await evening.p.selectOption('#trend', 'all'); await evening.p.waitForTimeout(300);
+        assert.equal((await countDots())[0], 0, '추세를 끄면 점이 없다');
         await evening.ctx.close();
 
         await context.close();

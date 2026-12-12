@@ -3,6 +3,7 @@
     // 2026-11-20: 주소의 token은 '여는 토큰'(5분 안에 한 번만 쓸 수 있음). 곧바로 '창 토큰'으로 바꿔 받아 창 안(sessionStorage)에만 두고 쓴다.
     // 바꾸기에 실패해도 이미 쓰던 창 토큰이 있으면 그대로 쓴다(그 토큰도 끝났으면 연결 만료 안내).
     let token=sessionStorage.getItem('vi-window-token')||'',linkError='';
+    window.MarketAlertWindow?.start({headers:()=>token?{'X-VI-Token':token}:null}); // 시장경보(2026-12-12)
     const launch=new URLSearchParams(location.hash.slice(1)).get('token');
     async function exchange(value){
         try{

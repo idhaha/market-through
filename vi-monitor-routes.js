@@ -1,7 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 // The native app only accepts '#token=<hex>' URLs, so the main browser's zoom travels through the server stream.
-const windowRoutes=new Set(['GET /vi-monitor/stream','POST /vi-monitor/flash-dismiss','GET /vi-monitor/history','GET /vi-monitor/chart','POST /vi-monitor/record-filter']);
+const windowRoutes=new Set(['GET /vi-monitor/stream','POST /vi-monitor/flash-dismiss','GET /vi-monitor/history','GET /vi-monitor/chart','POST /vi-monitor/record-filter','GET /market-alerts','POST /market-alerts/acknowledge']);
 const validScale=v=>{const n=Number(v);return n>=0.25&&n<=8?n:null;};
 // 2026-11-20: 창 주소(#token=)의 값은 '여는 토큰'이다. 앱 실행 인자로 PC 안에 남으므로 5분 안에 한 번만 '창 토큰'으로 바꿔 주고
 // (POST /api/vi-monitor/window-exchange, X-VI-Launch), VI 자료는 창 토큰(X-VI-Token)으로만 받는다. 메인 화면은 여는 토큰으로 상태 · 배율을 보고한다.

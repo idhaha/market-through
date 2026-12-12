@@ -1,0 +1,6 @@
+{
+  "name": "multi-tracking-image",
+  "private": true,
+  "description": "멀티 트래킹 화면을 매일 00:30에 PNG로 저장(HTS PC의 Windows 작업 스케줄러용)",
+  "dependencies": { "puppeteer": "^24.37.2" }
+}

@@ -352,12 +352,16 @@
             paintFreshness();
         }
         setInterval(paintFreshness, 1000);
+        // 시장경보 확인(2026-12-12): market-alert-window.js가 보낸 확인을 다음 연결 요청에 실어 보낸다
+        const alertAcks = [];
+        window.addEventListener('market-alert-ack', event => { alertAcks.push(...(event.detail || [])); });
+        window.MarketAlertWindow?.start({ relay: true });
         async function tick() {
             if (closed) return;
-            const nextCommand = outgoing.shift(), acks = acknowledgements.splice(0);
+            const nextCommand = outgoing.shift(), acks = acknowledgements.splice(0), alertAck = alertAcks.splice(0);
             let stage='transport',responseStatus=null;
             try {
-                const response = await peer({ version, compact: true, epoch: relayEpoch, command: nextCommand, acks, pinned: true });
+                const response = await peer({ version, compact: true, epoch: relayEpoch, command: nextCommand, acks, pinned: true, ...(alertAck.length ? { marketAlertAck: alertAck } : {}) });
                 responseStatus=response.status;
                 if ([401, 404].includes(response.status)) {
                     document.querySelectorAll('#tab_rank .panel').forEach(panel => window.setRankCardConnection?.(panel, false));
@@ -386,7 +390,7 @@
                 transportFailed=stage==='transport';renderFailed=stage==='render';
                 window.rankIndependentLastFailure={stage,status:responseStatus,error:renderFailed?String(error.message).replace(/[A-Za-z0-9_-]{32,}/g,'[redacted]').slice(0,160):error.name};
                 document.querySelectorAll('#tab_rank .panel').forEach(panel => window.setRankCardConnection?.(panel, false));
-                if(nextCommand && transportFailed)outgoing.unshift(nextCommand);acknowledgements.unshift(...acks);
+                if(nextCommand && transportFailed)outgoing.unshift(nextCommand);acknowledgements.unshift(...acks);alertAcks.unshift(...alertAck);
                 status.textContent=renderFailed?'독립창 화면 갱신 오류 · 재시도 중':[401,404].includes(responseStatus)?'독립창 연결 만료 · 메인 페이지 새로고침 후 독립창 버튼으로 다시 열어주세요':`서버 연결 재시도 중${responseStatus?' (HTTP '+responseStatus+')':''} · 갱신 지연`;
                 status.title=renderFailed?window.rankIndependentLastFailure.error:status.textContent;
                 document.getElementById('independentStatusText').textContent='갱신 지연';

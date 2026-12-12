@@ -206,7 +206,7 @@ app.use('/api', (req, res, next) => {
     if (multiTracking.handles(req)) return multiTracking.authorize(req, res, next);
     // This single endpoint uses a short-lived, scoped capability instead of browser cookies.
     if (req.method === 'POST' && /^\/rank-independent\/peer\/[a-f0-9]{32}(\/exchange)?$/.test(req.path)) return next();
-    if (req.path === '/quick-note' && ['GET', 'POST'].includes(req.method) && req.headers['x-note-token']) {
+    if ((req.path === '/quick-note' || req.path === '/market-alerts' || req.path === '/market-alerts/acknowledge') && ['GET', 'POST'].includes(req.method) && req.headers['x-note-token']) {
         const token = req.headers['x-note-token'];
         const grant = quickNoteGrants.get(token);
         if (!grant || grant.expiresAt < Date.now() || !getSessionFromRequest({ headers: { cookie: grant.cookie } })) {
@@ -214,6 +214,7 @@ app.use('/api', (req, res, next) => {
             return res.status(401).json({ success: false, error: '메인 화면에서 노트 아이콘을 다시 눌러 연결하세요.' });
         }
         grant.connected = true;
+        req.authUser = getSessionFromRequest({ headers: { cookie: grant.cookie } }); // 시장경보 읽기 · 확인(2026-12-12)에 쓴다
         return next();
     }
     const session = getSessionFromRequest(req);

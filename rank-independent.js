@@ -169,8 +169,11 @@ function createRankIndependentRelay({ now = Date.now, refresh, request, schedule
         app.post('/api/rank-independent/peer/:id', (req, res) => {
             const channel = peer(req, res); if (!channel) return;
             onPeerActivity(req.params.id,req.body.close!==true);
-            if (req.body.marketAlertAck != null && (!Array.isArray(req.body.marketAlertAck) || req.body.marketAlertAck.length))
-                return res.status(403).json({ error: '시장경보 확인은 메인창에서만 가능합니다.' });
+            // 시장경보 확인(2026-12-12): 독립창에서도 누르면 메인창에서 누른 것과 같이 처리한다(이전에는 메인창만 가능했다)
+            if (req.body.marketAlertAck != null) {
+                if (!Array.isArray(req.body.marketAlertAck) || req.body.marketAlertAck.length > 64 || req.body.marketAlertAck.some(id => typeof id !== 'string')) return res.status(400).json({ error: '시장경보 확인 요청이 올바르지 않습니다.' });
+                if (req.body.marketAlertAck.length) try { marketAlerts?.acknowledge(channel.owner, req.body.marketAlertAck); } catch (error) { return res.status(error.status || 500).json({ error: '경보 확인 요청을 처리하지 못했습니다.' }); }
+            }
             if (req.body.pinned === false) channel.peerChart = null;
             for (const id of (req.body.acks || []).slice(0, 32)) delete channel.replies[id];
             if (req.body.close) channel.closed = true;

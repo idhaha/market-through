@@ -15,7 +15,7 @@ function createShortStopLossWindowAccess({ session, allowed, now = Date.now }) {
     const tidy = () => { const t = now(); for (const m of [launches, grants]) for (const [k, g] of m) if (g.expiresAt <= t) m.delete(k); };
     const exchangePath = '/short-stoploss/window-exchange';
     // 창 토큰으로 쓸 수 있는 곳: 대주 API 전체(창 발급 · 상태 · 배율 보고 제외)와 휴장일 달력. 여는 토큰은 바꿔 받는 데만 쓴다
-    const handles = req => (req.path === exchangePath && !!req.headers['x-ss-launch']) || (!!req.headers['x-ss-token'] && (req.path === '/trading-session/calendar'
+    const handles = req => (req.path === exchangePath && !!req.headers['x-ss-launch']) || (!!req.headers['x-ss-token'] && (req.path === '/trading-session/calendar' || req.path === '/market-alerts' || req.path === '/market-alerts/acknowledge'
         || (req.path.startsWith('/short-stoploss/') && ![exchangePath, '/short-stoploss/window', '/short-stoploss/window-status', '/short-stoploss/window-scale'].includes(req.path))));
     function authorize(req, res, next) {
         if (req.path === exchangePath) {

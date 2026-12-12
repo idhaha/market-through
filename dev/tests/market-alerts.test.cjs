@@ -103,7 +103,7 @@ test('transport subscribes using official key and leaves credentials out of snap
     service.stop(); assert.equal(service.snapshot('a').connection, '수신 중지');
 });
 
-test('independent peer reads owner acknowledgement but cannot acknowledge alerts', () => {
+test('independent peer can acknowledge alerts like the main window (2026-12-12)', () => {
     const service = createMarketAlerts({ now: () => initial }); service.receive(packet('61'));
     const routes = new Map();
     const app = { use() {}, post(p, f) { routes.set('POST ' + p, f); }, delete(p, f) { routes.set('DELETE ' + p, f); } };
@@ -120,11 +120,11 @@ test('independent peer reads owner acknowledgement but cannot acknowledge alerts
     const id = service.snapshot('owner').events[0].id;
     assert.equal(call('/api/rank-independent/peer/:id', ticket, { marketAlertAck: [id] }, 'wrong').status, 401);
     assert.equal(service.snapshot('owner').events[0].acknowledged, false);
-    assert.equal(call('/api/rank-independent/peer/:id', ticket, { marketAlertAck: [id] }).status, 403);
-    assert.equal(service.snapshot('owner').events[0].acknowledged, false);
-    service.acknowledge('owner', [id]);
-    assert.equal(call('/api/rank-independent/peer/:id', ticket).result.marketAlerts.events[0].acknowledged, true);
+    const ack = call('/api/rank-independent/peer/:id', ticket, { marketAlertAck: [id] });
+    assert.equal(ack.status, 200);
+    assert.equal(ack.result.marketAlerts.events[0].acknowledged, true, '같은 응답에 확인이 반영된다');
+    assert.equal(service.snapshot('owner').events[0].acknowledged, true);
     service.receive(packet('68'));
     assert.equal(call('/api/rank-independent/peer/:id', ticket).result.marketAlerts.events[1].acknowledged, false);
-    assert.equal(call('/api/rank-independent/peer/:id', ticket, { marketAlertAck: 'bad' }).status, 403);
+    assert.equal(call('/api/rank-independent/peer/:id', ticket, { marketAlertAck: 'bad' }).status, 400);
 });

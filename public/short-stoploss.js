@@ -41,6 +41,7 @@
     // 독립창 앱으로 열면 주소의 #token=...은 '여는 토큰'(5분 안에 한 번만 쓸 수 있음)이다. 이것을 곧바로 '창 토큰'으로 바꿔 받아
     // 창 안(sessionStorage)에만 두고 X-SS-Token으로 보낸다. 앱 실행 인자에 남은 여는 토큰은 바꾸는 순간 쓸 수 없게 된다(short-stoploss-window.js)
     let token = sessionStorage.getItem('short-stoploss-token') || '', linkError = '';
+    window.MarketAlertWindow?.start({ headers: () => token ? { 'X-SS-Token': token } : null }); // 시장경보(2026-12-12)
     // 바꿔 받기에 실패해도 이미 쓰던 창 토큰이 있으면 그대로 쓴다(그 토큰도 끝났으면 다음 조회에서 401 안내가 뜬다)
     async function exchange(launch) {
         let error = '';

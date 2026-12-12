@@ -219,7 +219,7 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
     const expired = '멀티 트래킹 창 연결이 끝났습니다(서버 재시작 등). 메인 화면에서 멀티 트래킹 버튼을 다시 누르세요.';
     const tidy = () => { const t = now(); for (const map of [launches, grants]) for (const [key, value] of map) if (value.expiresAt <= t) map.delete(key); };
     const exchangePath = '/multi-tracking/window-exchange';
-    const windowPaths = ['/multi-tracking/overview', '/multi-tracking/data', '/multi-tracking/arrange', '/multi-tracking/settings', '/multi-tracking/day-ma']; // 창 토큰으로 쓸 수 있는 곳
+    const windowPaths = ['/multi-tracking/overview', '/multi-tracking/data', '/multi-tracking/arrange', '/multi-tracking/settings', '/multi-tracking/day-ma', '/market-alerts', '/market-alerts/acknowledge']; // 창 토큰으로 쓸 수 있는 곳
     const handles = req => (req.path === exchangePath && !!req.headers['x-mt-launch']) || (!!req.headers['x-mt-token'] && windowPaths.includes(req.path));
     function authorize(req, res, next) {
         if (req.path === exchangePath) {

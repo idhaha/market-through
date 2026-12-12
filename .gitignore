@@ -65,6 +65,8 @@ data/breadth/
 
 # Development outputs and historical one-off tools
 /dev/output/
+# 멀티 트래킹 화면 PNG(매일 00:30에 저장, 2026-12-12)
+/outputs/multi-tracking-image/
 /dev/scripts/*
 !/dev/scripts/recover-independent-window.ps1
 
@@ -95,3 +97,7 @@ data/market-alerts/
 # Runtime data (tokens, snapshots) and test/probe outputs stay local
 /data/
 /outputs/
+# 멀티 트래킹 PNG 스크립트의 로그인 상태 · 설치 폴더
+/scripts/multi-tracking-image/profile/
+/scripts/multi-tracking-image/node_modules/
+/scripts/multi-tracking-image/login-at.json

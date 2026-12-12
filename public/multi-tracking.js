@@ -10,6 +10,7 @@
 
     // ---- 로그인 연결: 주소의 #token=은 여는 토큰(한 번)이고, 창 토큰으로 바꿔 X-MT-Token으로 보낸다. 브라우저 쿠키 로그인도 그대로 된다.
     let token = sessionStorage.getItem('multi-tracking-token') || '', linkError = '';
+    window.MarketAlertWindow?.start({ headers: () => token ? { 'X-MT-Token': token } : null }); // 시장경보(2026-12-12)
     async function exchange(launch) {
         try {
             const response = await fetch('/api/multi-tracking/window-exchange', { method: 'POST', headers: { 'X-MT-Launch': launch } });
@@ -157,20 +158,11 @@
         for (const code of items.keys()) if (!rankOrder[kind].includes(code)) rankOrder[kind].push(code);
         return rankOrder[kind].map(code => items.get(code));
     }
-    // 테마 묶음(2026-12-09): 테마명이 '반도체, 엔비디아'처럼 쉼표로 여러 단어면, 그 단어 중 등록 종목이 가장 많은 단어 묶음 하나에 둔다.
-    // 수가 같으면 그 테마 단어를 가진 종목들의 가장 최근 체결강도 합이 큰 쪽(값이 없는 종목은 0), 합도 같으면 앞에 적은 단어.
-    // 거르기 중에도 자리가 바뀌지 않게 등록 종목 전체로 센다.
+    // 테마 묶음(2026-12-12 바꿈): 테마명이 '반도체, 엔비디아'처럼 쉼표로 여러 단어면 맨 앞 단어(대표 테마)의 묶음 하나에 둔다.
+    // 예전(2026-12-09)에는 등록 종목이 가장 많은 단어였으나, 드롭다운으로 고른 단어를 맨 앞으로 옮기면 그 묶음으로 가야 해서 맨 앞 단어로 정했다.
     const latestStrength = code => dataOf(code, days.at(-1))?.strength.at(-1)?.[1];
     const wordsOf = theme => [...new Set((theme || '').split(/[,，]/).map(word => word.trim()).filter(Boolean))];
-    function groupNamer(all) {
-        const count = new Map(), power = new Map();
-        for (const stock of all) {
-            const value = latestStrength(stock.code) || 0;
-            for (const word of wordsOf(stock.theme)) { count.set(word, (count.get(word) || 0) + 1); power.set(word, (power.get(word) || 0) + value); }
-        }
-        const stronger = (a, b) => count.get(a) !== count.get(b) ? count.get(a) > count.get(b) : power.get(a) > power.get(b);
-        return stock => wordsOf(stock.theme).reduce((best, word) => !best || stronger(word, best) ? word : best, '');
-    }
+    const groupNamer = () => stock => wordsOf(stock.theme)[0] || '';
     // 묶음 순서는 등록 목록에서 그 묶음이 처음 나오는 순서, 테마 없음은 맨 뒤
     const groupOrder = (all, nameOf) => [...new Set(all.map(nameOf).filter(Boolean)), ''];
     const groupsOf = stocks => {
@@ -249,6 +241,20 @@
         // 확대하면 밖의 점을 잇는 선이 옆 축 · 옆 영역으로 넘치지 않게 영역마다 자른다
         const clipped = ([top, height], paint) => { c.save(); c.beginPath(); c.rect(0, top - 2, pw, height + 4); c.clip(); paint(); c.restore(); };
         const data = days.map(day => dataOf(code, day));
+        // 추세 조건을 만족한 시점의 점(마지막 날만): 선 위에 흰 테두리의 검은 점
+        const trend = $('trend').value === 'all' ? null : trendHits(code, true);
+        const dotsAt = (minutes, rows, index, y, area) => {
+            if (!minutes?.length || !rows) return;
+            const i = days.length - 1;
+            c.save(); c.beginPath(); c.rect(0, area[0] - 3, pw, area[1] + 6); c.clip();
+            for (const m of minutes) {
+                const row = rowAt(rows, m);
+                if (!row || row[index] == null || row[index] === 0 || !seen(i, m)) continue;
+                c.beginPath(); c.arc(x(i, m), y(row[index]), 3, 0, Math.PI * 2);
+                c.fillStyle = '#0f172a'; c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 1; c.stroke();
+            }
+            c.restore();
+        };
         const range = values => { let lo = Infinity, hi = -Infinity; for (const v of values) { if (v < lo) lo = v; if (v > hi) hi = v; } if (lo > hi) return [0, 1]; return lo === hi ? [lo - 1, hi + 1] : [lo, hi]; };
         const scaleY = ([top, height], [lo, hi]) => v => top + height - (v - lo) / (hi - lo) * height;
         // 체결강도 100% 선과 수급 중심선(0)은 같은 점선
@@ -340,6 +346,7 @@
             baseline(base);
             const label = (value, py, color) => { c.fillStyle = color; c.fillText(Math.round(value) + '%', pw + 4, py + 3); };
             label(100, base, '#0f172a'); label(hi, y(hi), '#dc2626'); label(lo, y(lo), '#2563eb');
+            dotsAt(trend?.s, data.at(-1)?.strength, 1, y, areas.strength);
         } else empty(areas.strength);
         // 종목수급: 0은 그리지 않고 선을 끊는다(종목 수급 카드와 같은 정책)
         const flowData = data.map(flowRows), amount = $('unit').value === 'amt';
@@ -370,6 +377,7 @@
                 }
                 c.stroke(); c.lineWidth = 1;
             }));
+            dotsAt(trend?.p, flowData.at(-1), 3, y, areas.supply);
         } else empty(areas.supply);
         tile.drawn = true;
     }
@@ -456,25 +464,25 @@
         while (from >= 0 && kept[from][0] > minute) from--;
         return from;
     }
-    function trendOf(rows, pick, n, step, bars, hits, dir) {
-        const kept = rows.filter(row => Number.isFinite(pick(row))), values = kept.map(pick), last = values.length - 1;
+    function trendOf(rows, pick, n, step, bars, hits, dir, marks, until) {
+        const kept = rows.filter(row => Number.isFinite(pick(row)) && (until == null || row[0] <= until)), values = kept.map(pick), last = values.length - 1;
         if (last < 0) return false;
-        if (days.at(-1) === overview?.today && overview.live && overview.minute - kept[last][0] > 10) return false;
+        if (until == null && days.at(-1) === overview?.today && overview.live && overview.minute - kept[last][0] > 10) return false;
         let count = 0;
         for (let j = 0, at = last; j < bars; j++) {
             at = checkAt(kept, at, kept[last][0] - j * step);
             if (at < 0) break;
-            if (stateAt(values, at, n) === dir) count++;
+            if (stateAt(values, at, n) === dir) { count++; marks?.push(kept[at][0]); }
         }
         return count >= hits;
     }
     // B 방식(2026-12-11): 지금 봉과 '측정' 분 앞의 봉을 이은 선의 기울기. 이평은 쓰지 않는다.
     // 각도 = atan(세로 칸 수 / 가로 칸 수). 가로 1칸 = 1분, 세로 1칸 = 그 종목 그 선의 평소 1분 변화 크기(서버가 지난 6일 + 지금까지의 중앙값으로 계산).
     // 0°는 '조금이라도 올랐다(내렸다)'. 확인하는 봉은 마지막 봉부터 '확인 간격'씩 앞으로 간다.
-    function slopeOf(rows, pick, cell, gap, angle, step, bars, hits, dir) {
-        const kept = rows.filter(row => Number.isFinite(pick(row))), last = kept.length - 1;
+    function slopeOf(rows, pick, cell, gap, angle, step, bars, hits, dir, marks, until) {
+        const kept = rows.filter(row => Number.isFinite(pick(row)) && (until == null || row[0] <= until)), last = kept.length - 1;
         if (last < 0 || !(cell > 0)) return false;
-        if (days.at(-1) === overview?.today && overview.live && overview.minute - kept[last][0] > 10) return false;
+        if (until == null && days.at(-1) === overview?.today && overview.live && overview.minute - kept[last][0] > 10) return false;
         let count = 0;
         for (let j = 0, at = last; j < bars; j++) {
             at = checkAt(kept, at, kept[last][0] - j * step);
@@ -484,24 +492,30 @@
             while (from >= 0 && kept[from][0] > limit) from--;
             if (from < 0) continue; // 측정 길이만큼 앞의 값이 아직 없다
             const degrees = Math.atan((pick(kept[at]) - pick(kept[from])) / cell / (kept[at][0] - kept[from][0])) * 180 / Math.PI * dir;
-            if (angle ? degrees >= angle : degrees > 0) count++;
+            if (angle ? degrees >= angle : degrees > 0) { count++; marks?.push(kept[at][0]); }
         }
         return count >= hits;
     }
-    function trendMatch(code) {
+    // 조건을 만족한 시점(2026-12-12): 'x봉 중 y회'에서 인정된 봉의 분을 체결강도 · 프로그램별로 모아 준다. 둘 다 통과해야 값이 있고 아니면 null.
+    function trendHits(code, past) {
         const mode = $('trend').value;
-        if (mode === 'all') return true;
+        if (mode === 'all') return { s: [], p: [] };
         const part = dataOf(code, days.at(-1));
-        if (!part) return false;
+        if (!part) return null;
         const bars = +$('bars').value, hits = +$('hits').value, dir = mode === 'up' ? 1 : -1;
-        const step = +$('step').value;
-        if ($('method').value === 'B') {
-            const gap = +$('gap').value, program = row => row[3] || NaN; // 0은 화면처럼 빈 값
-            return slopeOf(part.strength, row => row[1], part.cell?.s, gap, +$('angleS').value, step, bars, hits, dir)
-                && slopeOf(part.supply || [], program, part.cell?.p, gap, +$('angleP').value, step, bars, hits, dir);
-        }
-        return trendOf(part.strength, row => row[1], +$('maS').value, step, bars, hits, dir) && trendOf(part.supply || [], row => row[3], +$('maP').value, step, bars, hits, dir);
+        const step = +$('step').value, gap = +$('gap').value, program = row => row[3] || NaN; // 0은 화면처럼 빈 값
+        const check = (s, p, until) => $('method').value === 'B'
+            ? slopeOf(part.strength, row => row[1], part.cell?.s, gap, +$('angleS').value, step, bars, hits, dir, s, until) && slopeOf(part.supply || [], program, part.cell?.p, gap, +$('angleP').value, step, bars, hits, dir, p, until)
+            : trendOf(part.strength, row => row[1], +$('maS').value, step, bars, hits, dir, s, until) && trendOf(part.supply || [], row => row[3], +$('maP').value, step, bars, hits, dir, p, until);
+        const now = { s: [], p: [] };
+        if (!check(now.s, now.p)) { if (!past) return null; }
+        if (!past) return now;
+        // 지난 시점까지(2026-12-12): 그 분을 마지막 봉으로 보았을 때도 둘 다 만족했으면 그때의 인정 봉도 점으로 남긴다
+        const s = new Set(now.s), p = new Set(now.p);
+        for (const row of part.strength) { const a = [], b = []; if (check(a, b, row[0])) { a.forEach(m => s.add(m)); b.forEach(m => p.add(m)); } }
+        return { s: [...s], p: [...p] };
     }
+    const trendMatch = code => !!trendHits(code);
     // 추세 필터를 켜면 체결강도 범위는 전체로 잠그고, 끄면 고른 범위로 돌려 놓는다(고른 값은 strongChoice에 남는다).
     let strongChoice = '';
     // 횟수는 봉 수를 넘을 수 없다: 봉 수보다 큰 횟수 선택지는 막고, 이미 골라 둔 값이 넘으면 봉 수로 낮춘다
@@ -533,13 +547,15 @@
         if (tab === 'reg') {
             if (stock.keep) head.append(element('span', 'keep', '계속'));
             const select = element('select'); select.title = '테마 선택';
+            // 고르는 값은 테마 '단어'다(2026-12-12). 고른 단어를 그 종목 테마의 맨 앞으로 옮기고 나머지 단어는 그대로 둔다. 칸에 보이는 값은 이 종목이 묶인 묶음 이름.
             // 임의 종목을 묶는 그룹1~5는 쓰는 종목이 없어도 늘 고를 수 있다(2026-12-09)
-            const used = [...new Set(overview.stocks.map(item => item.theme).filter(Boolean))].filter(name => !CUSTOM_GROUPS.includes(name));
-            for (const theme of [...used, ...CUSTOM_GROUPS, '']) select.add(new Option(theme || '테마 없음', theme, false, theme === stock.theme));
+            const used = [...new Set(overview.stocks.flatMap(item => wordsOf(item.theme)))].filter(name => !CUSTOM_GROUPS.includes(name)), current = groupNamer(overview.stocks)(stock);
+            for (const word of [...used, ...CUSTOM_GROUPS, '']) select.add(new Option(word || '테마 없음', word, false, word === current));
             select.add(new Option('＋ 새 테마…', '__new'));
             select.addEventListener('change', () => {
-                let theme = select.value;
-                if (theme === '__new') { theme = (prompt('새 테마 이름(60자까지)') || '').trim().slice(0, 60); if (!theme) { select.value = stock.theme; return; } }
+                let word = select.value;
+                if (word === '__new') { word = (prompt('새 테마 이름(60자까지)') || '').trim().slice(0, 60).replace(/[,，]/g, ' ').trim(); if (!word) { select.value = current; return; } }
+                const theme = word ? [word, ...wordsOf(stock.theme).filter(other => other !== word)].join(', ').slice(0, 60) : '';
                 select.blur();
                 void move(stock.code, theme, null);
             });
@@ -797,6 +813,20 @@
     }));
     document.addEventListener('dragover', event => { if (!dragging) return; if (event.clientY < 120) scrollBy(0, -18); else if (event.clientY > innerHeight - 70) scrollBy(0, 18); });
     addEventListener('resize', () => { layout(); redraw(); });
+    // 화면 전체 PNG(2026-12-12): 보이지 않는 칸도 모두 그린 뒤, 크기를 앱(독립창)에 알려 스크롤 아래까지 한 장으로 저장하게 한다.
+    // 매일 00:30 저장 스크립트(scripts/multi-tracking-image)도 같은 준비 함수를 쓴다.
+    function prepareCapture() {
+        for (const tile of tiles.values()) { tile.visible = true; tile.drawn = false; draw(tile); }
+        const root = document.documentElement;
+        return { width: Math.ceil(Math.max(root.scrollWidth, innerWidth)), height: Math.ceil(root.scrollHeight) };
+    }
+    window.multiTrackingPrepareCapture = prepareCapture;
+    $('png').addEventListener('click', () => {
+        if (!window.chrome?.webview) { toast('PNG 저장은 멀티 트래킹 창(앱)에서 됩니다.'); return; }
+        const size = prepareCapture();
+        window.chrome.webview.postMessage('save-png:' + size.width + ',' + size.height);
+    });
+    window.multiTrackingPngDone = (ok, text) => toast(ok ? 'PNG를 저장했습니다: ' + text : text || 'PNG 저장을 취소했습니다.');
     const topmost = $('topmost');
     const sendTopmost = () => window.chrome?.webview?.postMessage('topmost:' + topmost.checked);
     topmost.addEventListener('change', () => { remember('topmost', String(topmost.checked)); sendTopmost(); });
