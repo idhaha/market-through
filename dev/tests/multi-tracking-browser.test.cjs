@@ -533,8 +533,8 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
 
         // ---- 장중에 숨겨 두고 마감 뒤에 다시 보면 1분 주기를 기다리지 않고 바로 읽는다(2026-12-08)
         const hide = value => page.evaluate(value => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => value }); document.dispatchEvent(new Event('visibilitychange')); }, value);
-        const beforeHide = requests.length;
-        await hide(true); await page.waitForTimeout(500);
+        await hide(true); await page.waitForTimeout(300); // 숨기기 직전에 이미 나간 조회가 끝나길 기다린 뒤부터 센다
+        const beforeHide = requests.length; await page.waitForTimeout(500);
         assert.equal(requests.length, beforeHide, '숨길 때는 읽지 않는다');
         fs.appendFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-08', '100001_AL.jsonl'), JSON.stringify(['p', '20261208195900', 99, 63456, 9]) + '\n');
         clock.t = at('2026-12-08T21:00:00');
@@ -851,6 +851,18 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         assert.equal(capture.drawn, capture.tiles, '보이지 않는 칸도 모두 그려 둔다');
         await evening.p.click('#png');
         assert.match(await evening.p.locator('#toast').textContent(), /창\(앱\)에서 됩니다/);
+        await evening.p.selectOption('#trend', 'up'); await evening.p.waitForTimeout(300);
+        // '과거' 체크(2026-12-12): 켜면 불러온 날 중 하루라도 조건을 만족한 시점이 있던 종목도 보이고(지금 보이는 종목은 그대로 포함), 끄면 원래대로
+        const tileCodes = () => evening.p.evaluate(() => [...document.querySelectorAll('.tile')].map(tile => tile.dataset.code).sort());
+        await evening.p.selectOption('#trend', 'up'); await evening.p.waitForTimeout(400);
+        const strict = await tileCodes();
+        await evening.p.check('#anyDay'); await evening.p.waitForTimeout(700);
+        const anyDay = await tileCodes();
+        assert.ok(strict.every(code => anyDay.includes(code)) && anyDay.length >= strict.length, '과거 포함은 지금 보이는 종목을 모두 포함한다: ' + strict + ' / ' + anyDay);
+        await evening.p.uncheck('#anyDay'); await evening.p.waitForTimeout(700);
+        assert.deepEqual(await tileCodes(), strict, '끄면 원래대로');
+        await evening.p.selectOption('#trend', 'all'); await evening.p.waitForTimeout(300);
+        assert.equal(await evening.p.isDisabled('#anyDay'), true, '추세를 끄면 과거 체크도 쓰지 않는다');
         await evening.p.selectOption('#trend', 'up'); await evening.p.waitForTimeout(300);
         const countDots = () => evening.p.evaluate(async () => {
             const seen = new Set(), arc = CanvasRenderingContext2D.prototype.arc;

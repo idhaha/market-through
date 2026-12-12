@@ -75,8 +75,8 @@ main{padding:8px}
 .ctl{margin-top:4px;flex-wrap:wrap;overflow-x:visible}
 
 /* 기본 창(1250px) 안팎에서는 이평 이름을 '이평 체 · 프'로 줄여 A · B 선택까지 한 줄에 담는다(2026-12-11) */
-@media (max-width:1400px){.trend .long{display:none}}
-@media (max-width:1800px){.trend .cap2{display:inline}.trend .full,.trend .cap{display:none}.trend .short{display:inline}.trend,.trend label,.trend .ma,.trend .slope{gap:2px}.trend label,.trend b,.trend select,.ctl>label{font-size:11px}.trend select{padding:0}.trend .sep{margin:0 1px}.trend{padding:1px 2px}.row.ctl>#filter{flex:0 1 96px;width:96px;min-width:60px}}
+@media (max-width:1400px){.trend .long{display:none}.trend #trendWord{display:none}}
+@media (max-width:1800px){.trend .cap2{display:inline}.trend .full,.trend .cap{display:none}.trend .short{display:inline}.trend,.trend label,.trend .ma,.trend .slope{gap:2px}.trend label,.trend b,.trend select,.ctl>label{font-size:11px}.trend select{padding:0}.trend .sep{margin:0 1px}.trend{padding:1px 2px}.row.ctl>#filter{flex:0 1 80px;width:80px;min-width:60px}}
 /* 아주 좁은 창에서는 둘째 줄이 줄바꿈되기 전에 글자를 줄인다 */
 @media (max-width:1000px){.trend .cap2{display:inline;font-size:10px}.trend .full{display:none}.trend .short{display:inline}.trend .cap{display:none}.trend label,.trend b{font-size:10px}.trend,.trend label{gap:1px}.trend select{padding:0;font-size:10px}.trend{padding:0 1px}}
 .legend .txt{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

@@ -36,7 +36,7 @@
     const timeOf = (day, minute) => Date.parse(day + 'T' + hhmm(minute) + ':00+09:00');
 
     // ---- 설정 기억(2026-12-09): 서버의 설정 파일에 저장해 어느 PC에서 열어도 같다. 이 PC의 localStorage는 서버를 읽기 전의 임시값이다.
-    const PREFS = ['tab', 'rankview', 'cols', 'height', 'range', 'strong', 'trend', 'method', 'mas', 'map', 'gap', 'angles', 'anglep', 'step', 'bars', 'hits', 'unit', 'pins', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
+    const PREFS = ['tab', 'rankview', 'cols', 'height', 'range', 'strong', 'trend', 'method', 'mas', 'map', 'gap', 'angles', 'anglep', 'step', 'bars', 'hits', 'unit', 'pins', 'anyday', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
     let unsent = null;
     // 핀(2026-12-09): 핀을 누른 종목은 체결강도 범위 · 추세 필터에 걸려도 늘 보인다. 찾기는 핀 종목에도 적용한다. 코드를 쉼표로 이어 저장한다.
     let pins = new Set();
@@ -505,26 +505,34 @@
         return passed(count >= hits, found, hits, marks);
     }
     // 조건을 만족한 시점(2026-12-12): 'x봉 중 y회'에서 인정된 봉의 분을 체결강도 · 프로그램별로 모아 준다. 둘 다 통과해야 값이 있고 아니면 null.
+    const hitCache = new WeakMap(); // 지난 시점까지 계산은 무거워서 자료와 설정이 같으면 다시 하지 않는다
     function trendHits(code, past, day = days.at(-1)) {
         const mode = $('trend').value;
         if (mode === 'all') return { s: [], p: [] };
         const part = dataOf(code, day);
         if (!part) return null;
         const isLast = day === days.at(-1); // 더 불러온 지난날은 마지막 값이 묵었는지 보지 않는다
+        const cacheKey = past && [mode, $('method').value, $('bars').value, $('hits').value, $('step').value, $('gap').value, $('angleS').value, $('angleP').value, $('maS').value, $('maP').value, part.strength.length, part.strength.at(-1)?.[0], part.supply?.length, part.supply?.at(-1)?.[0], part.cell?.s, part.cell?.p, isLast ? overview?.minute : '', isLast && overview?.live].join('|');
+        if (past && hitCache.get(part)?.key === cacheKey) return hitCache.get(part).value;
         const bars = +$('bars').value, hits = +$('hits').value, dir = mode === 'up' ? 1 : -1;
         const step = +$('step').value, gap = +$('gap').value, program = row => row[3] || NaN; // 0은 화면처럼 빈 값
-        const check = (s, p, until) => $('method').value === 'B'
+        const run = (s, p, until) => $('method').value === 'B'
             ? slopeOf(part.strength, row => row[1], part.cell?.s, gap, +$('angleS').value, step, bars, hits, dir, s, until) && slopeOf(part.supply || [], program, part.cell?.p, gap, +$('angleP').value, step, bars, hits, dir, p, until)
             : trendOf(part.strength, row => row[1], +$('maS').value, step, bars, hits, dir, s, until) && trendOf(part.supply || [], row => row[3], +$('maP').value, step, bars, hits, dir, p, until);
+        // 둘 다 통과한 시점만 점으로 남긴다(한 선만 통과한 시점의 점이 섞이지 않게 임시로 받았다가 옮긴다)
+        const check = (s, p, until) => { const a = [], b = [], ok = run(a, b, until); if (ok) { s.push(...a); p.push(...b); } return ok; };
         const now = { s: [], p: [] };
         if (!check(now.s, now.p, isLast ? undefined : 1e9)) { if (!past) return null; }
         if (!past) return now;
         // 지난 시점까지(2026-12-12): 그 분을 마지막 봉으로 보았을 때도 둘 다 만족했으면 그때의 인정 봉도 점으로 남긴다
         const s = new Set(now.s), p = new Set(now.p);
         for (const row of part.strength) { const a = [], b = []; if (check(a, b, row[0])) { a.forEach(m => s.add(m)); b.forEach(m => p.add(m)); } }
-        return { s: [...s], p: [...p] };
+        const value = !past ? null : { s: [...s], p: [...p] };
+        hitCache.set(part, { key: cacheKey, value });
+        return value;
     }
-    const trendMatch = code => !!trendHits(code);
+    // '과거' 체크(2026-12-12): 불러온 날들 중 하루라도 두 선이 함께 조건을 만족한 시점이 있던 종목도 보인다(분석용). 끄면 가장 최근 날의 마지막 값 기준(장중에는 지금 만족하는 종목만).
+    const trendMatch = code => $('anyDay').checked && $('trend').value !== 'all' ? days.some(day => { const hit = trendHits(code, true, day); return !!hit && hit.s.length > 0 && hit.p.length > 0; }) : !!trendHits(code);
     // 추세 필터를 켜면 체결강도 범위는 전체로 잠그고, 끄면 고른 범위로 돌려 놓는다(고른 값은 strongChoice에 남는다).
     let strongChoice = '';
     // 횟수는 봉 수를 넘을 수 없다: 봉 수보다 큰 횟수 선택지는 막고, 이미 골라 둔 값이 넘으면 봉 수로 낮춘다
@@ -535,7 +543,7 @@
     }
     function syncTrend() {
         const mode = $('trend').value, on = mode !== 'all';
-        for (const id of ['method', 'maS', 'maP', 'gap', 'angleS', 'angleP', 'step', 'bars', 'hits']) $(id).disabled = !on;
+        for (const id of ['anyDay', 'method', 'maS', 'maP', 'gap', 'angleS', 'angleP', 'step', 'bars', 'hits']) $(id).disabled = !on;
         // 방식에 맞는 조건만 보인다. 동반 하락의 B는 '−각도 이하'.
         const slope = $('method').value === 'B', down = mode === 'down';
         document.querySelector('.trend .ma').hidden = slope;
@@ -814,6 +822,7 @@
     $('strong').addEventListener('change', () => { strongChoice = $('strong').value; remember('strong', strongChoice); hover = null; scrollTo(0, 0); paint(); });
     $('trend').addEventListener('change', () => { remember('trend', $('trend').value); syncTrend(); hover = null; scrollTo(0, 0); paint(); });
     for (const id of ['method', 'maS', 'maP', 'gap', 'angleS', 'angleP', 'step', 'bars', 'hits']) $(id).addEventListener('change', () => { if (id === 'bars') limitHits(); remember(id.toLowerCase(), $(id).value); if (id === 'bars') remember('hits', $('hits').value); if (id === 'method') syncTrend(); hover = null; paint(); });
+    $('anyDay').addEventListener('change', () => { remember('anyday', String($('anyDay').checked)); hover = null; scrollTo(0, 0); paint(); });
     const markView = () => document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('on', button.dataset.view === rankView));
     document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
         rankView = button.dataset.view; remember('rankview', rankView);
@@ -850,6 +859,7 @@
             const key = id.toLowerCase().replace('mas', 'mas').replace('map', 'map');
             $(id).value = [...$(id).options].some(option => option.value === saved(key)) ? saved(key) : fallback;
         }
+        $('anyDay').checked = saved('anyday') === 'true';
         strongChoice = $('strong').value; loadPins(saved('pins')); limitHits(); syncTrend();
         applyHeight(); fitCols();
         topmost.checked = saved('topmost') === 'true'; sendTopmost();
