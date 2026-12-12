@@ -16,6 +16,15 @@ const MARK = path.join(OUT, '로그인필요.txt');
 const WARN_DAYS = 25, VALID_DAYS = 30, DAY = 86400000;
 const args = new Set(process.argv.slice(2));
 
+// 로그인과 저장에 같은 브라우저(설치된 크롬, 없으면 엣지)를 쓴다. 로그인 창은 자동화 도구 없이 그냥 브라우저로 열어야 구글이 막지 않는다(2026-12-12).
+function findBrowser() {
+    const candidates = [process.env.MT_BROWSER,
+        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+        path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'];
+    return candidates.find(file => file && fs.existsSync(file)) || null;
+}
+
 const kst = ms => new Date(ms + 9 * 3600000);
 const dayText = ms => kst(ms).toISOString().slice(0, 10);
 const stamp = () => kst(Date.now()).toISOString().replace('T', ' ').slice(0, 19);
@@ -42,34 +51,31 @@ const probe = page => page.evaluate(async () => {
 });
 
 async function login(puppeteer) {
-    const browser = await puppeteer.launch({ headless: false, userDataDir: PROFILE, defaultViewport: null, args: ['--window-size=1200,900'] });
-    const page = (await browser.pages())[0] || await browser.newPage();
-    await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
-    console.log('열린 창에서 MarketThrough에 로그인하세요. 로그인이 확인되면 창이 저절로 닫힙니다.');
-    const closed = new Promise(resolve => browser.on('disconnected', resolve));
-    const started = Date.now();
-    while (Date.now() - started < 15 * 60000) {
-        await new Promise(resolve => setTimeout(resolve, 3000));
-        if (!browser.connected) break;
-        try {
-            const result = await probe(page);
-            if (result.status === 200) {
-                fs.writeFileSync(LOGIN_FILE, JSON.stringify({ at: new Date().toISOString() }), 'utf8');
-                try { fs.unlinkSync(MARK); } catch { /* 없으면 그대로 */ }
-                log('로그인을 확인하고 저장했습니다.');
-                await browser.close(); return 0;
-            }
-        } catch { /* 이동 중이면 다음 확인 */ }
-    }
-    await Promise.race([closed, browser.close().catch(() => {})]);
-    log('로그인을 확인하지 못했습니다(시간 초과 또는 창을 닫음).');
-    return 1;
+    const exe = findBrowser();
+    if (!exe) { log('크롬 또는 엣지를 찾지 못했습니다. MT_BROWSER 환경변수에 브라우저 실행 파일 경로를 지정하세요.'); return 1; }
+    console.log('열린 브라우저 창에서 MarketThrough에 로그인한 뒤, 로그인이 끝나면 그 창을 닫으세요.');
+    // 자동화 흔적이 없는 보통 브라우저로 연다(puppeteer로 열면 구글이 로그인을 막는다). 로그인 상태는 profile 폴더에 저장된다.
+    await new Promise(resolve => spawn(exe, [`--user-data-dir=${PROFILE}`, '--no-first-run', '--no-default-browser-check', BASE + '/'], { stdio: 'ignore' }).on('exit', resolve));
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    const browser = await puppeteer.launch({ headless: true, userDataDir: PROFILE, executablePath: exe });
+    try {
+        const page = await browser.newPage();
+        await page.goto(BASE + '/multi-tracking.html', { waitUntil: 'domcontentloaded', timeout: 60000 });
+        const result = await probe(page);
+        if (result.status === 200) {
+            fs.writeFileSync(LOGIN_FILE, JSON.stringify({ at: new Date().toISOString() }), 'utf8');
+            try { fs.unlinkSync(MARK); } catch { /* 없으면 그대로 */ }
+            log('로그인을 확인하고 저장했습니다.'); return 0;
+        }
+        log(`로그인을 확인하지 못했습니다(상태 ${result.status}). 로그인을 끝낸 뒤 창을 닫으세요. 다시 로그인.cmd를 실행하세요.`); return 1;
+    } finally { await browser.close().catch(() => {}); }
 }
 
 async function capture(puppeteer) {
     const age = loginAge();
     if (age != null && age >= WARN_DAYS && age < VALID_DAYS) notify(`로그인한 지 ${Math.floor(age)}일입니다. ${Math.ceil(VALID_DAYS - age)}일 안에 로그인.cmd로 다시 로그인하세요.`, true);
-    const browser = await puppeteer.launch({ headless: true, userDataDir: PROFILE, defaultViewport: { width: 1900, height: 1000 } });
+    const exe = findBrowser();
+    const browser = await puppeteer.launch({ headless: true, userDataDir: PROFILE, ...(exe ? { executablePath: exe } : {}), defaultViewport: { width: 1900, height: 1000 } });
     try {
         const page = await browser.newPage();
         await page.goto(BASE + '/multi-tracking.html', { waitUntil: 'domcontentloaded', timeout: 60000 });

@@ -29,4 +29,5 @@ AGENTS.md의 "Git 반영과 배포" 절에서 연결되는 세부 절차다. 사
 ## 오라클 배포
 
 - 실제 운영은 오라클 서버에서 하고, 로컬 PC는 반영 전 검증용이다. 검증과 측정은 로컬에서만 수행한다.
+- 배포 전에 서버의 apt 자동 작업이 돌고 있지 않은지 확인한다: `ssh ubuntu@134.185.111.202 'systemctl is-active apt-daily.service apt-daily-upgrade.service esm-cache.service'`. 셋 다 `inactive`일 때만 배포한다(작은 서버라 apt 작업과 겹치면 재시작이 느려진다). `active`가 있으면 끝날 때까지 기다린다.
 - 사용자가 오라클 배포를 요청하면 서버의 `~/update-market_2.sh`(`/home/ubuntu/update-market_2.sh`)를 실행해 배포한다. 다른 방법으로 직접 파일을 복사하거나 서버를 재시작하지 않는다.

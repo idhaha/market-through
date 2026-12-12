@@ -229,7 +229,17 @@ internal sealed class IndependentForm : Form {
         try {
             var parts = size.Split(','); int w = int.Parse(parts[0]), h = int.Parse(parts[1]);
             if (w < 1 || h < 1 || w > 8000 || h > 30000) return;
-            string result = await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", "{\"format\":\"png\",\"captureBeyondViewport\":true,\"clip\":{\"x\":0,\"y\":0,\"width\":" + w + ",\"height\":" + h + ",\"scale\":1}}");
+            // captureBeyondViewport + clip은 화면이 오른쪽 · 아래로 반복돼 찍혔다(2026-12-12 사용자 확인). 그래서 화면 크기를 전체 크기로 잠깐 늘렸다가 한 번에 찍고 되돌린다.
+            string result = null; Exception failure = null;
+            try {
+                await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Emulation.setDeviceMetricsOverride", "{\"width\":" + w + ",\"height\":" + h + ",\"deviceScaleFactor\":0,\"mobile\":false}");
+                await System.Threading.Tasks.Task.Delay(800); // 크기가 바뀌어 다시 배치 · 그려질 시간
+                await web.CoreWebView2.ExecuteScriptAsync("window.multiTrackingPrepareCapture&&window.multiTrackingPrepareCapture()");
+                await System.Threading.Tasks.Task.Delay(500);
+                result = await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", "{\"format\":\"png\"}");
+            } catch (Exception error) { failure = error; }
+            try { await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Emulation.clearDeviceMetricsOverride", "{}"); } catch { }
+            if (failure != null) throw failure;
             var match = System.Text.RegularExpressions.Regex.Match(result, "\"data\"\\s*:\\s*\"([^\"]+)\"");
             if (!match.Success) throw new Exception("그림을 받지 못했습니다.");
             using (var dialog = new SaveFileDialog { Filter = "PNG 그림|*.png", FileName = "멀티트래킹-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png", OverwritePrompt = true }) {

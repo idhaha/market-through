@@ -241,12 +241,22 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
 {
     const source = fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'multi-tracking.js'), 'utf8').replace(/\r/g, '');
     const take = name => source.match(new RegExp('\\n    function ' + name + '\\([\\s\\S]*?\\n    }\\n'))[0];
-    const { slopeOf } = new Function('days', 'overview', take('checkAt') + take('slopeOf') + 'return { slopeOf };')(['d'], { live: false });
+    const { slopeOf } = new Function('days', 'overview', take('checkAt') + take('passed') + take('slopeOf') + 'return { slopeOf };')(['d'], { live: false });
     // 17~27분은 내리다가 오른 구간, 0~16분은 계속 오른다. 18~24분 값이 비어 있다.
     const rows = [[0, 0], [1, 1], [7, 7], [10, 10], [17, 17], [25, 5], [26, 6], [27, 7]];
     const up = (step, bars, hits) => slopeOf(rows, row => row[1], 1, 7, 0, step, bars, hits, 1);
     // 시계 기준 확인 시점: 27 · 17 · 7분 → 구간 17(값)~27은 내림, 10~17 오름, 0~7 오름
     assert.equal(up(10, 3, 2), true);
     assert.equal(up(10, 3, 3), false);
+    // 점(2026-12-12): 통과하면 맞은 봉을 시간순으로 놓고 y번째 봉 하나에만 점을 남긴다. 확인 시점 27 · 17 · 7 중 오른 것은 17(10~17)과 7(0~7)이므로 2회째는 시간순 17분
+    const marks = [];
+    assert.equal(slopeOf(rows, row => row[1], 1, 7, 0, 10, 3, 2, 1, marks), true);
+    assert.deepEqual(marks, [17], '1회째(7분)는 찍지 않고 2회째(17분)만');
+    const none = [];
+    assert.equal(slopeOf(rows, row => row[1], 1, 7, 0, 10, 3, 3, 1, none), false);
+    assert.deepEqual(none, [], '통과하지 못하면 점이 없다');
+    const rising = [[0, 0], [5, 5], [10, 10], [15, 15], [20, 20]], three = [];
+    assert.equal(slopeOf(rising, row => row[1], 1, 5, 0, 5, 3, 2, 1, three), true);
+    assert.deepEqual(three, [15], '20 · 15 · 10 모두 맞으면 시간순 2번째 15');
     console.log('multi-tracking: 시작 간격 시계 기준 확인 통과');
 }

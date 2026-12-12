@@ -464,17 +464,22 @@
         while (from >= 0 && kept[from][0] > minute) from--;
         return from;
     }
+    // 점(2026-12-12): 'x번 중 y회'를 채워 통과하면, 맞은 봉을 시간순으로 놓고 y번째(2회 조건이면 두 번째) 봉 하나에만 점을 남긴다(앞의 1 ~ y-1번째에는 찍지 않는다). 선마다.
+    function passed(ok, found, hits, marks) {
+        if (ok && marks) marks.push([...found].sort((a, b) => a - b)[hits - 1]);
+        return ok;
+    }
     function trendOf(rows, pick, n, step, bars, hits, dir, marks, until) {
         const kept = rows.filter(row => Number.isFinite(pick(row)) && (until == null || row[0] <= until)), values = kept.map(pick), last = values.length - 1;
         if (last < 0) return false;
         if (until == null && days.at(-1) === overview?.today && overview.live && overview.minute - kept[last][0] > 10) return false;
-        let count = 0;
+        let count = 0; const found = [];
         for (let j = 0, at = last; j < bars; j++) {
             at = checkAt(kept, at, kept[last][0] - j * step);
             if (at < 0) break;
-            if (stateAt(values, at, n) === dir) { count++; marks?.push(kept[at][0]); }
+            if (stateAt(values, at, n) === dir) { count++; found.push(kept[at][0]); }
         }
-        return count >= hits;
+        return passed(count >= hits, found, hits, marks);
     }
     // B 방식(2026-12-11): 지금 봉과 '측정' 분 앞의 봉을 이은 선의 기울기. 이평은 쓰지 않는다.
     // 각도 = atan(세로 칸 수 / 가로 칸 수). 가로 1칸 = 1분, 세로 1칸 = 그 종목 그 선의 평소 1분 변화 크기(서버가 지난 6일 + 지금까지의 중앙값으로 계산).
@@ -483,7 +488,7 @@
         const kept = rows.filter(row => Number.isFinite(pick(row)) && (until == null || row[0] <= until)), last = kept.length - 1;
         if (last < 0 || !(cell > 0)) return false;
         if (until == null && days.at(-1) === overview?.today && overview.live && overview.minute - kept[last][0] > 10) return false;
-        let count = 0;
+        let count = 0; const found = [];
         for (let j = 0, at = last; j < bars; j++) {
             at = checkAt(kept, at, kept[last][0] - j * step);
             if (at <= 0) break;
@@ -492,9 +497,9 @@
             while (from >= 0 && kept[from][0] > limit) from--;
             if (from < 0) continue; // 측정 길이만큼 앞의 값이 아직 없다
             const degrees = Math.atan((pick(kept[at]) - pick(kept[from])) / cell / (kept[at][0] - kept[from][0])) * 180 / Math.PI * dir;
-            if (angle ? degrees >= angle : degrees > 0) { count++; marks?.push(kept[at][0]); }
+            if (angle ? degrees >= angle : degrees > 0) { count++; found.push(kept[at][0]); }
         }
-        return count >= hits;
+        return passed(count >= hits, found, hits, marks);
     }
     // 조건을 만족한 시점(2026-12-12): 'x봉 중 y회'에서 인정된 봉의 분을 체결강도 · 프로그램별로 모아 준다. 둘 다 통과해야 값이 있고 아니면 null.
     function trendHits(code, past) {
@@ -684,8 +689,9 @@
         const biggest = Math.max(0, ...[...main.querySelectorAll('.group')].map(group => group.querySelectorAll('.tile').length));
         return biggest ? Math.min(selected, biggest) : selected;
     }
+    let capturing = false; // PNG를 찍는 동안은 앱이 화면을 임시로 키워 스크롤바가 사라지므로 창 폭 맞춤을 멈춘다(안 그러면 창이 스크롤바 폭만큼 줄었다)
     function fitWindow(cols) {
-        if (!nativeWindow() || !baseTile || Date.now() < autoUntil) return;
+        if (!nativeWindow() || !baseTile || capturing || Date.now() < autoUntil) return;
         const delta = Math.round(34 + cols * baseTile + 6 * (cols - 1) - main.clientWidth);
         if (Math.abs(delta) < 4) { corrections = 0; return; }
         autoUntil = Date.now() + 1500;
@@ -824,9 +830,10 @@
     $('png').addEventListener('click', () => {
         if (!window.chrome?.webview) { toast('PNG 저장은 멀티 트래킹 창(앱)에서 됩니다.'); return; }
         const size = prepareCapture();
+        capturing = true; setTimeout(() => { capturing = false; }, 60000); // 저장 위치를 고르는 동안도 포함. 끝나면 아래에서 바로 푼다
         window.chrome.webview.postMessage('save-png:' + size.width + ',' + size.height);
     });
-    window.multiTrackingPngDone = (ok, text) => toast(ok ? 'PNG를 저장했습니다: ' + text : text || 'PNG 저장을 취소했습니다.');
+    window.multiTrackingPngDone = (ok, text) => { setTimeout(() => { capturing = false; }, 1500); toast(ok ? 'PNG를 저장했습니다: ' + text : text || 'PNG 저장을 취소했습니다.'); };
     const topmost = $('topmost');
     const sendTopmost = () => window.chrome?.webview?.postMessage('topmost:' + topmost.checked);
     topmost.addEventListener('change', () => { remember('topmost', String(topmost.checked)); sendTopmost(); });
