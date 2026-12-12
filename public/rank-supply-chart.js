@@ -386,13 +386,6 @@
             const hovered = visible.find(p => p.t === hover);
             if (hovered) valueBadge(cc, hovered.close, cy(hovered.close), '#000', size.h, hovered.close.toLocaleString('ko-KR'));
         }
-        // 고르는 동안(목록이 열린 때)만 종목명 앞에 테마를 붙인다(2026-12-12). 닫힌 칸은 좁아서 종목명만 보인다.
-        function showThemes(on) {
-            for (const option of stockSelect.options) if (option.dataset.plain != null) option.text = on && option.dataset.theme ? '[' + option.dataset.theme + '] ' + option.dataset.plain : option.dataset.plain;
-        }
-        stockSelect.addEventListener('focus', () => showThemes(true)); stockSelect.addEventListener('mousedown', () => showThemes(true));
-        stockSelect.addEventListener('blur', () => showThemes(false));
-        stockSelect.addEventListener('change', () => showThemes(false));
         function paintStocks() {
             paintYSync();
             stockSelect.replaceChildren();
@@ -406,8 +399,8 @@
             if (stock && !config.stocks.some(item => item.code === selected)) {
                 const option = new Option(Array.from(stock.name).slice(0,6).join('') + ' (보관)', selected); option.title = stock.name; stockSelect.add(option);
             }
-            for (const option of stockSelect.options) { const item = config.stocks.find(stock => stock.code === option.value); if (item) { option.dataset.plain = option.text; option.dataset.theme = (item.theme || '').split(/[,，]/)[0].trim(); } } // 여러 테마면 맨 앞 하나만
-            showThemes(document.activeElement === stockSelect);
+            // 종목명 앞에 맨 앞 테마 하나를 [ ]로 붙인다(2026-12-12, 접힌 칸에도 보인다). 테마가 없으면 종목명만.
+            for (const option of stockSelect.options) { const item = config.stocks.find(stock => stock.code === option.value), theme = (item?.theme || '').split(/[,，]/)[0].trim(); if (theme) option.text = '[' + theme + '] ' + option.text; }
             stockSelect.value = selected; stockSelect.title = stockSelect.selectedOptions[0]?.title || '';
             stockSelect.disabled = saving || !stockSelect.options.length; if (addButton) { addButton.disabled = saving; addButton.setAttribute('aria-expanded', String(!picker.hidden)); }
             paintArchive();

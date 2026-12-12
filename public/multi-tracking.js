@@ -242,17 +242,20 @@
         const clipped = ([top, height], paint) => { c.save(); c.beginPath(); c.rect(0, top - 2, pw, height + 4); c.clip(); paint(); c.restore(); };
         const data = days.map(day => dataOf(code, day));
         // 추세 조건을 만족한 시점의 점(마지막 날만): 선 위에 흰 테두리의 검은 점
-        const trend = $('trend').value === 'all' ? null : trendHits(code, true);
-        const dotsAt = (minutes, rows, index, y, area) => {
-            if (!minutes?.length || !rows) return;
-            const i = days.length - 1;
+        // 점은 보이는 모든 날에 찍는다(더 불러온 지난날 포함, 2026-12-12)
+        const trends = $('trend').value === 'all' ? [] : days.map(day => trendHits(code, true, day));
+        const dotsAt = (pick, rowsOf, index, y, area) => {
             c.save(); c.beginPath(); c.rect(0, area[0] - 3, pw, area[1] + 6); c.clip();
-            for (const m of minutes) {
-                const row = rowAt(rows, m);
-                if (!row || row[index] == null || row[index] === 0 || !seen(i, m)) continue;
-                c.beginPath(); c.arc(x(i, m), y(row[index]), 3, 0, Math.PI * 2);
-                c.fillStyle = '#0f172a'; c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 1; c.stroke();
-            }
+            days.forEach((day, i) => {
+                const minutes = trends[i] && pick(trends[i]), rows = rowsOf(i);
+                if (!minutes?.length || !rows) return;
+                for (const m of minutes) {
+                    const row = rowAt(rows, m);
+                    if (!row || row[index] == null || row[index] === 0 || !seen(i, m)) continue;
+                    c.beginPath(); c.arc(x(i, m), y(row[index]), 3, 0, Math.PI * 2);
+                    c.fillStyle = '#0f172a'; c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 1; c.stroke();
+                }
+            });
             c.restore();
         };
         const range = values => { let lo = Infinity, hi = -Infinity; for (const v of values) { if (v < lo) lo = v; if (v > hi) hi = v; } if (lo > hi) return [0, 1]; return lo === hi ? [lo - 1, hi + 1] : [lo, hi]; };
@@ -346,7 +349,7 @@
             baseline(base);
             const label = (value, py, color) => { c.fillStyle = color; c.fillText(Math.round(value) + '%', pw + 4, py + 3); };
             label(100, base, '#0f172a'); label(hi, y(hi), '#dc2626'); label(lo, y(lo), '#2563eb');
-            dotsAt(trend?.s, data.at(-1)?.strength, 1, y, areas.strength);
+            dotsAt(t => t.s, i => data[i]?.strength, 1, y, areas.strength);
         } else empty(areas.strength);
         // 종목수급: 0은 그리지 않고 선을 끊는다(종목 수급 카드와 같은 정책)
         const flowData = data.map(flowRows), amount = $('unit').value === 'amt';
@@ -377,7 +380,7 @@
                 }
                 c.stroke(); c.lineWidth = 1;
             }));
-            dotsAt(trend?.p, flowData.at(-1), 3, y, areas.supply);
+            dotsAt(t => t.p, i => flowData[i], 3, y, areas.supply);
         } else empty(areas.supply);
         tile.drawn = true;
     }
@@ -502,18 +505,19 @@
         return passed(count >= hits, found, hits, marks);
     }
     // 조건을 만족한 시점(2026-12-12): 'x봉 중 y회'에서 인정된 봉의 분을 체결강도 · 프로그램별로 모아 준다. 둘 다 통과해야 값이 있고 아니면 null.
-    function trendHits(code, past) {
+    function trendHits(code, past, day = days.at(-1)) {
         const mode = $('trend').value;
         if (mode === 'all') return { s: [], p: [] };
-        const part = dataOf(code, days.at(-1));
+        const part = dataOf(code, day);
         if (!part) return null;
+        const isLast = day === days.at(-1); // 더 불러온 지난날은 마지막 값이 묵었는지 보지 않는다
         const bars = +$('bars').value, hits = +$('hits').value, dir = mode === 'up' ? 1 : -1;
         const step = +$('step').value, gap = +$('gap').value, program = row => row[3] || NaN; // 0은 화면처럼 빈 값
         const check = (s, p, until) => $('method').value === 'B'
             ? slopeOf(part.strength, row => row[1], part.cell?.s, gap, +$('angleS').value, step, bars, hits, dir, s, until) && slopeOf(part.supply || [], program, part.cell?.p, gap, +$('angleP').value, step, bars, hits, dir, p, until)
             : trendOf(part.strength, row => row[1], +$('maS').value, step, bars, hits, dir, s, until) && trendOf(part.supply || [], row => row[3], +$('maP').value, step, bars, hits, dir, p, until);
         const now = { s: [], p: [] };
-        if (!check(now.s, now.p)) { if (!past) return null; }
+        if (!check(now.s, now.p, isLast ? undefined : 1e9)) { if (!past) return null; }
         if (!past) return now;
         // 지난 시점까지(2026-12-12): 그 분을 마지막 봉으로 보았을 때도 둘 다 만족했으면 그때의 인정 봉도 점으로 남긴다
         const s = new Set(now.s), p = new Set(now.p);

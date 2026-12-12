@@ -40,7 +40,7 @@
 .rank-chart-row .rank-supply-panel .supply-legend output { margin-left:auto; color:inherit; font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .supply-legend button[aria-pressed="false"] { opacity:.3; }
 .rank-supply-panel .rank-adr-controls { flex-wrap:nowrap; }
-.rank-supply-panel .supply-stock-select { width:110px; min-width:70px; flex:0 1 110px; }
+.rank-supply-panel .supply-stock-select { width:190px; min-width:90px; flex:0 1 190px; } /* 접힌 칸에도 [테마] 종목명이 보이게 넓힘(2026-12-12) */
 .rank-supply-panel .rank-adr-controls button { flex-shrink:0; white-space:nowrap; }
 .supply-stock-dialog { width:min(880px,calc(100vw - 32px)); height:min(94vh,920px); margin:auto; box-sizing:border-box; padding:0; border:1px solid var(--border-color); border-radius:12px; background:var(--bg-secondary); color:var(--text-primary); box-shadow:0 18px 50px #0006; overflow:hidden; }
 .supply-stock-dialog[open] { display:flex; flex-direction:column; }

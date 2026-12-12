@@ -861,6 +861,10 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         });
         const [withDots, tilesShown] = await countDots();
         assert.ok(withDots > 6 * tilesShown, '지난 시점에 만족했던 점까지 모두 찍힌다(마지막 3봉만이면 카드당 최대 6개): ' + withDots + ' / 카드 ' + tilesShown);
+        // 더 불러온 지난날에도 점을 찍는다(2026-12-12): 불러오면 점이 줄지 않고, 마지막 날이 아닌 날의 구간에도 찍힌다
+        await evening.p.click('#more'); await evening.p.waitForTimeout(1500);
+        const [afterMore] = await countDots();
+        assert.ok(afterMore >= withDots, '더 불러와도 점이 사라지지 않는다: ' + afterMore + ' / ' + withDots);
         await evening.p.selectOption('#trend', 'all'); await evening.p.waitForTimeout(300);
         assert.equal((await countDots())[0], 0, '추세를 끄면 점이 없다');
         await evening.ctx.close();
