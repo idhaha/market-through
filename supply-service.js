@@ -32,7 +32,8 @@ function futuresObservationAt(t, confirmedDay) {
 // minuteStore: kiwoom-minute-store(지난날 1분봉 저장 파일, 쏠림율과 함께 씀). 없으면 예전처럼 매번 키움에서 받는다.
 // historyDirectory(2026-11-22): 끝난 날 일별 투자자 · 프로그램 수급을 파일로 둔다(daily-query-cache.js).
 function createSupplyService({ directory, http, getToken, resolveStock, now = Date.now, minuteStore = null, historyDirectory = null,
-    pause = ms => new Promise(resolve => setTimeout(resolve, ms)), log = console.warn }) {
+    pause = ms => new Promise(resolve => setTimeout(resolve, ms)), log = console.warn,
+    onAdded = () => {}, addedWaitMs = 5000 }) { // 새로 등록한 종목코드 목록(프로그램 분 채우기, supply-backfill.js)
     const store = createSupplyStore({ directory, now });
     const { createHistoryCache, createDailyQueryCache } = require('./daily-query-cache');
     const cache = createDailyQueryCache({ now }), historyCache = createHistoryCache({ now, directory: historyDirectory, log });
@@ -102,8 +103,15 @@ function createSupplyService({ directory, http, getToken, resolveStock, now = Da
             stocks.push({ ...stock, ...(keep === undefined ? {} : { keep: keep.includes(code) }),
                 ...(themes && Object.hasOwn(themes, code) ? { theme: themes[code].trim() } : {}) });
         }
-        const before = store.config().stocks.map(stock => stock.code).sort().join();
+        const registered = store.config().stocks.map(stock => stock.code);
+        const before = [...registered].sort().join();
         store.configure(stocks, revision);
+        const added = codes.filter(code => !registered.includes(code));
+        // 화면이 등록 직후 다시 읽을 때 빈 선을 받아 보관하지 않도록 채우기를 잠깐 기다린다(많이 등록하면 나머지는 뒤에서 이어 간다).
+        if (added.length) try {
+            let timer;
+            await Promise.race([onAdded(added), new Promise(resolve => { timer = setTimeout(resolve, addedWaitMs); })]).finally(() => clearTimeout(timer));
+        } catch (error) { log('[종목 수급] 새 등록 처리 실패: ' + error.message); }
         if (before !== [...codes].sort().join()) cache.clear(); // 순서 · 테마 · 저장 기간만 바꾼 저장은 차트 캐시를 비우지 않는다
         return summary();
     }

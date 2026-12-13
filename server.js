@@ -314,7 +314,8 @@ const supplyService = createSupplyService({
     directory: path.join(__dirname, 'data', 'supply'), http: kiwoomDailyHttp, minuteStore: kiwoomMinuteStore,
     historyDirectory: path.join(__dirname, 'data', 'daily-history', 'kiwoom-stock-flow'), // 끝난 날 일별 수급(2026-11-22)
     getToken: () => getAccessToken(process.env.KIWOOM_APPKEY, process.env.KIWOOM_SECRETKEY),
-    resolveStock: code => concentrationChartService.resolveStock(code)
+    resolveStock: code => concentrationChartService.resolveStock(code),
+    onAdded: codes => programBackfill.add(codes) // 아래 종목수급(한투) 저장소를 만든 뒤의 값(등록 요청 때만 불린다)
 });
 const breadthService = createBreadthService({
     directory: path.join(__dirname, 'data', 'breadth', 'markets'),
@@ -561,6 +562,11 @@ const kisStockSupplyService = createBrokerStockSupply({
     getToken: () => { const c = kisAccounts.supplyAccount(process.env); return getEfriendAccessToken(c.domain, c.appKey, c.secretKey); },
     // 실시간 구독은 계좌마다 연결 하나(41종목)라 계좌 목록만큼 연결을 열어 종목을 나눠 받는다.
     realtimeAccounts: () => kisAccounts.realtimeAccounts(process.env)
+});
+// 새로 등록한 종목의 프로그램 분만 LS t1637로 한 번 채운다(2026-12-13, 단일 원천의 예외). 증권사 수집이 켜진 서버에서만.
+const programBackfill = require('./supply-backfill').createProgramBackfill({
+    store: kisStockSupplyService.store, http: axios, getToken: () => lsMarketSupplyProvider.accessToken(),
+    enabled: () => brokerCalls.collects(), log: message => fileLog(message)
 });
 const { createBrokerTurnoverData } = require('./broker-turnover-data');
 // LS 거래대금: 지난날은 LS REST로 받아 ls-turnover에 저장한다. 비교 수집(LS 종목 수급 · 한투 거래대금 · 한투 업종 분봉)은
