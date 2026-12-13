@@ -174,7 +174,7 @@ const settle = async (svc, id, want) => { for (let i = 0; i < 400; i++) { const 
     // 13-3) NXT 시가(2026-12-08): 기본은 잠겨 있어 등록할 수 없다
     {
         const { svc } = build({ start: '07:52:00' });
-        await assert.rejects(() => svc.create(entryInput({ entryBase: 'nxtopen' })), /NXT 시가 진입은 아직/);
+        await assert.rejects(() => svc.create(entryInput({ entryBase: 'nxtopen' })), /NXT 시가 진입은 이 서버에서 켜지 않았습니다/);
     }
     // 13-4) NXT 시가를 켠 경우: 08:00 전 값(전날 값이 남아 있어도)은 판정하지 않고, 08:00 뒤 새 시가가 생기면 NXT로 주문한다
     {

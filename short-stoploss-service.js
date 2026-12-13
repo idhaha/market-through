@@ -846,8 +846,8 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         const pct = Math.round((parseFloat(String(input.entryPct ?? '3').normalize('NFKC').replace(/[^0-9.+-]/g, '')) || 0) * 10) / 10, refPrice = Math.round(num(input.entryPrice));
         if (cmp === 'prev' && !(Math.abs(pct) >= 0 && Math.abs(pct) <= 50)) entryBad('진입 %는 -50~+50%입니다');
         if (cmp === 'price' && !(refPrice > 0)) entryBad('진입 기준 가격을 입력하세요');
-        // NXT 시가(2026-12-08): 측정으로 확인하기 전에는 시험 스크립트(nxtOpenEnabled)만 쓴다. 서버 · 화면에서는 잠겨 있다.
-        if (base === 'nxtopen' && !nxtOpenEnabled()) entryBad('NXT 시가 진입은 아직 켜지 않았습니다(측정 뒤)');
+        // NXT 시가: 2026-12-13 사용자 요청으로 서버 · 화면에서 열었다(서버가 nxtOpenEnabled를 켠다. 서비스 기본값은 꺼짐).
+        if (base === 'nxtopen' && !nxtOpenEnabled()) entryBad('NXT 시가 진입은 이 서버에서 켜지 않았습니다');
         if (base === 'nxtopen' && !await nxtEligible(code)) entryBad('NXT에서 거래하지 않는 종목입니다');
         const etf = await requireEtf(code);
         const e = { base, op, cmp, pct: cmp === 'prev' ? pct : 0, refPrice: cmp === 'price' ? refPrice : 0, etf };

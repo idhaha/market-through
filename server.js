@@ -479,7 +479,7 @@ const entryOrderOn = () => /^(on|true|1)$/i.test(String(process.env.ENTRY_ORDER 
 const spotStopLossAccounts = [{ id: 'main', svc: require('./short-stoploss-service').createShortStopLoss({
     side: 'spot', directory: path.join(__dirname, 'data', 'spot-stoploss'), http: axios, isEtf: stockIsEtf,
     getToken: () => getAccessToken((process.env.KIWOOM_APPKEY || '').trim(), (process.env.KIWOOM_SECRETKEY || '').trim()),
-    rejectToken: () => rejectMainKiwoomToken(), enabled: spotStopLossOn, entryEnabled: entryOrderOn, openDate: date => tradingSession.openDate(date), log: fileLog, dayMa: entryDayMa,
+    rejectToken: () => rejectMainKiwoomToken(), enabled: spotStopLossOn, entryEnabled: entryOrderOn, openDate: date => tradingSession.openDate(date), log: fileLog, dayMa: entryDayMa, nxtOpenEnabled: () => true,
     realtime: viMonitorService.sharedRealtime, rtGroups: { quote: '5', account: '4' }
 }) }];
 for (const suffix of ['28']) {
@@ -496,7 +496,7 @@ for (const suffix of ['28']) {
     }) });
     spotStopLossAccounts.push({ id: suffix, svc: require('./short-stoploss-service').createShortStopLoss({
         side: 'spot', directory: path.join(__dirname, 'data', 'spot-stoploss-' + suffix), http: axios, isEtf: stockIsEtf, getToken: token.get, rejectToken: token.reject,
-        enabled: spotStopLossOn, entryEnabled: entryOrderOn, openDate: date => tradingSession.openDate(date), log: fileLog, dayMa: entryDayMa,
+        enabled: spotStopLossOn, entryEnabled: entryOrderOn, openDate: date => tradingSession.openDate(date), log: fileLog, dayMa: entryDayMa, nxtOpenEnabled: () => true,
         realtime, rtGroups: { quote: '3', account: '2' }
     }) });
 }

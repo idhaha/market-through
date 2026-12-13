@@ -20,7 +20,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
     } };
     const dayMa = async () => ({ rows: Array.from({ length: 40 }, (_, i) => ['202610' + String(i + 1).padStart(2, '0'), 72000, 72000]).filter(x => x[0] <= '20261031').concat([['20261204', 72000, 72000]]) });
     const shortHttp = { post: async (u, b, { headers }) => headers['api-id'] === 'kt00018' ? r({ acnt_evlt_remn_indv_tot: [] }) : headers['api-id'] === 'ka00001' ? r({ acctNo: '3699577211' }) : r({}) };
-    const mk = (side, http) => createShortStopLoss({ side, directory: fs.mkdtempSync(path.join(os.tmpdir(), 'enb-')), http, getToken: async () => 't', enabled: () => false, entryEnabled: () => false, openDate: () => true, now: () => clock.t, log: () => {}, dayMa, wait: async ms => { clock.t += ms; } });
+    const mk = (side, http) => createShortStopLoss({ side, directory: fs.mkdtempSync(path.join(os.tmpdir(), 'enb-')), http, getToken: async () => 't', enabled: () => false, entryEnabled: () => false, nxtOpenEnabled: () => true, openDate: () => true, now: () => clock.t, log: () => {}, dayMa, wait: async ms => { clock.t += ms; } });
     const shortSvc = mk('short', shortHttp), spotSvc = mk('spot', spotHttp), shortSvc28 = mk('short', shortHttp), spotSvc28 = mk('spot', spotHttp); // 계좌 둘(main · 28): 진입 계좌 고르기 시험
     const app = express(); app.use(express.json());
     app.get('/api/trading-session/calendar', (q, s) => s.json({ days: {} }));
@@ -45,7 +45,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.deepEqual(await page.evaluate(() => [document.getElementById('enBox').classList.contains('fold'), document.getElementById('enBase').value, document.getElementById('enOp').value, document.getElementById('enCmp').value, document.getElementById('enVal').value, document.getElementById('enTicks').value]), [false, 'open', 'le', 'prev', '+3.0', '10']);
         assert.equal(await page.evaluate(() => document.getElementById('enSearch').closest('#fName') !== null), true, '진입 종목 입력은 설정란 맨 위 종목 줄에 있음(진입 박스 안 별도 줄 없음)');
         assert.deepEqual(await nameBox(), nameBefore, '진입을 켜도 종목 줄 높이 · 설정란 폭 불변');
-        assert.deepEqual(await page.$$eval('#enBase option', o => o.map(x => x.textContent + (x.disabled ? '(잠김)' : ''))), ['KRX 시가', 'NXT 시가 (측정 뒤)(잠김)', '현재가'], 'NXT 시가는 잠금');
+        assert.deepEqual(await page.$$eval('#enBase option', o => o.map(x => x.textContent + (x.disabled ? '(잠김)' : ''))), ['KRX 시가', 'NXT 시가', '현재가'], 'NXT 시가 선택 가능');
         assert.deepEqual(await page.$$eval('#enOp option', o => o.map(x => x.textContent)), ['≦', '<', '≧', '>']);
         // 3) 자동완성: 두 글자 → 후보 3개, 화살표 ↓ · Enter로 삼성SDI 선택 → 종목 시세 읽음
         await page.fill('#enSearch', '삼성'); await page.waitForSelector('#enList div'); assert.deepEqual(await page.$$eval('#enList div', d => d.map(x => x.querySelector('b').textContent)), ['삼성전자', '삼성SDI', '삼성물산']);
@@ -81,6 +81,9 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         }
         await page.selectOption('#enCmp', 'prev'); assert.equal(await page.inputValue('#enVal'), '+3.0'); assert.equal(await page.isVisible('#enVal'), true);
         // 6) 경고: 시가 기준 + 오늘 유효기간인데 오늘 시가가 이미 지남 → 설정란 왼쪽 바깥 흰 바탕 · 붉은 글씨 말풍선, 조건 추가 꺼짐, 크기 불변
+        // NXT 시가: 장중(10:00)에는 유효기간 기본값이 다음 거래일, 오늘로 바꾸면 경고
+        await page.selectOption('#enBase', 'nxtopen'); assert.match(await page.textContent('#enCalc'), /^NXT 시가가 74,100원/); assert.equal(await page.inputValue('#enUntil'), '2026-12-08');
+        await page.fill('#enUntil', '2026-12-07'); assert.equal(await page.textContent('#enWarn'), '오늘은 이미 NXT 시가가 지났습니다. 진입 유효기간을 다음 거래일로 하세요'); await page.fill('#enUntil', '2026-12-08');
         await page.selectOption('#enBase', 'open'); k.open = 73000; await page.evaluate(() => document.querySelector('#refreshBtn').click()); await page.waitForTimeout(300);
         await page.waitForFunction(() => document.getElementById('enSearch').value && window.__ssEntry().target); await page.evaluate(() => window.__ssEntry()); // 시세 새로 읽기
         await page.click('#enSearch'); await page.fill('#enSearch', '삼성SDI'); await page.keyboard.press('Enter'); await page.waitForFunction(() => window.__ssEntry().target?.open === 73000);
