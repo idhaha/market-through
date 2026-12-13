@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>주문</title>
-<link rel="stylesheet" href="short-stoploss.css?v=20261208_acct">
-<script src="market-alert-data.js?v=20261031_1"></script><script src="market-alert-window.js?v=20261212_2"></script><script src="short-stoploss.js?v=20261208_etf" defer></script>
+<link rel="stylesheet" href="short-stoploss.css?v=20261213_entryma">
+<script src="market-alert-data.js?v=20261031_1"></script><script src="market-alert-window.js?v=20261212_2"></script><script src="short-stoploss.js?v=20261213_entryma" defer></script>
 </head>
 <body>
 <header class="ss-top">
@@ -107,7 +107,7 @@
           <div class="row indent mode-row">
             <select class="inp sel-base" id="enBase" aria-label="기준 시점"><option value="open">KRX 시가</option><option disabled>NXT 시가 (측정 뒤)</option><option value="price">현재가</option></select>
             <select class="inp sel-op" id="enOp" aria-label="비교"><option value="le">≦</option><option value="lt">&lt;</option><option value="ge">≧</option><option value="gt">&gt;</option></select>
-            <select class="inp sel-cmp" id="enCmp" aria-label="비교 기준"><option value="prev">전일종가 대비</option><option value="price">특정가격 대비</option></select>
+            <select class="inp sel-cmp" id="enCmp" aria-label="비교 기준"><option value="prev">전일종가 대비</option><option value="price">특정가격 대비</option><option value="m15x88">15분봉 2이평</option><option value="ma5">실시간 5이평</option><option value="ma10">실시간 10이평</option><option value="ma20">실시간 20이평</option></select>
             <input class="inp num pct" id="enVal" value="+3.0" inputmode="decimal" autocomplete="off" aria-label="진입 값" style="width:72px">
             <span class="stepper"><button type="button" class="step-btn" id="enUp" aria-label="올리기"><svg aria-hidden="true" width="9" height="6" viewBox="0 0 9 6"><path d="M4.5 0.5L8.5 5.5H0.5Z" fill="currentColor"></path></svg></button><button type="button" class="step-btn" id="enDown" aria-label="내리기"><svg aria-hidden="true" width="9" height="6" viewBox="0 0 9 6"><path d="M4.5 5.5L8.5 0.5H0.5Z" fill="currentColor"></path></svg></button></span><span id="enUnit" class="en-unit">%</span>
           </div>

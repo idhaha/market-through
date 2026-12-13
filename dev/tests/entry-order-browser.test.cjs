@@ -15,10 +15,12 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         if (a === 'ka10085') return r({ acnt_prft_rt: [] });
         if (a === 'kt00005') return r({ ch_uncla: '0' });
         if (a === 'ka10001') return r({ stk_nm: body.stk_cd.startsWith('005930') ? '삼성전자' : '삼성SDI', cur_prc: '+' + k.price, trde_qty: '100', base_pric: '72000', open_pric: k.open ? '+' + k.open : '0', upl_pric: '+93600', lst_pric: '-50400' });
+        if (a === 'ka10080') { const bar = (t, open, close) => ({ cntr_tm: t, open_pric: '+' + open, cur_prc: '+' + close }); return r({ stk_min_pole_chart_qry: [bar('20261207080000', 72500, 72000), ...Array.from({ length: 96 }, (_, i) => bar('20261204' + String(Math.floor(i / 4)).padStart(2, '0') + String((i % 4) * 15).padStart(2, '0') + '00', 72000, 72000))] }); }
         return r({});
     } };
+    const dayMa = async () => ({ rows: Array.from({ length: 40 }, (_, i) => ['202610' + String(i + 1).padStart(2, '0'), 72000, 72000]).filter(x => x[0] <= '20261031').concat([['20261204', 72000, 72000]]) });
     const shortHttp = { post: async (u, b, { headers }) => headers['api-id'] === 'kt00018' ? r({ acnt_evlt_remn_indv_tot: [] }) : headers['api-id'] === 'ka00001' ? r({ acctNo: '3699577211' }) : r({}) };
-    const mk = (side, http) => createShortStopLoss({ side, directory: fs.mkdtempSync(path.join(os.tmpdir(), 'enb-')), http, getToken: async () => 't', enabled: () => false, entryEnabled: () => false, openDate: () => true, now: () => clock.t, log: () => {}, wait: async ms => { clock.t += ms; } });
+    const mk = (side, http) => createShortStopLoss({ side, directory: fs.mkdtempSync(path.join(os.tmpdir(), 'enb-')), http, getToken: async () => 't', enabled: () => false, entryEnabled: () => false, openDate: () => true, now: () => clock.t, log: () => {}, dayMa, wait: async ms => { clock.t += ms; } });
     const shortSvc = mk('short', shortHttp), spotSvc = mk('spot', spotHttp), shortSvc28 = mk('short', shortHttp), spotSvc28 = mk('spot', spotHttp); // 계좌 둘(main · 28): 진입 계좌 고르기 시험
     const app = express(); app.use(express.json());
     app.get('/api/trading-session/calendar', (q, s) => s.json({ days: {} }));
@@ -69,6 +71,15 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.deepEqual(g2, g1, '전일종가 대비 ↔ 특정가격 대비를 바꿔도 칸 · 설정란 크기가 같음');
         assert.equal(await page.textContent('#enUnit'), '원'); await page.click('#enUp'); assert.equal(await page.inputValue('#enVal'), '50,000', '49,950 ↑ 50,000'); await page.click('#enUp'); assert.equal(await page.inputValue('#enVal'), '50,100'); await page.click('#enDown'); await page.click('#enDown'); assert.equal(await page.inputValue('#enVal'), '49,950', '50,000 ↓ 49,950(단위 50원)');
         await page.fill('#enVal', '73,000'); await page.selectOption('#enCmp', 'prev'); assert.equal(await page.inputValue('#enVal'), '+3.0'); assert.deepEqual(await geo(), g1);
+        // 5-1) 이평 기준(2026-12-13): 값 칸 · 화살표는 숨기고 자리는 그대로, 문장에 지금 이평값
+        assert.deepEqual(await page.$$eval('#enCmp option', o => o.map(x => x.textContent)), ['전일종가 대비', '특정가격 대비', '15분봉 2이평', '실시간 5이평', '실시간 10이평', '실시간 20이평']);
+        for (const [v, name, price] of [['ma5', '실시간 5이평', '72,100'], ['ma10', '실시간 10이평', '72,000'], ['ma20', '실시간 20이평', '72,000'], ['m15x88', '15분봉 2이평', '72,000']]) {
+            await page.selectOption('#enCmp', v); await page.waitForFunction(p => document.getElementById("enCalc").textContent.includes(p), price);
+            assert.equal(await page.textContent('#enCalc'), `현재가가 ${name}(지금 ${price}원) 이하이면 매수`);
+            assert.deepEqual(await page.evaluate(() => ['enVal', 'enUp', 'enDown'].map(id => getComputedStyle(document.getElementById(id)).visibility)), ['hidden', 'hidden', 'hidden']);
+            assert.deepEqual(await geo(), g1, '이평 기준에서도 설정란 크기 불변');
+        }
+        await page.selectOption('#enCmp', 'prev'); assert.equal(await page.inputValue('#enVal'), '+3.0'); assert.equal(await page.isVisible('#enVal'), true);
         // 6) 경고: 시가 기준 + 오늘 유효기간인데 오늘 시가가 이미 지남 → 설정란 왼쪽 바깥 흰 바탕 · 붉은 글씨 말풍선, 조건 추가 꺼짐, 크기 불변
         await page.selectOption('#enBase', 'open'); k.open = 73000; await page.evaluate(() => document.querySelector('#refreshBtn').click()); await page.waitForTimeout(300);
         await page.waitForFunction(() => document.getElementById('enSearch').value && window.__ssEntry().target); await page.evaluate(() => window.__ssEntry()); // 시세 새로 읽기
@@ -111,6 +122,16 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.match(await page.textContent('#logTitle'), /삼성SDI/); assert.match(await page.textContent('#logList'), /등록/); await page.keyboard.press('Escape');
         await page.locator('#watchTable tbody tr.pick button', { hasText: '삭제' }).click(); await page.waitForFunction(() => !document.querySelector('#watchTable tbody tr.pick'));
         assert.equal(spotSvc._state().entries.length, 0);
+        // 10-1) 이평 진입 등록 → 감시 목록 꼬리표 → 행을 누르면 그 이평이 다시 선택됨
+        await page.click('#enSearch'); await page.fill('#enSearch', '삼성SDI'); await page.waitForSelector('#enList div'); await page.keyboard.press('Enter'); await page.waitForFunction(() => window.__ssEntry().target?.code === '006400');
+        await page.selectOption('#enCmp', 'ma20'); await page.waitForFunction(() => window.__ssEntry().target?.maCmp === 'ma20'); await page.click('#addBtn');
+        await page.waitForFunction(() => document.querySelectorAll('#watchTable tbody tr.pick').length === 1);
+        assert.deepEqual([spotSvc._state().entries[0].cmp, spotSvc._state().entries[0].base], ['ma20', 'open']);
+        assert.equal(await page.textContent('#watchTable tbody tr.pick .cond-tags .tag'), '시가 ≦ 실20이평');
+        await page.screenshot({ path: path.join(os.tmpdir(), 'entry-ma.png') });
+        await page.click('#enOn'); await page.selectOption('#enCmp', 'prev'); await page.locator('#watchTable tbody tr.pick').click();
+        await page.waitForFunction(() => document.getElementById('enOn').checked && document.getElementById('enCmp').value === 'ma20');
+        await page.locator('#watchTable tbody tr.pick button', { hasText: '삭제' }).click(); await page.waitForFunction(() => !document.querySelector('#watchTable tbody tr.pick'));
         // 11) 보유 종목(삼성전자)을 골라 진입을 켜고 다른 종목으로 바꾸기(2026-12-06 사용자 지적): 갱신(폴링)이 와도 종목 칸이 입력 칸으로 그대로 있고, 다른 종목을 고를 수 있다
         await page.reload(); await page.waitForSelector('#lotsTable tbody tr.pick');
         await page.locator('#lotsTable tbody tr.pick').first().click(); await page.waitForTimeout(200);

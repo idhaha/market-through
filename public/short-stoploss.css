@@ -285,7 +285,7 @@ body.split-drag{cursor:row-resize;user-select:none}
 
 /* 조건 진입(2026-12-05): 박스는 현물에서만. 경고는 설정란 크기를 바꾸지 않게 흰 바탕 · 붉은 글씨로 창 위에 겹쳐 뜬다(.warnfloat, 위치는 JS가 정함) */
 body:not(.side-spot) #enBox{display:none}
-.tag.en{color:#1F6B3A;border-color:#9CCDAB;background:#EAF6EE}
+.tag.en{color:#1F6B3A;border-color:#9CCDAB;background:#EAF6EE}.cond-tags .tag.en{white-space:normal}
 .kind.en{border-color:#9CCDAB;background:#EAF6EE;color:#1F6B3A}
 .tag.enoff{color:#B3261E;border-color:#E6B2AD;background:#fff}
 .tag.dash{border-style:dashed;background:transparent}

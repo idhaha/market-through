@@ -56,7 +56,7 @@ function createShortStopLossAccounts(accounts, { base = '/api/short-stoploss', n
         const acctOf = id => { const a = byId.get(String(id || '')) || (accounts.length === 1 ? accounts[0] : null); if (!a) throw Object.assign(Error('계좌를 고르세요'), { status: 400 }); return a; };
         app.post(base + '/watches', guard, (req, res) => send(res, () => req.body?.entry ? one(acctOf(req.body.acct).id + SEP + 'new', svc => svc.create({ ...req.body })) : one(req.body?.lotKey, (svc, lotKey) => svc.create({ ...req.body, lotKey }))));
         // 진입 박스: 종목 시세 미리보기 · 종목명 자동완성(2026-12-05). 주문창은 창 토큰으로 부르므로 이 경로 아래에 둔다
-        app.get(base + '/entry-quote', guard, (req, res) => send(res, () => (byId.get(String(req.query.acct || '')) || accounts[0]).svc.entryQuote(req.query.code))); // 시세는 계좌와 상관없어 계좌를 안 골라도 첫 계좌로 읽는다
+        app.get(base + '/entry-quote', guard, (req, res) => send(res, () => (byId.get(String(req.query.acct || '')) || accounts[0]).svc.entryQuote(req.query.code, req.query.cmp))); // 시세는 계좌와 상관없어 계좌를 안 골라도 첫 계좌로 읽는다
         app.get(base + '/stock-search', guard, (req, res) => send(res, async () => ({ stocks: searchStocks ? (await searchStocks(String(req.query.q || ''))).slice(0, 8) : [] })));
         app.put(base + '/watches/:id', guard, (req, res) => send(res, () => one(req.params.id, (svc, id) => svc.update(id, req.body || {}))));
         app.post(base + '/watches/:id/enabled', guard, (req, res) => send(res, () => one(req.params.id, (svc, id) => svc.setEnabled(id, !!req.body?.enabled))));

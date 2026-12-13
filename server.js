@@ -472,12 +472,14 @@ const shortStopLossOn = () => /^(on|true|1)$/i.test(String(process.env.SHORT_STO
 // 현물 StopLoss(2026-11-29, 주문창 현물 탭): 같은 엔진(side 'spot')으로 현금 · 융자 보유분 매도. 자동 주문은 SPOT_STOPLOSS=on인 서버에서만(대주와 따로).
 // 실시간은 대주와 같은 연결에 다른 그룹(기본 계좌 5, 추가 계좌 3)으로 체결(0B)을 등록하고, 주문체결(00)은 대주와 같은 그룹을 함께 쓴다.
 const spotStopLossOn = () => /^(on|true|1)$/i.test(String(process.env.SPOT_STOPLOSS || '').trim());
+// 진입의 실시간 이평 일봉(2026-12-13): 기본 앱키로 읽는 저장분 조회라, STOPLOSS_ACCOUNTS로 main을 뺀 시험 서버에서는 부르지 않는다(기본 앱키 토큰 발급이 오라클 토큰을 끊는다).
+const entryDayMa = q => { const only = String(process.env.STOPLOSS_ACCOUNTS || '').split(',').map(s => s.trim()).filter(Boolean); return only.length && !only.includes('main') ? Promise.reject(Error('main 계좌를 뺀 시험 서버라 일봉을 조회하지 않습니다')) : dayMaService.query(q); };
 // 조건 진입(2026-12-05): 매수 주문(kt10000)은 자동 청산 스위치(SPOT_STOPLOSS)와 따로 ENTRY_ORDER=on인 서버에서만 낸다. 기본 꺼짐(오라클 포함) — 실계좌 시험 전에는 켜지 않는다.
 const entryOrderOn = () => /^(on|true|1)$/i.test(String(process.env.ENTRY_ORDER || '').trim());
 const spotStopLossAccounts = [{ id: 'main', svc: require('./short-stoploss-service').createShortStopLoss({
     side: 'spot', directory: path.join(__dirname, 'data', 'spot-stoploss'), http: axios, isEtf: stockIsEtf,
     getToken: () => getAccessToken((process.env.KIWOOM_APPKEY || '').trim(), (process.env.KIWOOM_SECRETKEY || '').trim()),
-    rejectToken: () => rejectMainKiwoomToken(), enabled: spotStopLossOn, entryEnabled: entryOrderOn, openDate: date => tradingSession.openDate(date), log: fileLog,
+    rejectToken: () => rejectMainKiwoomToken(), enabled: spotStopLossOn, entryEnabled: entryOrderOn, openDate: date => tradingSession.openDate(date), log: fileLog, dayMa: entryDayMa,
     realtime: viMonitorService.sharedRealtime, rtGroups: { quote: '5', account: '4' }
 }) }];
 for (const suffix of ['28']) {
@@ -494,7 +496,7 @@ for (const suffix of ['28']) {
     }) });
     spotStopLossAccounts.push({ id: suffix, svc: require('./short-stoploss-service').createShortStopLoss({
         side: 'spot', directory: path.join(__dirname, 'data', 'spot-stoploss-' + suffix), http: axios, isEtf: stockIsEtf, getToken: token.get, rejectToken: token.reject,
-        enabled: spotStopLossOn, entryEnabled: entryOrderOn, openDate: date => tradingSession.openDate(date), log: fileLog,
+        enabled: spotStopLossOn, entryEnabled: entryOrderOn, openDate: date => tradingSession.openDate(date), log: fileLog, dayMa: entryDayMa,
         realtime, rtGroups: { quote: '3', account: '2' }
     }) });
 }
