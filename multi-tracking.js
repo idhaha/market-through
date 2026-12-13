@@ -14,7 +14,7 @@ const RANK_ROWS = 20, MAX_CODES = 20, OPEN = 480, CLOSE = 1200;
 const CODE = /^[0-9A-Za-z]{6}$/, DAY = /^\d{4}-\d{2}-\d{2}$/;
 // 화면 설정(2026-12-09): 메인 화면 설정 파일(user_settings)의 multiTracking 칸에 저장해 어느 PC에서 열어도 같다. 아래 이름과 값만 받는다.
 const SETTINGS = { tab: /^(rank|reg)$/, rankview: /^(all|turnover|views)$/, cols: /^[0-9]{1,2}$/, height: /^[0-9]{3}$/, range: /^(30|50|100|auto)$/,
-    strong: /^((ge|le)[0-9]{2,3})?$/, trend: /^(all|up|down)$/, step: /^([1-9]|[12][0-9]|30)$/, method: /^(A|B)$/, gap: /^([1-9]|[1-5][0-9]|60)$/, angles: /^(0|[1-5]?5|[1-6]0)$/, anglep: /^(0|[1-5]?5|[1-6]0)$/, mas: /^([2-9]|1[0-9]|20)$/, map: /^([2-9]|1[0-9]|20)$/, bars: /^([1-9]|[1-4][0-9]|50)$/, hits: /^([1-9]|[1-4][0-9]|50)$/, unit: /^(qty|amt)$/, pins: /^([0-9A-Za-z]{6}(,[0-9A-Za-z]{6}){0,99})?$/, topmost: /^(true|false)$/, anyday: /^(true|false)$/, 'theme-colors': /^[{][^]{0,4000}[}]$/ };
+    strong: /^((ge|le)[0-9]{2,3})?$/, trend: /^(all|up|down)$/, step: /^([1-9]|[12][0-9]|30)$/, method: /^(A|B|C)$/, gap: /^([1-9]|[1-5][0-9]|60)$/, rates: /^(0|0\.[0-9]{1,2}|[1-4](\.[0-9]{1,2})?)$/, ratep: /^(0|0\.[0-9]{1,2}|[1-4](\.[0-9]{1,2})?)$/, angles: /^(0|[1-5]?5|[1-6]0)$/, anglep: /^(0|[1-5]?5|[1-6]0)$/, mas: /^([2-9]|1[0-9]|20)$/, map: /^([2-9]|1[0-9]|20)$/, bars: /^([1-9]|[1-4][0-9]|50)$/, hits: /^([1-9]|[1-4][0-9]|50)$/, unit: /^(qty|amt)$/, pins: /^([0-9A-Za-z]{6}(,[0-9A-Za-z]{6}){0,99})?$/, topmost: /^(true|false)$/, anyday: /^(true|false)$/, 'theme-colors': /^[{][^]{0,4000}[}]$/ };
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
 const kstDay = t => new Date(t + 9 * 3600000).toISOString().slice(0, 10);
 const kstMinute = t => { const d = new Date(t + 9 * 3600000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
@@ -152,21 +152,53 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
     }
     const strengthPairs = rows => rows.filter(point => Number.isFinite(point.value)).map(point => [point.minute, point.value]);
     const programPairs = rows => rows.filter(row => row[3]).map(row => [row[0], row[3]]);
-    async function pastSteps(kind, code, day) {
+    // 축 높이(2026-12-13, C 방식): 화면 세로축이 담는 값의 범위. 체결강도는 값 + 100, 수급은 프로그램 · 외국인 · 기관 + 0(수량).
+    // 마감 축 대비 '그 시각까지의 축' 비율(10분 간격)도 함께 남겨, 장중에 오늘 축이 얼마나 더 자랄지(g)를 지난날에서 읽는다.
+    const BUCKET = 10, BUCKETS = (CLOSE - OPEN) / BUCKET + 1;
+    function axisOf(kind, rows) { // rows: 체결강도 [[분, 값]] · 수급 [[분, 외국인, 기관, 프로그램]]
+        const points = kind === 's' ? rows.map(row => [row[0], [row[1]]]) : rows.map(row => [row[0], row.slice(1)]);
+        let lo = kind === 's' ? 100 : 0, hi = lo, next = 0;
+        const reach = new Array(BUCKETS).fill(null);
+        for (const [minute, values] of points.sort((a, b) => a[0] - b[0])) {
+            while (next < BUCKETS && OPEN + next * BUCKET < minute) { reach[next] = hi - lo; next++; }
+            for (const value of values) if (Number.isFinite(value) && value !== 0) { if (value < lo) lo = value; if (value > hi) hi = value; }
+        }
+        while (next < BUCKETS) { reach[next] = hi - lo; next++; }
+        const span = hi - lo;
+        return span > 0 ? { span, pre: reach.map(value => value / span) } : null;
+    }
+    const median = values => { const sorted = [...values].sort((a, b) => a - b); return sorted[sorted.length >> 1]; };
+    async function pastDays(kind, code, day) {
         const today = kstDay(now());
-        if (stepCacheDay !== today) { stepCache.clear(); stepCacheDay = today; }
+        if (stepCacheDay !== today) { stepCache.clear(); curveCache.clear(); stepCacheDay = today; }
         const days = safe(() => kind === 's' ? strength.listDays(code) : supplyDays(code)).filter(item => item < day).sort().slice(-CELL_DAYS);
         const all = [];
         for (const past of days) {
             const key = `${kind}|${code}|${past}`;
-            let found = stepCache.get(key);
-            if (!found) {
-                found = steps(kind === 's' ? strengthPairs(strengthRows(code, past)) : programPairs(await supplyRows(code, past)));
-                if (found.length) stepCache.set(key, found);
+            let entry = stepCache.get(key);
+            if (!entry) {
+                const rows = kind === 's' ? strengthRows(code, past) : await supplyRows(code, past);
+                entry = { steps: steps(kind === 's' ? strengthPairs(rows) : programPairs(rows)), axis: axisOf(kind, kind === 's' ? strengthPairs(rows) : rows) };
+                if (entry.steps.length || entry.axis) stepCache.set(key, entry);
             }
-            all.push(...found);
+            all.push(entry);
         }
         return all;
+    }
+    const pastSteps = async (kind, code, day) => (await pastDays(kind, code, day)).flatMap(entry => entry.steps);
+    // 장중 오늘 축 추정용 g(시각): 등록 종목들의 지난 날(종목마다 최근 4일)에서 '그 시각까지의 축 ÷ 마감 축'의 중앙값. 5개 미만이면 없음.
+    const curveCache = new Map();
+    async function curveOf(kind, day) {
+        const key = kind + '|' + day;
+        if (curveCache.has(key)) return curveCache.get(key);
+        const samples = Array.from({ length: BUCKETS }, () => []);
+        for (const stock of supply.store.config().stocks) {
+            for (const entry of (await pastDays(kind, stock.code, day)).slice(-4)) if (entry.axis) entry.axis.pre.forEach((value, k) => samples[k].push(value));
+            await new Promise(resolve => setImmediate(resolve));
+        }
+        const curve = samples[0].length >= 5 ? samples.map(list => Math.round(median(list) * 1000) / 1000) : null;
+        curveCache.set(key, curve);
+        return curve;
     }
     function cellOf(values) {
         if (values.length < CELL_MIN) return null;
@@ -179,12 +211,16 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         const candles = day < today ? candleRows(code, day) : [];
         const line = strong.filter(point => point.price != null).map(point => [point.minute, point.price]);
         const supplied = await supplyRows(code, day);
+        const pastS = await pastDays('s', code, day), pastP = await pastDays('p', code, day);
         const cell = {
-            s: cellOf([...await pastSteps('s', code, day), ...steps(strengthPairs(strong))]),
-            p: cellOf([...await pastSteps('p', code, day), ...steps(programPairs(supplied))])
+            s: cellOf([...pastS.flatMap(entry => entry.steps), ...steps(strengthPairs(strong))]),
+            p: cellOf([...pastP.flatMap(entry => entry.steps), ...steps(programPairs(supplied))])
         };
+        // 지난 날들의 마감 축 높이 중앙값(C 방식이 장중 오늘 축을 추정할 때 섞는다)
+        const spans = entries => { const list = entries.filter(entry => entry.axis).map(entry => entry.axis.span); return list.length ? median(list) : null; };
+        const axis = { s: spans(pastS), p: spans(pastP) };
         return {
-            cell,
+            cell, axis,
             price: candles.length ? { type: 'candle', rows: candles.filter(from) } : { type: 'line', rows: line.filter(from) },
             strength: strong.filter(point => Number.isFinite(point.value)).map(point => [point.minute, point.value]).filter(from),
             supply: supplied.filter(from)
@@ -200,7 +236,9 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
             stocks[code] = await stockDay(code, day, since);
             await new Promise(resolve => setImmediate(resolve)); // 파일 읽기가 이어져도 다른 요청 · 주문 감시가 밀리지 않게
         }
-        return { success: true, date: day, since, stocks };
+        // 오늘을 볼 때만 장중 축 성장 곡선이 필요하다(지난 날은 그날 마감 축을 그대로 쓴다)
+        const curve = day === kstDay(now()) ? { s: await curveOf('s', day), p: await curveOf('p', day) } : null;
+        return { success: true, date: day, since, stocks, curve };
     }
     // ---- 테마 · 순서 변경(종목 구성은 그대로)
     async function arrange(body = {}) {

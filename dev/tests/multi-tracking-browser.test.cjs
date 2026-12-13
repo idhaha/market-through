@@ -293,6 +293,16 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         const unitBox = await placeOf('#unit'), filterBox = await placeOf('#filter');
         assert.ok(unitBox.x > filterBox.x + filterBox.width && unitBox.x + unitBox.width < colsBox.x, '수급 단위는 종목 찾기 바로 오른쪽(열 선택 앞)');
         assert.ok((await page.locator('.legend').textContent()).includes('지난날 캔들'), '범례는 첫째 줄');
+        // 안내 i(2026-12-13): 제목 바로 오른쪽에 있고, 누르면 받는 자료 · 규칙 표가 열린다. 증권사 TR 이름이 들어 있다
+        const infoBox = await placeOf('.mt-info-button'), titleBox = await placeOf('header h1');
+        assert.ok(infoBox.x >= titleBox.x + titleBox.width - 1 && Math.abs(infoBox.y - titleBox.y) < 20, '안내 i는 제목 바로 오른쪽');
+        await page.click('.mt-info-button');
+        const guideView = await page.evaluate(() => { const d = document.getElementById('multiTrackingGuide'); return { open: d.open, titles: [...d.querySelectorAll('.data-collection-category > h3')].map(h => h.textContent), text: d.textContent }; });
+        assert.equal(guideView.open, true, 'i를 누르면 안내가 열린다');
+        assert.deepEqual(guideView.titles, ['받는 자료', '화면 보는 법', '추세 필터와 점의 규칙', '알려진 한계 (2026-12-13)']);
+        ['ka10095', 'H0UNPGM0', 'kiwoom-strength-live', 'kis-supply', '"과거" 체크', 'y번째 봉'].forEach(word => assert.ok(guideView.text.includes(word), '안내에 ' + word));
+        await page.click('.mt-guide-close');
+        assert.equal(await page.evaluate(() => document.getElementById('multiTrackingGuide').open), false, '닫기');
         // 가장 많이 나온 상태(순위 탭)에서도 한 줄. 175% 배율 PC 전체 화면(1646)과 기본 창(1250)
         for (const width of [1646, 1500, 1250]) {
             await page.setViewportSize({ width, height: 900 });
@@ -700,11 +710,29 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.selectOption('#trend', 'down'); await page.selectOption('#angleS', '15'); await page.selectOption('#angleP', '0');
         await page.waitForFunction(() => !!document.querySelector('.tile[data-code="100011"]') && !document.querySelector('.tile[data-code="100010"]'));
         assert.deepEqual([await page.locator('#angleS option:checked').textContent(), await page.locator('#angleP option:checked').textContent(), await page.locator('#angleWord').textContent()], ['−15°', '0°', '이하'], '동반 하락은 −각도 이하');
+        // C 방식(2026-12-13): 0은 '조금이라도 오름'이라 B 0°와 같은 종목이 남는다. 값을 키우면 줄고, 하락 설명이 바뀐다
+        await page.selectOption('#trend', 'up'); await page.selectOption('#method', 'B'); await page.selectOption('#angleS', '0'); await page.selectOption('#angleP', '0');
+        await page.waitForTimeout(300);
+        const anyRise = (await trendTileCodes()).sort();
+        await page.selectOption('#method', 'C'); await page.selectOption('#rateS', '0'); await page.selectOption('#rateP', '0'); await page.waitForTimeout(300);
+        const anyRiseC = (await trendTileCodes()).sort();
+        // B는 지난날 1분 변화가 20개 미만이면(세로 1칸 없음) 판정하지 않지만 C는 그날 축만 있으면 판정한다. 그래서 B 0°의 종목은 C 0%에도 모두 있다
+        assert.ok(anyRise.every(code => anyRiseC.includes(code)) && anyRiseC.length > anyRise.length, 'C 0% ⊇ B 0°: ' + anyRise + ' / ' + anyRiseC);
+        assert.equal(await page.isVisible('#rateS'), true); assert.equal(await page.isVisible('#angleS'), false, 'C에는 각도 칸이 없다');
+        assert.equal(await page.locator('#rateS option.rec').textContent(), '0.25%', '처음 값은 굵게');
+        assert.equal(await page.locator('#rateP option.rec').textContent(), '0.4%');
+        await page.selectOption('#rateS', '2'); await page.selectOption('#rateP', '2'); await page.waitForTimeout(300);
+        assert.ok((await trendTileCodes()).length <= anyRiseC.length, '기준을 키우면 늘지 않는다');
+        await page.selectOption('#trend', 'down'); await page.waitForTimeout(200);
+        assert.equal(await page.locator('#rateWord').textContent(), '이하'); assert.equal(await page.locator('#rateS option[value="0.25"]').textContent(), '−0.25%');
+        await page.selectOption('#trend', 'down'); await page.selectOption('#method', 'B'); await page.selectOption('#angleS', '15'); await page.selectOption('#angleP', '0');
+        await page.waitForTimeout(300);
         await page.selectOption('#step', '12');
         for (const width of [1646, 1250]) {
             await page.setViewportSize({ width, height: 900 });
-            for (const method of ['A', 'B']) {
+            for (const method of ['A', 'C', 'B']) {
                 await page.selectOption('#method', method);
+                assert.equal(await page.isVisible('#trendWord'), true, width + 'px 동반 하락 앞의 "추세" 글자'); // 2026-12-13 좁은 창에서 숨겼다가 되살림
                 assert.ok(await page.evaluate(() => { const row = document.querySelector('header .row.ctl'); const middles = [...row.children].filter(el => el.offsetWidth).map(el => el.offsetTop + el.offsetHeight / 2); return Math.max(...middles) - Math.min(...middles) <= 4; }), width + 'px ' + method + ' 방식: 둘째 줄은 한 줄');
             }
         }

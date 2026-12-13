@@ -124,7 +124,7 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
         assert.deepEqual(today['005930'].supply.find(r => r[0] === 575).slice(1), [200, 0, 40]);
         assert.deepEqual(today['005930'].supply.find(r => r[0] === 610).slice(1), [300, -70, 60]);
         assert.ok(today['005930'].supply.every(r => r[0] < 630), '지금 분은 아직 보이지 않음');
-        for (const code of ['000660', '123456']) assert.deepEqual(today[code], { cell: { s: null, p: null }, price: { type: 'line', rows: [] }, strength: [], supply: [] });
+        for (const code of ['000660', '123456']) assert.deepEqual(today[code], { cell: { s: null, p: null }, axis: { s: null, p: null }, price: { type: 'line', rows: [] }, strength: [], supply: [] });
         // 바뀐 분만
         const part = (await get('/api/multi-tracking/data?date=2026-12-08&codes=005930&since=600')).stocks['005930'];
         assert.deepEqual(part.price.rows, [[629, 70300]]); assert.ok(part.supply.every(r => r[0] >= 600));
@@ -198,9 +198,10 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
         const afterMain = JSON.parse(fs.readFileSync(userSettings, 'utf8'));
         assert.deepEqual([afterMain.tabs, afterMain.multiTracking], [[2], kept], '메인 화면 저장 뒤에도 남는다');
         assert.equal((await saveSettings({ trend: 'up', mas: '3', map: '20', bars: '5', hits: '3' })).status, 200, '추세 설정은 저장된다');
+        assert.equal((await saveSettings({ method: 'C', rates: '0.25', ratep: '0.4' })).status, 200, 'C 방식 설정은 저장된다');
         assert.equal((await saveSettings({ pins: '100010,100011' })).status, 200, '핀 목록은 저장된다');
         assert.equal((await saveSettings({ pins: '' })).status, 200, '핀을 모두 풀면 빈 값');
-        for (const bad of [{ trend: 'sideways' }, { mas: '1' }, { mas: '21' }, { map: '' }, { bars: '51' }, { hits: '0' }, { unit: 'won' }, { method: 'C' }, { gap: '0' }, { gap: '61' }, { step: '0' }, { step: '31' }, { angles: '12' }, { anglep: '65' }, { angle: '15' }, { pins: 'abc' }, { pins: '100010,' }])
+        for (const bad of [{ trend: 'sideways' }, { mas: '1' }, { mas: '21' }, { map: '' }, { bars: '51' }, { hits: '0' }, { unit: 'won' }, { method: 'D' }, { rates: '5' }, { ratep: '-1' }, { rates: '0.123' }, { gap: '0' }, { gap: '61' }, { step: '0' }, { step: '31' }, { angles: '12' }, { anglep: '65' }, { angle: '15' }, { pins: 'abc' }, { pins: '100010,' }])
             assert.equal((await saveSettings(bad)).status, 400, JSON.stringify(bad));
 
         // ---- 이평선 재료: 저장된 일봉만, 필요한 날까지 없으면 503
@@ -233,6 +234,12 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
         assert.equal(strength._states.size, 0);
         assert.deepEqual(strength.stored('../etc', '2026-12-08'), []);
         assert.deepEqual(brokerCalls, [], '증권사를 부르지 않는다');
+        // ---- C 방식(2026-12-13): 지난 날 마감 축 높이(중앙값)와 장중 성장 곡선. 체결강도는 값 + 100, 수급은 세 선 + 0(수량)
+        assert.deepEqual(today['005930'].axis, { s: 15, p: 150 }, '12-07 체결강도 95~110(15) · 수급 -50~100(150), 12-04 체결강도 100~105(5) → 큰 쪽 중앙값');
+        assert.deepEqual(today['000660'].axis, { s: null, p: null }, '지난 자료가 없으면 없음');
+        const todayBody = await get('/api/multi-tracking/data?date=2026-12-08&codes=005930');
+        assert.deepEqual(todayBody.curve, { s: null, p: null }, '지난날 표본이 5개 미만이면 곡선은 없다');
+        assert.equal((await get('/api/multi-tracking/data?date=2026-12-07&codes=005930')).curve, null, '지난 날을 볼 때는 곡선이 필요 없다');
         console.log('multi-tracking: 모든 확인 통과');
     } finally { server.close(); kis.stop(); strength.stop(); fs.rmSync(root, { recursive: true, force: true }); }
 })().catch(error => { console.error(error); process.exit(1); });
@@ -259,4 +266,37 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
     assert.equal(slopeOf(rising, row => row[1], 1, 5, 0, 5, 3, 2, 1, three), true);
     assert.deepEqual(three, [15], '20 · 15 · 10 모두 맞으면 시간순 2번째 15');
     console.log('multi-tracking: 시작 간격 시계 기준 확인 통과');
+}
+
+// ---- C 방식(2026-12-13): 값 범위 대비 기울기와 장중 축 추정
+{
+    const source = fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'multi-tracking.js'), 'utf8').replace(/\r/g, '');
+    const take = name => source.match(new RegExp('\\n    function ' + name + '\\([\\s\\S]*?\\n    }\\n'))[0];
+    const make = curve => new Function('days', 'overview', 'curve', 'OPEN', take('checkAt') + take('passed') + take('slopeAxis') + take('growth') + take('axisSpan') + 'return { slopeAxis, axisSpan };')(['d'], { live: false }, curve, 480);
+    const { slopeAxis, axisSpan } = make(null);
+    const rising = Array.from({ length: 21 }, (_, i) => [i, i]); // 분당 1 상승
+    // 축 높이 100이면 분당 1%
+    assert.equal(slopeAxis(rising, row => row[1], 100, 5, 0.5, 1, 1, 1, 1), true, '1%/분 ≥ 0.5');
+    assert.equal(slopeAxis(rising, row => row[1], 100, 5, 2, 1, 1, 1, 1), false, '1%/분 < 2');
+    assert.equal(slopeAxis(rising, row => row[1], 100, 5, 0, 1, 1, 1, 1), true, '0이면 조금이라도 오름');
+    assert.equal(slopeAxis(rising, row => row[1], 100, 5, 0.5, 1, 1, 1, -1), false, '하락 조건에 상승은 아니다');
+    assert.equal(slopeAxis(rising, row => row[1], 1000, 5, 0.5, 1, 1, 1, 1), false, '축이 10배 크면 분당 0.1%(같은 움직임도 평평하게 보인다)');
+    const marks = [];
+    assert.equal(slopeAxis(rising, row => row[1], 100, 5, 0.5, 5, 3, 2, 1, marks), true);
+    assert.deepEqual(marks, [15], '확인 20 · 15 · 10 모두 맞으면 시간순 2번째 15');
+    assert.equal(slopeAxis(rising, row => row[1], null, 5, 0.5, 1, 1, 1, 1), false, '축 높이를 모르면 판정하지 않는다');
+    // 축 높이: 체결강도는 값 + 100, 수급은 프로그램 · 외국인 · 기관 + 0(0은 빈 값)
+    assert.equal(axisSpan({ strength: [[500, 90], [510, 120]] }, 's', false), 30);
+    assert.equal(axisSpan({ strength: [[500, 130], [510, 120]] }, 's', false), 30, '100이 아래 끝');
+    assert.equal(axisSpan({ strength: [], supply: [[500, 10, -20, 5], [510, 0, 0, 8]] }, 'p', false), 30);
+    assert.equal(axisSpan({ strength: [] }, 's', false), null, '값이 없으면 없음');
+    // 장중 추정: 그 시각까지 축이 마감 축의 g만큼이면 (지난 폭이 있을 때) 현재 + (1 − g) × 지난 폭, 없으면 현재 ÷ g(g는 0.2 아래로 내리지 않는다)
+    const curve = { s: Array.from({ length: 73 }, (_, k) => k === 3 ? 0.5 : k === 4 ? 0.1 : 1), p: null };
+    const grown = make(curve).axisSpan, part = { strength: [[500, 90], [510, 120]], axis: { s: 40, p: null } };
+    assert.equal(grown(part, 's', true), 30 + 0.5 * 40, '510분은 g = 0.5');
+    assert.equal(grown({ strength: part.strength }, 's', true), 60, '지난 폭이 없으면 30 ÷ 0.5');
+    assert.equal(grown({ strength: [[500, 90], [520, 120]] }, 's', true), 150, 'g = 0.1은 0.2로 막는다');
+    assert.equal(grown(part, 's', false), 30, '마감 뒤 · 지난날은 그날 축 그대로');
+    assert.equal(grown({ strength: [[500, 90], [510, 120]], supply: [] }, 'p', true), null, '자료 없음');
+    console.log('multi-tracking: C 방식 확인 통과');
 }

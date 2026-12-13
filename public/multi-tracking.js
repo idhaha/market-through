@@ -36,7 +36,7 @@
     const timeOf = (day, minute) => Date.parse(day + 'T' + hhmm(minute) + ':00+09:00');
 
     // ---- 설정 기억(2026-12-09): 서버의 설정 파일에 저장해 어느 PC에서 열어도 같다. 이 PC의 localStorage는 서버를 읽기 전의 임시값이다.
-    const PREFS = ['tab', 'rankview', 'cols', 'height', 'range', 'strong', 'trend', 'method', 'mas', 'map', 'gap', 'angles', 'anglep', 'step', 'bars', 'hits', 'unit', 'pins', 'anyday', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
+    const PREFS = ['tab', 'rankview', 'cols', 'height', 'range', 'strong', 'trend', 'method', 'mas', 'map', 'gap', 'angles', 'anglep', 'rates', 'ratep', 'step', 'bars', 'hits', 'unit', 'pins', 'anyday', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
     let unsent = null;
     // 핀(2026-12-09): 핀을 누른 종목은 체결강도 범위 · 추세 필터에 걸려도 늘 보인다. 찾기는 핀 종목에도 적용한다. 코드를 쉼표로 이어 저장한다.
     let pins = new Set();
@@ -92,6 +92,7 @@
     const positionAt = f => { const [from, to] = viewRange(); return from + f * (to - from); };
     const pointAt = u => { let i = 0; while (i < days.length - 1 && u >= dayStart(i + 1)) i++; return { i, m: OPEN + Math.round(Math.max(0, Math.min(dayWidth(i), u - dayStart(i)))) }; };
     const dataOf = (code, day) => cache.get(day)?.get(code) || null;
+    let curve = null; // 장중 오늘 축이 마감까지 얼마나 더 자라는지(서버가 지난날에서 읽음, C 방식)
     const say = text => { const box = $('message'); box.textContent = text || ''; box.hidden = !text; };
     const toast = text => { const box = $('toast'); box.textContent = text; box.style.display = 'block'; clearTimeout(box.timer); box.timer = setTimeout(() => box.style.display = 'none', 2500); };
     const kstNow = () => new Date(Date.now() + 9 * 3600000);
@@ -177,7 +178,7 @@
         const join = (before, after) => [...(before || []).filter(row => row[0] < since), ...after];
         cache.get(day).set(code, old ? {
             price: old.price.type === part.price.type ? { type: part.price.type, rows: join(old.price.rows, part.price.rows) } : part.price,
-            strength: join(old.strength, part.strength), supply: join(old.supply, part.supply), cell: part.cell
+            strength: join(old.strength, part.strength), supply: join(old.supply, part.supply), cell: part.cell, axis: part.axis
         } : part);
     }
     async function fetchCodes(day, codes, since) {
@@ -185,6 +186,7 @@
             const part = codes.slice(i, i + BATCH);
             const body = await request('/api/multi-tracking/data?' + new URLSearchParams({ date: day, codes: part.join(','), since: String(since) }));
             for (const [code, value] of Object.entries(body.stocks)) merge(code, day, value, since);
+            if (body.curve) curve = body.curve;
         }
     }
     // recheck: 탭 전환 · 창을 다시 볼 때. 지난날인데 아직 선으로 남은 종목(캔들이 저장되기 전에 읽음)을 다시 읽는다.
@@ -504,6 +506,43 @@
         }
         return passed(count >= hits, found, hits, marks);
     }
+    // C 방식(2026-12-13): 값 범위 대비 기울기. 세로 1칸 대신 그 선이 놓인 화면 세로축의 값 범위(축 높이)를 쓴다.
+    // 기울기 = (측정 길이 동안 변한 값 ÷ 분) ÷ 축 높이 × 100(%/분). 창 크기 · 높이 · 열 수 · 축 선택과 무관하다(값 범위로 잰다).
+    // 축 높이: 체결강도는 값 + 100, 수급은 프로그램 · 외국인 · 기관 + 0(수량). 장중에는 오늘 축이 더 자랄 것을 지난날 곡선 g로 추정해 섞는다.
+    function slopeAxis(rows, pick, span, gap, rate, step, bars, hits, dir, marks, until) {
+        const kept = rows.filter(row => Number.isFinite(pick(row)) && (until == null || row[0] <= until)), last = kept.length - 1;
+        if (last < 0 || !(span > 0)) return false;
+        if (until == null && days.at(-1) === overview?.today && overview.live && overview.minute - kept[last][0] > 10) return false;
+        let count = 0; const found = [];
+        for (let j = 0, at = last; j < bars; j++) {
+            at = checkAt(kept, at, kept[last][0] - j * step);
+            if (at <= 0) break;
+            const limit = kept[at][0] - gap;
+            let from = at - 1;
+            while (from >= 0 && kept[from][0] > limit) from--;
+            if (from < 0) continue;
+            const percent = (pick(kept[at]) - pick(kept[from])) / (kept[at][0] - kept[from][0]) / span * 100 * dir;
+            if (rate ? percent >= rate : percent > 0) { count++; found.push(kept[at][0]); }
+        }
+        return passed(count >= hits, found, hits, marks);
+    }
+    function growth(kind, minute) {
+        const list = curve?.[kind];
+        if (!list) return 1;
+        const value = list[Math.max(0, Math.min(list.length - 1, Math.floor((minute - OPEN) / 10)))];
+        return value > 0 ? Math.min(1, value) : 1;
+    }
+    function axisSpan(part, kind, live) {
+        let lo = kind === 's' ? 100 : 0, hi = lo, last = 0;
+        const take = (value, minute) => { if (Number.isFinite(value) && value !== 0) { if (value < lo) lo = value; if (value > hi) hi = value; if (minute > last) last = minute; } };
+        if (kind === 's') for (const row of part.strength) take(row[1], row[0]);
+        else for (const row of part.supply || []) for (const k of [1, 2, 3]) take(row[k], row[0]);
+        const sofar = hi - lo;
+        if (!(sofar > 0)) return null;
+        if (!live) return sofar;
+        const g = growth(kind, last), past = part.axis?.[kind];
+        return past ? sofar + (1 - g) * past : sofar / Math.max(g, 0.2);
+    }
     // 조건을 만족한 시점(2026-12-12): 'x봉 중 y회'에서 인정된 봉의 분을 체결강도 · 프로그램별로 모아 준다. 둘 다 통과해야 값이 있고 아니면 null.
     const hitCache = new WeakMap(); // 지난 시점까지 계산은 무거워서 자료와 설정이 같으면 다시 하지 않는다
     function trendHits(code, past, day = days.at(-1)) {
@@ -512,11 +551,15 @@
         const part = dataOf(code, day);
         if (!part) return null;
         const isLast = day === days.at(-1); // 더 불러온 지난날은 마지막 값이 묵었는지 보지 않는다
-        const cacheKey = past && [mode, $('method').value, $('bars').value, $('hits').value, $('step').value, $('gap').value, $('angleS').value, $('angleP').value, $('maS').value, $('maP').value, part.strength.length, part.strength.at(-1)?.[0], part.supply?.length, part.supply?.at(-1)?.[0], part.cell?.s, part.cell?.p, isLast ? overview?.minute : '', isLast && overview?.live].join('|');
+        const cacheKey = past && [mode, $('method').value, $('bars').value, $('hits').value, $('step').value, $('gap').value, $('angleS').value, $('angleP').value, $('rateS').value, $('rateP').value, $('maS').value, $('maP').value, JSON.stringify(part.axis), curve && curve.s?.[20], curve && curve.p?.[20], part.strength.length, part.strength.at(-1)?.[0], part.supply?.length, part.supply?.at(-1)?.[0], part.cell?.s, part.cell?.p, isLast ? overview?.minute : '', isLast && overview?.live].join('|');
         if (past && hitCache.get(part)?.key === cacheKey) return hitCache.get(part).value;
         const bars = +$('bars').value, hits = +$('hits').value, dir = mode === 'up' ? 1 : -1;
         const step = +$('step').value, gap = +$('gap').value, program = row => row[3] || NaN; // 0은 화면처럼 빈 값
-        const run = (s, p, until) => $('method').value === 'B'
+        const live = isLast && day === overview?.today && !!overview?.live; // 장중의 오늘만 축을 추정한다
+        const spans = $('method').value === 'C' ? { s: axisSpan(part, 's', live), p: axisSpan(part, 'p', live) } : null;
+        const run = (s, p, until) => $('method').value === 'C'
+            ? slopeAxis(part.strength, row => row[1], spans.s, gap, +$('rateS').value, step, bars, hits, dir, s, until) && slopeAxis(part.supply || [], program, spans.p, gap, +$('rateP').value, step, bars, hits, dir, p, until)
+            : $('method').value === 'B'
             ? slopeOf(part.strength, row => row[1], part.cell?.s, gap, +$('angleS').value, step, bars, hits, dir, s, until) && slopeOf(part.supply || [], program, part.cell?.p, gap, +$('angleP').value, step, bars, hits, dir, p, until)
             : trendOf(part.strength, row => row[1], +$('maS').value, step, bars, hits, dir, s, until) && trendOf(part.supply || [], row => row[3], +$('maP').value, step, bars, hits, dir, p, until);
         // 둘 다 통과한 시점만 점으로 남긴다(한 선만 통과한 시점의 점이 섞이지 않게 임시로 받았다가 옮긴다)
@@ -543,13 +586,16 @@
     }
     function syncTrend() {
         const mode = $('trend').value, on = mode !== 'all';
-        for (const id of ['anyDay', 'method', 'maS', 'maP', 'gap', 'angleS', 'angleP', 'step', 'bars', 'hits']) $(id).disabled = !on;
-        // 방식에 맞는 조건만 보인다. 동반 하락의 B는 '−각도 이하'.
-        const slope = $('method').value === 'B', down = mode === 'down';
-        document.querySelector('.trend .ma').hidden = slope;
-        document.querySelector('.trend .slope').hidden = !slope;
+        for (const id of ['anyDay', 'method', 'maS', 'maP', 'gap', 'angleS', 'angleP', 'rateS', 'rateP', 'step', 'bars', 'hits']) $(id).disabled = !on;
+        // 방식에 맞는 조건만 보인다. 동반 하락의 B는 '−각도 이하', C는 '−% 이하'.
+        const method = $('method').value, down = mode === 'down';
+        document.querySelector('.trend .ma').hidden = method !== 'A';
+        document.querySelector('.trend .slope').hidden = method === 'A';
+        document.querySelector('.trend .ang').hidden = method !== 'B';
+        document.querySelector('.trend .rate').hidden = method !== 'C';
         for (const id of ['angleS', 'angleP']) for (const option of $(id).options) option.textContent = (down && option.value !== '0' ? '−' : '') + option.value + '°';
-        $('angleWord').textContent = down ? '이하' : '이상';
+        for (const id of ['rateS', 'rateP']) for (const option of $(id).options) option.textContent = (down && option.value !== '0' ? '−' : '') + option.value + '%';
+        $('angleWord').textContent = $('rateWord').textContent = down ? '이하' : '이상';
         $('strong').disabled = on; $('strong').value = on ? '' : strongChoice;
     }
     const filtering = () => !!(filterWord() || $('strong').value || $('trend').value !== 'all'); // 일부만 보일 때는 순서 · 테마를 끌어 옮기지 않는다
@@ -821,7 +867,7 @@
     $('filter').addEventListener('input', paint);
     $('strong').addEventListener('change', () => { strongChoice = $('strong').value; remember('strong', strongChoice); hover = null; scrollTo(0, 0); paint(); });
     $('trend').addEventListener('change', () => { remember('trend', $('trend').value); syncTrend(); hover = null; scrollTo(0, 0); paint(); });
-    for (const id of ['method', 'maS', 'maP', 'gap', 'angleS', 'angleP', 'step', 'bars', 'hits']) $(id).addEventListener('change', () => { if (id === 'bars') limitHits(); remember(id.toLowerCase(), $(id).value); if (id === 'bars') remember('hits', $('hits').value); if (id === 'method') syncTrend(); hover = null; paint(); });
+    for (const id of ['method', 'maS', 'maP', 'gap', 'angleS', 'angleP', 'rateS', 'rateP', 'step', 'bars', 'hits']) $(id).addEventListener('change', () => { if (id === 'bars') limitHits(); remember(id.toLowerCase(), $(id).value); if (id === 'bars') remember('hits', $('hits').value); if (id === 'method') syncTrend(); hover = null; paint(); });
     $('anyDay').addEventListener('change', () => { remember('anyday', String($('anyDay').checked)); hover = null; scrollTo(0, 0); paint(); });
     const markView = () => document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('on', button.dataset.view === rankView));
     document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
@@ -855,7 +901,7 @@
         const saved = key => localStorage.getItem(PREF + key);
         tab = saved('tab') === 'rank' ? 'rank' : 'reg'; markTab();
         rankView = RANKS[saved('rankview')] ? saved('rankview') : 'all'; markView();
-        for (const [id, fallback] of [['height', '312'], ['range', '50'], ['strong', ''], ['trend', 'all'], ['method', 'B'], ['maS', '5'], ['maP', '5'], ['gap', '20'], ['angleS', '15'], ['angleP', '15'], ['step', '1'], ['bars', '3'], ['hits', '2'], ['unit', 'qty']]) {
+        for (const [id, fallback] of [['height', '312'], ['range', '50'], ['strong', ''], ['trend', 'all'], ['method', 'B'], ['maS', '5'], ['maP', '5'], ['gap', '20'], ['angleS', '15'], ['angleP', '15'], ['rateS', '0.25'], ['rateP', '0.4'], ['step', '1'], ['bars', '3'], ['hits', '2'], ['unit', 'qty']]) {
             const key = id.toLowerCase().replace('mas', 'mas').replace('map', 'map');
             $(id).value = [...$(id).options].some(option => option.value === saved(key)) ? saved(key) : fallback;
         }
