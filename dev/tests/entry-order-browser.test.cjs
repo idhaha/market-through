@@ -89,6 +89,18 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         await page.click('#enSearch'); await page.fill('#enSearch', '삼성SDI'); await page.keyboard.press('Enter'); await page.waitForFunction(() => window.__ssEntry().target?.open === 73000);
         const w1 = await page.evaluate(() => { const w = document.getElementById('enWarn'), f = document.getElementById('formCard').getBoundingClientRect(), b = w.getBoundingClientRect(), c = getComputedStyle(w); return { hidden: w.hidden, text: w.textContent, pos: c.position, bg: c.backgroundColor, color: c.color, left: b.right <= f.left, add: document.getElementById('addBtn').disabled }; });
         assert.equal(await page.inputValue('#enUntil'), '2026-12-08', '오늘 시가가 지났으면 유효기간 기본값은 다음 거래일(2026-12-08)'); assert.equal(w1.hidden, true, '다음 거래일이 기본이라 경고 없음'); await page.fill('#enUntil', '2026-12-07');
+        // 진입 유효 달력(2026-12-14): 시작 날짜 색은 주문 유효기간과 같고, 달력 버튼으로 고른다(휴장일은 직전 거래일로 · 고른 값은 자동 기본값이 덮지 않음)
+        const color = id => page.evaluate(i => getComputedStyle(document.getElementById(i)).color, id);
+        assert.equal(await color('enFrom'), await color('fromDay'), '시작 날짜 색');
+        assert.equal(await page.isVisible('#enCal'), false); await page.click('#enCalBtn'); assert.equal(await page.isVisible('#enCal'), true);
+        const calBox = await page.locator('#enCal').boundingBox(); assert.ok(calBox.y >= 0 && calBox.x >= 0 && calBox.y + calBox.height <= 880, '달력이 화면 안에 보임 ' + JSON.stringify(calBox));
+        assert.deepEqual(await page.evaluate(() => { const c = document.getElementById('enCal'), i = document.getElementById('enUntil').getBoundingClientRect(); return [c.getBoundingClientRect().top >= i.bottom, c.scrollWidth <= c.clientWidth]; }), [true, true], '달력은 날짜 칸 아래에 열리고 글자가 넘치지 않음');
+        await page.screenshot({ path: path.join(os.tmpdir(), 'entry-cal.png') });
+        const pickDay = d => page.locator('#enCal .grid button', { hasText: new RegExp('^' + d + '$') }).click();
+        await pickDay(12); assert.equal(await page.inputValue('#enUntil'), '2026-12-11', '토요일을 고르면 직전 거래일'); assert.equal(await page.isVisible('#enCal'), false); assert.match(await page.textContent('#enCalNote'), /휴장일/);
+        await page.waitForTimeout(1300); assert.equal(await page.inputValue('#enUntil'), '2026-12-11', '고른 값은 그대로');
+        await page.click('#enCalBtn'); await page.mouse.click(1000, 8); assert.equal(await page.isVisible('#enCal'), false, '밖을 누르면 닫힘');
+        await page.evaluate(() => { const u = document.getElementById('enUntil'); u.value = '2026-12-07'; u.dataset.auto = '0'; u.dispatchEvent(new Event('change')); });
         const w2 = await page.evaluate(() => { const w = document.getElementById('enWarn'), f = document.getElementById('formCard').getBoundingClientRect(), b = w.getBoundingClientRect(), c = getComputedStyle(w); return { hidden: w.hidden, text: w.textContent, pos: c.position, bg: c.backgroundColor, color: c.color, left: b.right <= f.left, add: document.getElementById('addBtn').disabled }; });
         assert.deepEqual(w2, { hidden: false, text: '오늘은 이미 시가가 지났습니다. 진입 유효기간을 다음 거래일로 하면 그날 시가부터 판정합니다', pos: 'fixed', bg: 'rgb(255, 255, 255)', color: 'rgb(179, 38, 30)', left: true, add: true });
         assert.deepEqual(await geo(), g1, '경고가 떠도 설정란 크기 불변');
@@ -132,6 +144,15 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.deepEqual([spotSvc._state().entries[0].cmp, spotSvc._state().entries[0].base], ['ma20', 'open']);
         assert.equal(await page.textContent('#watchTable tbody tr.pick .cond-tags .tag'), '시가 ≦ 실20이평');
         await page.screenshot({ path: path.join(os.tmpdir(), 'entry-ma.png') });
+        // 10-2) 같은 종목에 조건 하나 더(2026-12-14 사용자 지적): 등록 직후 고른 건과 같은 조건이면 '조건 추가'는 꺼지고(두 번 누름 방지), 조건을 바꾸면 켜져 새 건이 된다
+        const buttons = () => page.evaluate(() => [document.getElementById('addBtn').disabled, document.getElementById('editBtn').disabled]);
+        await page.waitForTimeout(1300); assert.deepEqual(await buttons(), [true, false], '같은 조건이면 추가 꺼짐');
+        await page.fill('#enAmt', '2000000'); assert.equal(await page.isDisabled('#addBtn'), true, '수량만 바꾸면 추가 꺼짐(조건 수정)');
+        await page.selectOption('#enCmp', 'ma10'); await page.waitForFunction(() => window.__ssEntry().target?.maCmp === 'ma10' && !document.getElementById('addBtn').disabled); assert.deepEqual(await buttons(), [false, false]);
+        await page.click('#addBtn'); await page.waitForFunction(() => document.querySelectorAll('#watchTable tbody tr.pick').length === 2);
+        assert.deepEqual(spotSvc._state().entries.map(e => [e.code, e.cmp, e.status]), [['006400', 'ma20', '진입 대기'], ['006400', 'ma10', '진입 대기']], '먼저 등록한 건은 그대로이고 새 건이 생김');
+        await page.waitForFunction(() => document.getElementById('addBtn').disabled); await page.waitForTimeout(600);
+        await page.locator('#watchTable tbody tr.pick', { hasText: '실10이평' }).locator('button', { hasText: '삭제' }).click(); await page.waitForFunction(() => document.querySelectorAll('#watchTable tbody tr.pick').length === 1);
         await page.click('#enOn'); await page.selectOption('#enCmp', 'prev'); await page.locator('#watchTable tbody tr.pick').click();
         await page.waitForFunction(() => document.getElementById('enOn').checked && document.getElementById('enCmp').value === 'ma20');
         await page.locator('#watchTable tbody tr.pick button', { hasText: '삭제' }).click(); await page.waitForFunction(() => !document.querySelector('#watchTable tbody tr.pick'));

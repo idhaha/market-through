@@ -133,6 +133,7 @@ table.tt thead th{background:#33476A}
 /* 날짜 자동 조정 안내: 아래 칸을 밀지 않도록 겹쳐 띄운다(밀리면 조건 추가 클릭이 빗나감) */
 .cal-note{position:absolute;left:72px;top:100%;margin-top:2px;max-width:330px;background:#E5EEFC;color:#174A94;font-size:12px;padding:3px 8px;border-radius:4px;box-shadow:0 2px 8px rgba(20,30,50,.15);z-index:25}
 .cal{position:absolute;right:0;bottom:38px;width:264px;background:#FFFFFF;border:1px solid #C3C9D3;border-radius:6px;padding:10px;box-shadow:0 6px 18px rgba(20,30,50,.2);z-index:30;font-size:12px}
+.cal{white-space:normal}#enCal{top:32px;bottom:auto}
 .cal[hidden],.modal[hidden],.ss-halt[hidden],.cal-note[hidden]{display:none}
 .cal .hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:700;font-size:13px}
 .cal .hd button{border:none;background:none;font:inherit;font-size:16px;padding:2px 10px;cursor:pointer}
@@ -297,7 +298,7 @@ body:not(.side-spot) #enBox{display:none}
 .box.en .en-lbl{width:34px}
 .en-foldbtn{margin-left:auto;font:inherit;font-size:12px;border:1px solid var(--line);background:#fff;border-radius:4px;padding:1px 8px;cursor:pointer;color:var(--accent)}
 .sel-op{width:50px}.sel-base{width:90px}.sel-cmp{width:120px}.mode-row{flex-wrap:nowrap}
-.box.en .inp{height:26px}
+.box.en .inp{height:26px}.box.en .cal-btn{width:26px;height:26px}
 .en-unit{display:inline-block;width:16px}
 .en-sentence{flex-wrap:nowrap;height:20px;overflow:hidden;white-space:nowrap}
 .ac{position:relative;flex:1 1 auto;min-width:0}.ac .inp{width:100%}

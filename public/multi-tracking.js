@@ -741,6 +741,8 @@
     // ---- 앱 창 폭 맞춤(2026-12-10): 거르면 열 수를 줄이고 창 폭을 줄여 카드 크기를 그대로 두며, 풀면 창 폭을 되돌린다. 사용자가 창을 직접 조절하면 그 크기를 새 기준으로 삼는다.
     let baseTile = 0, lastOuter = 0, lastSelected = 0, autoUntil = 0, corrections = 0;
     const nativeWindow = () => !!window.chrome?.webview;
+    const CARD = PREF + 'card'; // 이 PC에만 남기는 '열 수,카드 폭'(거른 채 다시 열 때 쓴다)
+    const savedCard = selected => { const [cols, width] = (localStorage.getItem(CARD) || '').split(',').map(Number); return cols === selected && width > 0 ? width : 0; };
     function effectiveCols() {
         const selected = Number($('cols').value);
         if (!nativeWindow() || !filtering()) return selected;
@@ -764,18 +766,27 @@
         // 앱 창에서 거르면 열 수를 보이는 가장 큰 묶음의 종목 수까지 줄이고 창 폭도 그만큼 줄여 카드 크기를 지킨다(아래 fitWindow). 브라우저 탭은 창 크기를 못 바꾸므로 열 수를 그대로 둔다.
         const selected = Number($('cols').value), cols = effectiveCols(), width = main.clientWidth, outer = innerWidth;
         const tileFor = count => (width - 16 - 18 - 6 * (count - 1)) / count;
-        if (!(Date.now() < autoUntil) && (!baseTile || outer !== lastOuter || selected !== lastSelected)) baseTile = tileFor(cols); // 처음 열 때 거른 상태면, 앱이 기억해 둔 창 크기(거른 크기)를 기준으로 삼는다
+        // 카드 폭(baseTile)의 기준은 늘 '고른 열 수'다. 거르느라 줄인 열 수로 정하면 넓은 창에서 카드 두세 장이 화면을 채웠다(2026-12-14).
+        const narrowed = nativeWindow() && filtering(); // 앱 창에서 거르는 중
+        let resized = false; // 거르는 중에 사용자가 창 크기를 바꿔 부른 것
+        if (!capturing && !(Date.now() < autoUntil) && (!baseTile || outer !== lastOuter || selected !== lastSelected)) {
+            if (!narrowed) baseTile = tileFor(selected);
+            else if (!baseTile) { const saved = savedCard(selected); baseTile = saved ? Math.min(saved, tileFor(cols)) : tileFor(selected); } // 거른 채 다시 열기
+            else if (selected !== lastSelected) baseTile = (lastSelected * (baseTile + 6) - selected * 6) / selected; // 전체 폭은 그대로, 열 수만 바꾼 것
+            else { resized = true; baseTile = outer > lastOuter ? Math.max(baseTile, tileFor(selected)) : Math.min(baseTile, tileFor(cols)); } // 키우면 고른 열 수의 크기까지만, 줄이면 안 들어갈 때만 줄인다
+            localStorage.setItem(CARD, selected + ',' + baseTile);
+        }
         lastOuter = outer; lastSelected = selected;
         main.style.setProperty('--cols', cols);
         // 카드 폭은 열 수로만 정한다(묶음 테두리 5px×2 + 안쪽 여백 4px×2 = 18px, 카드 사이 6px). 묶음 폭은 카드 n장이 딱 들어가는 폭이라 종목이 적어도 카드 크기가 같다(2026-12-10).
-        const frame = 18, gap = 6, tile = (main.clientWidth - 16 - frame - gap * (cols - 1)) / cols;
+        const frame = 18, gap = 6, tile = narrowed ? Math.min(baseTile, tileFor(cols)) : tileFor(cols);
         // 묶음 폭은 종목 수만큼(열 수까지). 열이 남아도 다른 테마는 다음 줄에서 시작한다(CSS .groups).
         main.querySelectorAll('.group').forEach(group => {
             const n = Math.min(cols, Number(group.dataset.count));
             group.style.setProperty('--cols', n);
-            group.style.width = (n === cols ? main.clientWidth - 16 : Math.floor(tile * n + gap * (n - 1) + frame)) + 'px';
+            group.style.width = (n === cols && !narrowed ? main.clientWidth - 16 : Math.floor(tile * n + gap * (n - 1) + frame)) + 'px';
         });
-        fitWindow(cols);
+        if (!resized) fitWindow(cols); // 사용자가 방금 정한 창 크기는 되돌리지 않는다(다음에 목록이 바뀌면 다시 맞춘다)
     }
     function build(stocks) {
         const y = scrollY;

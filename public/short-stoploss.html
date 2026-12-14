@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>주문</title>
-<link rel="stylesheet" href="short-stoploss.css?v=20261213_entryma">
-<script src="market-alert-data.js?v=20261031_1"></script><script src="market-alert-window.js?v=20261212_2"></script><script src="short-stoploss.js?v=20261213_nxtopen" defer></script>
+<link rel="stylesheet" href="short-stoploss.css?v=20261214_encal">
+<script src="market-alert-data.js?v=20261031_1"></script><script src="market-alert-window.js?v=20261212_2"></script><script src="short-stoploss.js?v=20261214_enadd" defer></script>
 </head>
 <body>
 <header class="ss-top">
@@ -119,7 +119,7 @@
           </div>
           <div class="row indent"><span>체결가</span><select class="inp" id="enTicks" aria-label="진입 틱"></select><span>지정가 또는</span><label class="row"><input type="checkbox" id="enUpper">상한가로 매수</label></div>
           <div id="enHolder" hidden><span class="ac" id="enAcWrap"><input id="enSearch" class="inp" placeholder="종목명 · 종목코드" autocomplete="off" aria-label="진입 종목"></span></div>
-          <div class="row indent" id="enValid"><span>진입 유효</span><span id="enFrom" class="muted"></span><input class="inp" id="enUntil" style="width:104px" autocomplete="off" aria-label="진입 유효기간"></div>
+          <div class="row rel indent" id="enValid"><span>진입 유효</span><span id="enFrom"></span><input class="inp" id="enUntil" style="width:104px" autocomplete="off" aria-label="진입 유효기간"><button id="enCalBtn" type="button" class="cal-btn" aria-label="진입 유효기간 달력 열기" aria-expanded="false"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#3B4556" stroke-width="1.4"><rect x="2" y="3" width="12" height="11" rx="1.5"></rect><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"></path></svg></button><div id="enCal" class="cal" hidden></div><div id="enCalNote" class="cal-note" role="status" hidden></div></div>
         </div>
       </div>
         <div class="box tp" id="tpBox">

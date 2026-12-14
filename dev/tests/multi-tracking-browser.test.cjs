@@ -822,6 +822,35 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
             await settle();
             assert.ok(Math.abs(app.viewportSize().width - width0) <= 20, '풀면 창 폭이 되돌아온다: ' + width0 + ' → ' + app.viewportSize().width);
             assert.ok(Math.abs(await appTile() - tile0) <= 6, '되돌린 뒤에도 카드 크기는 그대로다: ' + tile0 + ' → ' + await appTile());
+            // 거른 채 창 키우기 · 거른 채 다시 열기(2026-12-14): 보이는 종목이 적어도 카드가 커지지 않는다
+            const firstTile = () => app.locator('.tile').first().evaluate(el => Math.round(el.getBoundingClientRect().width));
+            const wide = async () => { await app.setViewportSize({ width: 1900, height: 900 }); await settle(); };
+            await wide();
+            const card = await firstTile();
+            await app.fill('#filter', '조선');
+            await app.waitForFunction(() => document.querySelectorAll('.tile').length < 25);
+            await settle();
+            await wide(); // 거른 채 창을 키움(최대화)
+            assert.ok(Math.abs(await firstTile() - card) <= 6, '거른 채 창을 키워도 카드는 고른 열 수의 크기다: ' + card + ' → ' + await firstTile());
+            const before = app.viewportSize().width;
+            await app.setViewportSize({ width: before - 200, height: 900 }); await settle();
+            assert.ok(await firstTile() <= card + 6, '창을 줄여도 카드는 커지지 않는다');
+            await app.fill('#filter', '');
+            await app.waitForFunction(() => document.querySelectorAll('.tile').length === 25);
+            await wide();
+            await app.selectOption('#strong', 'ge100'); await app.selectOption('#cols', '12'); await settle();
+            await wide();
+            const card12 = await firstTile(), shown = await app.locator('.tile').count();
+            assert.ok(shown > 0 && shown < 25, '거르기 시험 자료 ' + shown);
+            for (const saved of [true, false]) { // 저장한 카드 폭이 있을 때와 처음 여는 때
+                await app.setViewportSize({ width: 1900, height: 900 });
+                if (!saved) await app.evaluate(() => localStorage.removeItem('multi-tracking-card'));
+                await app.reload();
+                await app.waitForFunction(count => document.querySelectorAll('.tile').length === count, shown);
+                await settle();
+                assert.ok(Math.abs(await firstTile() - card12) <= 6, '거른 채 다시 열어도 카드 크기는 같다(' + saved + '): ' + card12 + ' → ' + await firstTile());
+            }
+            await app.selectOption('#strong', ''); await app.selectOption('#cols', '4'); await app.waitForTimeout(800);
             await appContext.close();
         }
 

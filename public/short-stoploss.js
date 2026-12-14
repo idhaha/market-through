@@ -536,7 +536,8 @@
         $('qtyNote').textContent = qtyErr; $('qtyNote').hidden = !qtyErr;
         const entryMode = entryActive(), exOk = ex.valid || entryMode && !v.stopOn && !v.profitOn;
         const ok = !!lot && exOk && !range && !qtyErr && (v.qtyMode === 'pct' || v.qtyValue >= 1) && !busy && entryValid();
-        $('addBtn').disabled = !ok || !!w; $('editBtn').disabled = !ok || !w || ACTIVE.includes(w.status) || ['체결완료', '부분체결', '잔고없음'].includes(w.status) || (!!w.entry !== entryMode);
+        // 진입 건을 고른 채 조건(기준 시점 · 비교 · 값 · 계좌)을 바꾸면 '조건 추가'로 새 건을 더 만들 수 있다(2026-12-14). 같은 조건은 두 번 누름을 막으려 꺼 둔다.
+        $('addBtn').disabled = !ok || !!w && !(w.entry && entryMode && entryChanged(w)); $('editBtn').disabled = !ok || !w || ACTIVE.includes(w.status) || ['체결완료', '부분체결', '잔고없음'].includes(w.status) || (!!w.entry !== entryMode);
         // 파란 버튼(2026-11-27 사용자 결정): 새로 설정할 때는 조건 추가, 감시 목록의 건을 고르면 조건 수정
         $('addBtn').classList.toggle('primary', !w); $('editBtn').classList.toggle('primary', !!w);
         $('fromDay').textContent = kstDay(serverNow()) + ' ~';
@@ -713,26 +714,35 @@
         if (!String(s || '').trim()) { untilAuto = !selectedWatch; $('until').value = defaultUntil(currentLot()); $('calNote').hidden = true; return; }
         untilAuto = false;
         const a = adjust(String(s).trim(), currentLot()); $('until').value = a.value; $('calNote').textContent = a.note; $('calNote').hidden = !a.note; clearTimeout(noteTimer); if (a.note) noteTimer = setTimeout(() => { $('calNote').hidden = true; }, 6000); }
-    function renderCal() {
+    // 달력 하나를 주문 유효기간과 진입 유효(2026-12-14)가 같이 쓴다. 진입 유효에는 만기일이 없다.
+    const orderCal = { cal: 'cal', btn: 'calBtn', input: 'until', maturity: () => currentLot()?.maturity || '', pick: s => setUntil(s),
+        foot: () => `회색: 휴장일 · 취소선: 만기일 이후 · 오늘 이전 · 빨간 테두리: ${SPOT() ? '융자' : '대주'} 만기일. 골라도 자동 조정됩니다.` };
+    let enNoteTimer;
+    const entryCal = { cal: 'enCal', btn: 'enCalBtn', input: 'enUntil', maturity: () => '', foot: () => '회색: 휴장일 · 취소선: 오늘 이전. 골라도 자동 조정됩니다.',
+        pick: s => { const a = adjust(s, null), u = $('enUntil'), note = $('enCalNote'); u.value = a.value; u.dataset.auto = '0'; note.textContent = a.note; note.hidden = !a.note;
+            clearTimeout(enNoteTimer); if (a.note) enNoteTimer = setTimeout(() => { note.hidden = true; }, 6000); updateForm(); } };
+    function renderCal(t) {
         const y = calView.getUTCFullYear(), m = calView.getUTCMonth(), first = new Date(Date.UTC(y, m, 1)).getUTCDay(), days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-        const today = kstDay(serverNow()), maturity = currentLot()?.maturity || '9999-12-31';
-        const cal = $('cal'); cal.textContent = '';
-        cal.append(el('div', { class: 'hd' }, el('button', { type: 'button', 'aria-label': '이전 달', onclick: () => { calView.setUTCMonth(m - 1); renderCal(); } }, '‹'), `${y}년 ${m + 1}월`, el('button', { type: 'button', 'aria-label': '다음 달', onclick: () => { calView.setUTCMonth(m + 1); renderCal(); } }, '›')));
+        const today = kstDay(serverNow()), maturity = t.maturity() || '9999-12-31';
+        const cal = $(t.cal); cal.textContent = '';
+        // 달을 넘길 때 버튼이 새로 그려지므로, 누름이 바깥 누름으로 읽혀 닫히지 않게 전파를 막는다.
+        const move = d => e => { e.stopPropagation(); calView.setUTCMonth(m + d); renderCal(t); };
+        cal.append(el('div', { class: 'hd' }, el('button', { type: 'button', 'aria-label': '이전 달', onclick: move(-1) }, '‹'), `${y}년 ${m + 1}월`, el('button', { type: 'button', 'aria-label': '다음 달', onclick: move(1) }, '›')));
         const grid = el('div', { class: 'grid' });
         ['일', '월', '화', '수', '목', '금', '토'].forEach((n, i) => grid.append(el('span', { style: `color:${i === 0 ? '#B3261E' : i === 6 ? '#1557B0' : '#545E6E'}` }, n)));
         for (let i = 0; i < first; i++) grid.append(el('span'));
         for (let d = 1; d <= days; d++) {
             const s = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`, c = [];
-            if (!isOpen(s)) c.push('off'); if (s > maturity || s < today) c.push('over'); if (s === $('until').value) c.push('sel'); if (s === maturity) c.push('mat');
-            grid.append(el('button', { type: 'button', class: c.join(' '), onclick: () => { setUntil(s); closeCal(); } }, d));
+            if (!isOpen(s)) c.push('off'); if (s > maturity || s < today) c.push('over'); if (s === $(t.input).value) c.push('sel'); if (s === maturity) c.push('mat');
+            grid.append(el('button', { type: 'button', class: c.join(' '), onclick: () => { t.pick(s); closeCal(t); } }, d));
         }
-        cal.append(grid, el('div', { class: 'ft' }, `회색: 휴장일 · 취소선: 만기일 이후 · 오늘 이전 · 빨간 테두리: ${SPOT() ? '융자' : '대주'} 만기일. 골라도 자동 조정됩니다.`));
+        cal.append(grid, el('div', { class: 'ft' }, t.foot()));
     }
-    function openCal() { const v = $('until').value || kstDay(serverNow()); calView = new Date(v.slice(0, 7) + '-01T00:00:00Z'); renderCal(); $('cal').hidden = false; $('calBtn').setAttribute('aria-expanded', 'true'); }
-    function closeCal() { $('cal').hidden = true; $('calBtn').setAttribute('aria-expanded', 'false'); }
-    $('calBtn').addEventListener('click', e => { e.stopPropagation(); if ($('cal').hidden) openCal(); else closeCal(); });
+    function openCal(t = orderCal) { const v = /^\d{4}-\d{2}-\d{2}$/.test($(t.input).value) ? $(t.input).value : kstDay(serverNow()); calView = new Date(v.slice(0, 7) + '-01T00:00:00Z'); renderCal(t); $(t.cal).hidden = false; $(t.btn).setAttribute('aria-expanded', 'true'); }
+    function closeCal(t) { $(t.cal).hidden = true; $(t.btn).setAttribute('aria-expanded', 'false'); }
+    for (const t of [orderCal, entryCal]) $(t.btn).addEventListener('click', e => { e.stopPropagation(); if (!$(t.cal).hidden) { closeCal(t); return; } for (const o of [orderCal, entryCal]) closeCal(o); openCal(t); });
     $('until').addEventListener('change', () => setUntil($('until').value));
-    document.addEventListener('click', e => { if (!$('cal').hidden && !$('cal').contains(e.target) && !$('calBtn').contains(e.target)) closeCal(); });
+    document.addEventListener('click', e => { for (const t of [orderCal, entryCal]) if (!$(t.cal).hidden && !$(t.cal).contains(e.target) && !$(t.btn).contains(e.target)) closeCal(t); });
     async function loadCalendar() {
         try {
             const from = kstDay(serverNow()), to = new Date(Date.parse(from) + 120 * 86400000).toISOString().slice(0, 10);
@@ -888,6 +898,12 @@
         const amount = document.querySelector('input[name="enQtyMode"]:checked').value === 'amount', cmpPrice = $('enCmp').value === 'price';
         return { entry: true, code: enTarget?.code || '', acct: entryAcct(), entryCredit: entryCredit(), entryBase: $('enBase').value, entryOp: $('enOp').value, entryCmp: $('enCmp').value, entryPct: cmpPrice ? '' : enPct, entryPrice: cmpPrice ? enPrice : 0,
             entryQtyMode: amount ? 'amount' : 'shares', entryQtyValue: amount ? num($('enAmt').value) : num($('enShares').value), entryTicks: +$('enTicks').value, entryUpper: $('enUpper').checked, entryUntil: $('enUntil').value };
+    }
+    function entryChanged(w) {
+        const v = entryValue();
+        if (v.entryBase !== w.base || v.entryOp !== w.op || v.entryCmp !== w.cmp || v.acct && w.acct && v.acct !== w.acct) return true;
+        if (v.entryCmp === 'prev') return Math.round((parseFloat(String(v.entryPct).replace(/[^0-9.+-]/g, '')) || 0) * 10) !== Math.round(w.pct * 10);
+        return v.entryCmp === 'price' && Math.round(num(v.entryPrice)) !== w.refPrice;
     }
     // 진입 유효기간 기본값: 오늘. 오늘 20:00 뒤이거나 시가 기준인데 오늘 시가가 이미 지났으면 다음 거래일(주말만 건너뜀, 공휴일은 서버가 조정)
     function entryDefaultUntil() {
