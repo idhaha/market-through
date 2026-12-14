@@ -149,6 +149,13 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         await page.waitForTimeout(1300); assert.deepEqual(await buttons(), [true, false], '같은 조건이면 추가 꺼짐');
         await page.fill('#enAmt', '2000000'); assert.equal(await page.isDisabled('#addBtn'), true, '수량만 바꾸면 추가 꺼짐(조건 수정)');
         await page.selectOption('#enCmp', 'ma10'); await page.waitForFunction(() => window.__ssEntry().target?.maCmp === 'ma10' && !document.getElementById('addBtn').disabled); assert.deepEqual(await buttons(), [false, false]);
+        const blue = () => page.evaluate(() => [document.getElementById('addBtn').classList.contains('primary'), document.getElementById('editBtn').classList.contains('primary')]);
+        assert.deepEqual(await blue(), [true, true], '켜진 버튼은 둘 다 파란색');
+        // 값이 없는 칸(-)은 가운데, 값이 있는 칸은 그대로(2026-12-14)
+        for (const id of ['lotsTable', 'watchTable']) {
+            const cells = await page.$$eval(`#${id} tbody td`, l => l.map(td => [td.textContent.trim() === '-', getComputedStyle(td).textAlign]));
+            assert.ok(cells.some(c => c[0]), id + ' - 칸 있음'); assert.deepEqual(cells.filter(c => c[0] !== (c[1] === 'center')), [], id + ' - 칸만 가운데');
+        }
         await page.click('#addBtn'); await page.waitForFunction(() => document.querySelectorAll('#watchTable tbody tr.pick').length === 2);
         assert.deepEqual(spotSvc._state().entries.map(e => [e.code, e.cmp, e.status]), [['006400', 'ma20', '진입 대기'], ['006400', 'ma10', '진입 대기']], '먼저 등록한 건은 그대로이고 새 건이 생김');
         await page.waitForFunction(() => document.getElementById('addBtn').disabled); await page.waitForTimeout(600);

@@ -70,7 +70,7 @@ body.form-closed .fold-btn svg{transform:rotate(180deg)}
 .acct-tag.acct-c2{background:#EADFFB;border-color:#A98BDD;color:#3B2170}
 /* 표에서는 대출일 아래 줄(2026-11-23) */
 .tbl td > .acct-tag{display:block;width:max-content;margin:2px 0 0;line-height:14px}
-.tbl .r{text-align:right}
+.tbl .r{text-align:right}.tbl td.dash{text-align:center}
 .tbl tbody tr.pick{cursor:pointer}
 .tbl tbody tr.pick:hover{background:#F5F8FD}
 .tbl tbody tr.sel{background:#E5EEFC;box-shadow:inset 3px 0 0 var(--blue)}

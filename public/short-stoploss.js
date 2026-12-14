@@ -180,6 +180,8 @@
         }
         paint();
     }
+    // 값이 없어 '-'만 보이는 칸은 가운데 정렬(2026-12-14). 값이 있는 칸은 열의 정렬 그대로다
+    const markDashes = table => { for (const td of table.tBodies[0].querySelectorAll('td')) td.classList.toggle('dash', td.textContent.trim() === '-'); };
     function renderLots() {
         const body = $('lotsTable').tBodies[0]; body.textContent = '';
         const lots = sortRows('lots', shown(state.lots));
@@ -538,8 +540,8 @@
         const ok = !!lot && exOk && !range && !qtyErr && (v.qtyMode === 'pct' || v.qtyValue >= 1) && !busy && entryValid();
         // 진입 건을 고른 채 조건(기준 시점 · 비교 · 값 · 계좌)을 바꾸면 '조건 추가'로 새 건을 더 만들 수 있다(2026-12-14). 같은 조건은 두 번 누름을 막으려 꺼 둔다.
         $('addBtn').disabled = !ok || !!w && !(w.entry && entryMode && entryChanged(w)); $('editBtn').disabled = !ok || !w || ACTIVE.includes(w.status) || ['체결완료', '부분체결', '잔고없음'].includes(w.status) || (!!w.entry !== entryMode);
-        // 파란 버튼(2026-11-27 사용자 결정): 새로 설정할 때는 조건 추가, 감시 목록의 건을 고르면 조건 수정
-        $('addBtn').classList.toggle('primary', !w); $('editBtn').classList.toggle('primary', !!w);
+        // 파란 버튼(2026-11-27 사용자 결정): 새로 설정할 때는 조건 추가, 감시 목록의 건을 고르면 조건 수정. 고른 채 조건 추가도 켜지면 둘 다 파란색(2026-12-14)
+        $('addBtn').classList.toggle('primary', !w || !$('addBtn').disabled); $('editBtn').classList.toggle('primary', !!w);
         $('fromDay').textContent = kstDay(serverNow()) + ' ~';
         // 화살표: 상한가에 닿으면 ↑, 하한가(없으면 1원)에 닿으면 ↓를 더 누를 수 없다
         const base = v.trigger || lot?.price || 0, floor = Math.max(1, low), stopPriceOn = v.stopOn && v.stopMode === 'price';
@@ -1081,7 +1083,7 @@
 
     // ---- 갱신 ----
     function fillTitles(table) { for (const td of table.tBodies[0].querySelectorAll('td')) if (!td.title && !td.querySelector('input,button')) td.title = td.textContent.replace(/s+/g, ' ').trim(); }
-    function renderAll() { if (!state) return; renderTop(); renderLots(); renderWatches(); fillTitles($('lotsTable')); fillTitles($('watchTable')); }
+    function renderAll() { if (!state) return; renderTop(); renderLots(); renderWatches(); markDashes($('lotsTable')); markDashes($('watchTable')); fillTitles($('lotsTable')); fillTitles($('watchTable')); }
     async function act(fn) { busy = true; updateForm(); try { await fn(); await poll(); } catch (error) { say(error.message); await poll().catch(() => {}); } finally { busy = false; updateForm(); } }
     // 현물 · 대주는 서버가 따로라 둘을 함께 읽어 한 목록으로 합친다(2026-12-05). 행 키 · 감시 건의 잔고 키에는 방향을 붙여 겹치지 않게 하고(rawKey · rawLotKey는 서버 값),
     // 서버로 보내는 요청은 행의 방향(side)에 맞는 주소로 보낸다.

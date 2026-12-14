@@ -72,6 +72,7 @@ main{padding:8px}
 .trend .ma,.trend .slope,.trend .ang,.trend .rate{display:inline-flex;gap:4px;align-items:center}
 .trend .ma[hidden],.trend .slope[hidden],.trend .ang[hidden],.trend .rate[hidden]{display:none}
 .trend .short,.trend .cap2{display:none}
+.trend label{display:inline-flex;align-items:center}.trend label input{margin:0 3px 0 0}
 .trend option.rec{font-weight:700}
 .trend .sep{border-left:1px solid #d4b106;height:16px;margin:0 3px}
 .trend select:disabled{background:#e2e8f0;color:#64748b}
