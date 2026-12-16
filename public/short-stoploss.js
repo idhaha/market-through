@@ -334,6 +334,8 @@
         const ws = shown(state.watches);
         $('watchSummary').textContent = `감시중 ${ws.filter(w => w.status === '감시중').length}건 · 처리 중 ${ws.filter(w => ACTIVE.includes(w.status)).length}건 · 체결 ${ws.filter(w => w.status === '체결완료').length}건`;
         const toggles = ws.filter(isToggle);
+        // 전체 삭제(2026-12-16 사용자 요청): 지금 목록에 보이는 건 중 처리 중이 아닌 건을 모두 지운다. 체크는 누를 때만 쓰고 바로 해제
+        $('watchDelAll').disabled = !ws.some(w => !ACTIVE.includes(w.status)); $('watchDelAll').checked = false;
         const all = $('watchAll'); all.disabled = !toggles.length || toggles.every(w => states[w.side]?.halted);
         const on = toggles.filter(isOn).length;
         all.checked = toggles.length > 0 && on === toggles.length; all.indeterminate = on > 0 && on < toggles.length;
@@ -697,6 +699,12 @@
         act(async () => { const w = await api('POST', '/watches', { lotKey: lot.rawKey, ...v }, lot.side); selectedWatch = w.id; if (w.untilNote) say(w.untilNote); });
     });
     $('editBtn').addEventListener('click', () => act(async () => { const w = await api('PUT', `/watches/${selectedWatch}`, entryActive() ? { ...formValue(), ...entryValue() } : formValue(), selSide()); if (w.untilNote) say(w.untilNote); }));
+    $('watchDelAll').addEventListener('change', () => {
+        const box = $('watchDelAll'); box.checked = false;
+        const ws = shown(state.watches).filter(w => !ACTIVE.includes(w.status));
+        if (!ws.length || !confirm(`감시 목록의 ${ws.length}건(처리 중인 건 제외)을 모두 지울까요?`)) return;
+        act(() => Promise.all(ws.map(w => api('DELETE', `/watches/${w.id}`, undefined, w.side))));
+    });
     $('watchAll').addEventListener('change', () => act(() => Promise.all(SIDES.filter(s => filter === 'all' || filter === s).map(s => api('POST', '/watch-all', { enabled: $('watchAll').checked, acct: acctFilter || undefined }, s)))));
     $('refreshBtn').addEventListener('click', () => act(() => Promise.all(SIDES.map(s => api('POST', '/refresh', undefined, s)))));
     $('resumeBtn').addEventListener('click', () => { if (confirm('영웅문에서 주문을 확인했나요? 다시 쓰면 감시를 켤 수 있습니다(꺼진 건은 직접 켜야 합니다).')) act(() => Promise.all(SIDES.filter(s => states[s]?.halted).map(s => api('POST', '/resume', undefined, s)))); });

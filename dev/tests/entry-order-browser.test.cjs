@@ -182,6 +182,10 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.equal(await page.isChecked('#enOn'), false, '청산 기록을 고르면 진입 체크는 꺼짐');
         await page.check('#enOn'); await page.waitForFunction(() => document.getElementById('enSearch').value.includes('005930'));
         for (let i = 0; i < 2; i++) { await page.evaluate(() => document.querySelector('#refreshBtn').click()); await page.waitForTimeout(300); assert.match(await page.inputValue('#enSearch'), /005930/, '갱신이 와도 기록의 종목이 유지'); assert.equal(await inField(), true); }
+        // 13) 전체 삭제 체크(2026-12-16): 체크하면 확인 뒤 목록의 처리 중이 아닌 건을 모두 지우고 체크는 바로 풀린다
+        assert.ok(await page.$('#watchDelAll'), '전체 삭제 체크 있음'); assert.equal(await page.isDisabled('#watchDelAll'), false);
+        await page.check('#watchDelAll', { force: true }).catch(() => {}); await page.waitForFunction(() => !document.querySelector('#watchTable tbody tr.pick'));
+        assert.equal(await page.isChecked('#watchDelAll'), false, '지운 뒤 체크 해제'); assert.equal(await page.isDisabled('#watchDelAll'), true, '지울 건이 없으면 꺼짐');
         assert.deepEqual(errors, []);
     } catch (error) { throw error; } finally { await browser.close(); server.close(); }
     console.log('entry-order-browser: 모든 확인 통과');
