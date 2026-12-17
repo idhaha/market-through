@@ -366,7 +366,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         // 주문 거래소 i 풍선에 엔진 시간표(8줄)와 장 마감 뒤 정리(2026-11-24 사용자 요청), 창(1220×880) 안에 다 보임
         await page.hover('.ss-form [aria-label="주문 거래소 설명"]');
         assert.equal(await page.locator('#floatTip table.tt tbody tr').count(), 8);
-        assert.match(await page.textContent('#floatTip'), /15:30~15:40: NXT로 미리 접수해 15:40 단일가로 체결/);
+        assert.match(await page.textContent('#floatTip'), /15:30~15:40: NXT 애프터 단일가라 새로 판정/);
         assert.equal(await page.locator('#floatTip .mk-unk').count(), 0, '? 칸 없음(11/30 08:00~08:50 SOR 확인으로 모두 채움)');
         assert.match(await page.textContent('#floatTip'), /11\/30 08:20 프리마켓 SOR 주문도 NXT에서 체결/);
         // 11/25 실계좌 시험 결과가 풍선 표와 설명에도 보인다(2026-11-26 사용자 요청)
@@ -374,7 +374,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.match(tipText, /접수 × 장개시전 \(11\/25\)/); assert.match(tipText, /접수 ○ · 체결 ○ → NXT \(11\/25\)/);
         assert.match(tipText, /2번 모두 NXT에서 체결/); assert.match(tipText, /NXT는 08:50~09:00 · 15:20~15:30에 신규 주문을 받지 않습니다/);
         // 2026-12-02: 09:00:30 정정 보류 · 15:20:05부터 KRX 예상체결가(ka10007) 설명
-        assert.match(tipText, /09:00~09:00:30: KRX 시가 단일가/); assert.match(tipText, /15:20~15:30: KRX 예상체결가로 판정합니다/); assert.match(tipText, /KRX 예상체결가\(15:20:05부터\)/);
+        assert.match(tipText, /09:00~09:00:30: KRX 시가 단일가/); assert.match(tipText, /15:20~15:30: KRX 종가 단일가라 판정 · 주문하지 않습니다/); assert.match(tipText, /15:30~15:40: NXT 애프터 단일가라 새로 판정 · 주문하지 않습니다/); assert.doesNotMatch(tipText, /예상체결가로 판정합니다/);
         assert.ok(await page.$eval('#floatTip', f => f.scrollWidth <= f.clientWidth + 1), '풍선 표가 가로로 넘치지 않음');
         await page.mouse.move(5, 5);
         // 정책 i

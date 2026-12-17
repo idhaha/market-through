@@ -69,6 +69,7 @@ function repriceDown(attempt, bid, ticks, cap, etf) {
 // KRX 시가 단일가 랜덤엔드(09:00:00~09:00:30): 09:00 정각 SOR 매도가 09:00:21 · 09:00:27에야 체결되는 동안
 // 정정 3회가 한도까지 내려간 일이 있어(2026-12-02 실계좌) 이 30초에는 정정하지 않는다. NXT 메인마켓도 09:00:30에 연다.
 function openingRandomEnd(t) { const s = Math.floor((t / 1000 + 9 * 3600) % 86400); return s >= 9 * 3600 && s < 9 * 3600 + 30; }
+const AUCTION_SKIP_TEXT = seg => `${seg.label} · 예상체결가 호가는 의미가 없어 판정 · 주문하지 않음`;
 // 시간대별 주문 거래소(평일, 특수일 시간표는 아직 반영하지 않음).
 function segmentAt(t, openDate) {
     const { day, minutes: m, weekday } = kstParts(t);
@@ -688,6 +689,9 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             const seg = segmentAt(t, openDate);
             await entryStep(t, seg);
             const watching = state.watches.filter(w => w.status === '감시중' && w.enabled && !running.has(w.id));
+            // 단일가 시간(15:20~15:30 KRX 종가 · 15:30~15:40 NXT 애프터)에는 판정 · 주문하지 않는다(2026-12-17 사용자 결정: 15:21~15:29 예상체결가에서 청산돼 버림,
+            // 이 구간은 의미 없는 호가가 많다). 예전에는 예상체결가(ka10007)로 판정했다. 단일가 전에 이미 낸 주문은 그대로 두고, 단일가가 끝난 뒤 체결가로 다시 판정한다.
+            if (seg?.auction) { for (const w of watching) if (stopActive(w) || targetActive(w) || trailActive(w)) w.lastCheck = { at: t, text: AUCTION_SKIP_TEXT(seg) }; return; }
             await trailStep(t, seg, watching);
             if (!seg || !seg.ex) { for (const w of watching) if (stopActive(w) || targetActive(w)) w.lastCheck = { at: t, text: seg ? seg.label + ' · 판정 안 함' : '장 시작 전' }; return; }
             // 공용 실시간이 붙어 있으면 0B가 바로 판정하므로 조회는 5초 간격 보조(종가 단일가 15:20~15:30은 0B가 없어 1초 조회).
@@ -1053,6 +1057,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
                 else await entryDayEnd(e, day);
                 continue;
             }
+            if (seg.auction) { e.lastCheck = { at: t, text: AUCTION_SKIP_TEXT(seg) }; continue; } // 단일가 시간에는 진입 판정 · 주문하지 않는다(2026-12-17)
             // 현재가 기준: 3초 간격(실시간 구독은 하지 않음 — 청산 감시의 호출 간격을 밀어내지 않게)
             if (t - (e.polledAt || 0) < 3000) continue; e.polledAt = t;
             if (etfOff(e, seg)) { e.lastCheck = { at: t, text: ETF_OFF_TEXT }; continue; }

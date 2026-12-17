@@ -234,5 +234,12 @@ const settle = async (svc, id, want) => { for (let i = 0; i < 400; i++) { const 
         const g = build({ start: '09:50:00' }); await g.svc.create(entryInput()); await g.svc.step(); g.clock.t = T('10:31:00'); await g.svc.step(); await new Promise(r => setTimeout(r, 30));
         const x = g.svc._state().entries[0]; assert.deepEqual([x.status, x.log.some(l => l.kind === '시가 없음')], ['만료', true], '10:30까지 시가가 없으면 그날 종료');
     }
+    // 6-2) 단일가 시간(15:20~15:30 KRX 종가 · 15:30~15:40 NXT 애프터)에는 현재가 조건이 맞아도 진입 주문을 내지 않는다(2026-12-17 사용자 결정: 의미 없는 호가)
+    for (const hm of ['15:21:00', '15:29:30', '15:35:00']) {
+        const { clock, k, svc } = build({ start: hm }); k.price = 74000;
+        const e = await svc.create(entryInput({ entryBase: 'price', entryOp: 'le', entryQtyMode: 'shares', entryQtyValue: 5, stopOn: false, profitOn: false }));
+        await svc.step(); clock.t += 4000; await svc.step(); await new Promise(r => setTimeout(r, 30));
+        assert.equal(k.orders.length, 0, hm + ' 단일가: 조건이 맞아도 주문 없음'); assert.match(svc._state().entries.find(x => x.id === e.id).lastCheck.text, /주문하지 않음/);
+    }
     console.log('entry-order: 모든 확인 통과');
 })().catch(error => { console.error(error); process.exit(1); });
