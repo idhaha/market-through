@@ -25,6 +25,7 @@ function build({ start = '10:00:00', today = true, dayRows = FIXTURE, barsFail =
         if (a === 'ka10085') return r({ acnt_prft_rt: [] });
         if (a === 'kt00005') return r({ ch_uncla: '0' });
         if (a === 'ka10001') return r({ stk_nm: '삼성전자', cur_prc: '+' + k.price, trde_qty: '100', base_pric: '200000', open_pric: k.open ? '+' + k.open : '0', upl_pric: '+260000', lst_pric: '-140000' });
+        if (a === 'ka10080' && body.tic_scope === '1') { k.prevCalls = (k.prevCalls || 0) + 1; assert.equal(body.stk_cd, '005930_AL'); return k.prevFail ? { status: 200, data: { return_code: 7, return_msg: '오류' } } : r({ stk_min_pole_chart_qry: [{ cntr_tm: '20000101195900', cur_prc: '+201000' }, { cntr_tm: '20000101195800', cur_prc: '+200500' }] }); } // 전일종가 = 전 거래일 마지막 분봉(2026-12-18), 기준가(base_pric)는 200000
         if (a === 'ka10080') { k.barCalls++; if (k.barsFail) return { status: 200, data: { return_code: 7, return_msg: '오류' } }; assert.deepEqual([body.stk_cd, body.tic_scope], ['005930_AL', '15']); return r({ stk_min_pole_chart_qry: bars() }); }
         if (a === 'kt10000') { k.orders.push(body); k.book = { o: String(++k.seq).padStart(7, '0'), q: +body.ord_qty, p: +body.ord_uv }; k.hold = { qty: k.book.q, avg: k.book.p }; return r({ ord_no: k.book.o }); }
         if (a === 'ka10075') return r({ oso: [] });
@@ -52,6 +53,9 @@ const settle = async (svc, id) => { for (let i = 0; i < 400; i++) { const e = sv
     }
     // 3) 비교 기준을 고르지 않은 시세 읽기는 분봉을 부르지 않는다
     { const { svc, k } = build(); const q = await svc.entryQuote('005930'); assert.equal(k.barCalls, 0); assert.equal(q.ma, undefined); }
+    // 3-2) 전일종가: 키움 기준가(15:30 종가 200,000)가 아니라 전 거래일 마지막 분봉(201,000). 하루 한 번만 읽고, 못 읽으면 기준가, 30% 넘게 다르면 기준가
+    { const { svc, k } = build(); const q1 = await svc.entryQuote('005930'), q2 = await svc.entryQuote('005930'); assert.deepEqual([q1.prev, q2.prev, k.prevCalls], [201000, 201000, 1], '마지막 분봉 · 하루 한 번'); }
+    { const { svc, k } = build(); k.prevFail = true; await assert.rejects(svc.entryQuote('005930'), /전일종가를 읽지 못했습니다/, '분봉을 못 읽으면 기준가로 대신하지 않고 알린다'); }
     // 4) 현재가 ≦ 실시간 10이평: 위에 있으면 주문 없음, 내려오면 주문. 값 칸의 %는 쓰지 않는다
     {
         const { clock, k, svc } = build(); const e = await svc.create(input({ entryPct: '3' }));

@@ -15,6 +15,7 @@ function build({ start = '08:50:00', gate = true, hold = null, io = '현금매�
         if (a === 'kt00018') return r({ acnt_evlt_remn_indv_tot: k.hold ? [{ stk_cd: 'A005930', stk_nm: '삼성전자', crd_tp: k.hold.credit ? '03' : '00', crd_tp_nm: k.hold.credit ? '유통융자' : '', crd_loan_dt: k.hold.credit ? '20261209' : '', rmnd_qty: String(k.hold.qty), trde_able_qty: String(k.hold.qty), pur_pric: String(k.hold.avg), pur_amt: String(k.hold.qty * k.hold.avg), cur_prc: String(k.price), evltv_prft: '0', prft_rt: '0' }] : [] });
         if (a === 'ka10085') return r({ acnt_prft_rt: [] });
         if (a === 'kt00005') return r({ ch_uncla: '0' });
+        if (a === 'ka10080') { k.prevCalls = (k.prevCalls || 0) + 1; (k.baseDts ||= []).push(body.base_dt); } if (a === 'ka10080') return k.prevFail ? r({ return_code: 7, return_msg: '오류', stk_min_pole_chart_qry: [] }) : r({ stk_min_pole_chart_qry: [{ cntr_tm: '20000101195900', cur_prc: '+' + (k.prevLast ?? k.base) }] }); // 전일종가 = 전 거래일 마지막 분봉(2026-12-18), 못 읽으면 판정 안 함
         if (a === 'ka10001' && k.nx?.blank && String(body.stk_cd).endsWith('_NX')) return r({ stk_nm: '', cur_prc: '', trde_qty: '', base_pric: '', open_pric: '', upl_pric: '', lst_pric: '' });
         if (a === 'ka10001' && k.nx && String(body.stk_cd).endsWith('_NX')) return r({ stk_nm: '삼성전자', cur_prc: '+' + (k.nx.open || k.base), trde_qty: String(k.nx.volume), base_pric: String(k.base), open_pric: k.nx.open ? '+' + k.nx.open : '0', upl_pric: '+' + k.upper, lst_pric: '-' + k.lower });
         if (a === 'ka10001') return r({ stk_nm: '삼성전자', cur_prc: '+' + k.price, trde_qty: '100', base_pric: String(k.base), open_pric: k.open ? '+' + k.open : '0', upl_pric: '+' + k.upper, lst_pric: '-' + k.lower });
@@ -54,6 +55,49 @@ const settle = async (svc, id, want) => { for (let i = 0; i < 400; i++) { const 
         assert.ok(w && w.fromEntry === e.id && w.lotKey === '005930:cash' && w.status === '감시중', '청산 감시 건 자동 등록');
         assert.deepEqual([w.avgPrice, w.trigger, w.qtyMode, w.shares], [74000, 71700, 'pct', 40], '손절 %는 진입 평균체결가 74,000 기준(-3% = 71,780 → 호가 내림 71,700), 수량은 보유 40주의 100%');
         const pub = svc.snapshot().watches.map(x => [x.id === e.id, !!x.entry, x.status]); assert.deepEqual(pub, [[false, false, '감시중'], [true, true, '체결완료']], '목록에 청산 건과 진입 건이 함께');
+    }
+    // 1-2) 전일종가(2026-12-18 사용자 결정): 키움 기준가(72,000)가 아니라 전 거래일 마지막 분봉(74,000). 74,000 × 1.03 = 76,220 → 호가 내림 76,200
+    {
+        const { k, svc } = build(); k.prevLast = 74000;
+        const e = await svc.create(entryInput()); assert.equal(e.threshold, 76200); assert.equal(e.prevClose, 74000);
+        assert.equal((await svc.entryQuote('005930')).prev, 74000, '시세 미리보기도 같은 값');
+    }
+    // 1-3) 못 읽으면 기준가로 대신하지 않는다: 등록은 거절(화면 메시지), 판정 중 못 읽으면 판정 칸 · 기록에 알리고 주문하지 않으며, 읽히면 판정을 이어 간다
+    {
+        const { clock, k, svc } = build({ start: '08:50:00' }); k.prevFail = true;
+        await assert.rejects(svc.create(entryInput()), /전일종가를 읽지 못해 등록할 수 없습니다/);
+        k.prevFail = false; const e = await svc.create(entryInput({ entryUntil: '2026-12-08' })); k.prevFail = true;
+        clock.t = T('08:57:00', '2026-12-08'); await svc.step(); clock.t = T('08:59:50', '2026-12-08'); await svc.step();
+        k.open = 73000; clock.t = T('09:00:10', '2026-12-08'); await svc.step();
+        const cur = svc._state().entries[0];
+        assert.equal(k.orders.length, 0); assert.match(cur.lastCheck.text, /전일종가 없음 · 전일 마지막 분봉을 읽지 못했습니다/); assert.equal(cur.log.filter(x => x.kind === '알림').length, 1, '기록에는 하루 한 번');
+        k.prevFail = false; clock.t = T('09:01:30', '2026-12-08'); await svc.step();
+        const done = await settle(svc, e.id, ['체결완료', '실패', '확인 필요']); assert.equal(done.status, '체결완료'); assert.equal(k.orders.length, 1, '읽히자 판정 · 주문');
+    }
+    // 1-4) 장 끝나고(20:01) 진입 대기 종목의 마지막 가격을 미리 읽어 두면 다음 날 판정 때는 다시 읽지 않는다. 읽지 못하면 그날 밤에 알린다
+    {
+        const { clock, k, svc } = build({ start: '15:00:00' }); k.prevLast = 74000;
+        const e = await svc.create(entryInput({ entryUntil: '2026-12-08' })); const before = k.prevCalls;
+        clock.t = T('20:00:30'); await svc.step(); assert.equal(k.prevCalls, before, '20:00 정각 직후에는 아직 읽지 않음');
+        k.prevLast = 75000; clock.t = T('20:01:10'); await svc.step(); assert.equal(k.prevCalls, before + 1, '20:01 이후 한 번 읽음'); await svc.step(); assert.equal(k.prevCalls, before + 1, '같은 날 밤 다시 읽지 않음');
+        clock.t = T('08:57:00', '2026-12-08'); await svc.step(); clock.t = T('08:59:50', '2026-12-08'); await svc.step(); k.open = 73000; clock.t = T('09:00:10', '2026-12-08'); await svc.step();
+        assert.equal(k.prevCalls, before + 1, '다음 날 판정에는 미리 읽은 값을 씀'); const done = await settle(svc, e.id, ['체결완료', '실패', '확인 필요']); assert.equal(done.status, '체결완료');
+        assert.equal(k.orders[0].ord_uv, '74000', '시가 73,000 + 10틱, 환산가 75,000 × 1.03 = 77,250 → 77,200 이하 조건 충족');
+    }
+    {
+        const { clock, k, svc } = build({ start: '15:00:00' }); await svc.create(entryInput({ entryUntil: '2026-12-08' })); k.prevFail = true;
+        clock.t = T('20:01:10'); await svc.step();
+        const cur = svc._state().entries[0]; assert.match(cur.lastCheck.text, /전일 마지막 분봉을 읽지 못했습니다/); assert.equal(cur.log.filter(x => x.kind === '알림').length, 1);
+    }
+    // 1-4b) 장중 등록은 어제까지(20261206), 장 끝난 20:01 뒤 등록은 오늘까지(20261207)의 마지막 분봉을 읽는다(오늘 종가는 장이 끝나야 정해짐)
+    {
+        const a = build({ start: '11:00:00' }); await a.svc.create(entryInput()); assert.deepEqual(a.k.baseDts, ['20261206']);
+        const b = build({ start: '20:30:00' }); await b.svc.create(entryInput({ entryUntil: '2026-12-08' })); assert.deepEqual(b.k.baseDts, ['20261207']);
+    }
+    // 1-5) 기준가와 30%를 넘게 다르면(액면분할 · 권리락 가능) 쓰지 않고 알린다
+    {
+        const { k, svc } = build(); k.prevLast = 144000;
+        await assert.rejects(svc.create(entryInput()), /30% 넘게 달라 쓰지 않습니다/);
     }
     // 2) 진입 주문 스위치가 꺼져 있으면(기본) 조건이 맞아도 주문하지 않는다
     {
@@ -138,7 +182,7 @@ const settle = async (svc, id, want) => { for (let i = 0; i < 400; i++) { const 
         const r = d => ({ status: 200, data: { return_code: 0, ...d } });
         const http = { post: async (u, body, { headers }) => { const a = headers['api-id'];
             if (a === 'ka00001') return r({ acctNo: '3699577211' }); if (a === 'kt00018') return r({ acnt_evlt_remn_indv_tot: [{ stk_cd: 'A005930', stk_nm: '삼성전자', crd_tp: '00', crd_tp_nm: '', crd_loan_dt: '', rmnd_qty: '3', trde_able_qty: '3', pur_pric: '73000', pur_amt: '219000', cur_prc: '73000', evltv_prft: '0', prft_rt: '0' }] });
-            if (a === 'ka10001') return r({ cur_prc: '+73000', trde_qty: '1', base_pric: '72000', upl_pric: '+93600', lst_pric: '-50400' }); if (a === 'ka10075') return r({ oso: [] });
+            if (a === 'ka10080') return r({ stk_min_pole_chart_qry: [{ cntr_tm: '20000101195900', cur_prc: '+72000' }] }); if (a === 'ka10001') return r({ cur_prc: '+73000', trde_qty: '1', base_pric: '72000', upl_pric: '+93600', lst_pric: '-50400' }); if (a === 'ka10075') return r({ oso: [] });
             if (a === 'kt00009') return r({ acnt_ord_cntr_prst_array: [{ ord_no: '0000701', cntr_qty: '3', cntr_uv: '73000', io_tp_nm: '현금매수', crd_deal_tp: '' }] }); return r({}); } };
         const svc = createShortStopLoss({ side: 'spot', directory: dir, http, getToken: async () => 't', enabled: () => true, entryEnabled: () => true, openDate: () => true, now: () => clock.t, log: () => {}, wait: async ms => { clock.t += ms; } });
         const [a, b] = svc._state().entries; assert.deepEqual([a.status, a.enabled], ['확인 필요', false], '주문 전에 멈춘 건은 다시 발동하지 않음'); void held;

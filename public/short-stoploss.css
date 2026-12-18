@@ -25,11 +25,12 @@ h2{font-size:14px;margin:0}
 .ss-halt{position:fixed;top:44px;left:0;right:0;z-index:45;background:#FBE3E1;color:#7A1F18;padding:10px 20px;display:flex;gap:12px;align-items:center;font-weight:700;box-shadow:0 2px 8px rgba(20,30,50,.2)}
 .ss-halt button{font:inherit;padding:4px 10px;border:1px solid #B3261E;background:#FFFFFF;color:#7A1F18;border-radius:4px;cursor:pointer}
 /* 안내 문구도 전체 중지 띠와 같은 자리(맨 위 띠 바로 아래, 가로 전체)에 겹쳐 띄운다. 둘 다 있으면 안내 문구가 중지 띠 아래 */
-.ss-message{position:fixed;top:44px;left:0;right:0;z-index:46;background:#FFF4E5;color:#7A4A00;border-bottom:1px solid #F0C990;padding:10px 20px;font-size:13px;font-weight:700;box-shadow:0 2px 8px rgba(20,30,50,.2)}
+/* 알림(2026-12-18 사용자 요청: 설정할 때 알림이 떴는지 눈치채지 못하는 일이 많아 글자를 키우고 색 띠를 굵게) */
+.ss-message{position:fixed;top:44px;left:0;right:0;z-index:46;background:#FFF0D6;color:#6B3F00;border-bottom:1px solid #F0C990;border-left:8px solid #E08A00;padding:14px 20px;font-size:18px;line-height:1.35;font-weight:700;box-shadow:0 3px 12px rgba(20,30,50,.3)}
 .ss-halt:not([hidden]) + .ss-message{top:86px}
 .ss-message{display:flex;gap:12px;align-items:center}
 .ss-message[hidden]{display:none}
-.ss-message button{font:inherit;font-weight:700;padding:4px 10px;border:1px solid #C98A2E;background:#FFFFFF;color:#7A4A00;border-radius:4px;cursor:pointer}
+.ss-message button{font:inherit;font-size:16px;font-weight:700;padding:6px 16px;flex:0 0 auto;border:1px solid #C98A2E;background:#FFFFFF;color:#7A4A00;border-radius:4px;cursor:pointer}
 .ss-main{display:flex;gap:12px;padding:12px;flex-wrap:wrap;align-items:stretch;flex:1 1 auto;min-height:0}
 /* 왼쪽(대주 잔고 + 감시 목록) 전체 높이 = 오른쪽 청산 조건 설정 높이. 두 칸은 같은 높이로 나누고 표는 칸 안에서 세로 스크롤 */
 .ss-left{flex:999 1 560px;min-width:0;position:relative}
@@ -103,6 +104,8 @@ body.form-closed .fold-btn svg{transform:rotate(180deg)}
 .pill.nxt{background:var(--purple);color:#FFFFFF}
 .pill.none{background:transparent;color:transparent}
 .namecell{display:flex;align-items:center;gap:6px}
+/* 미수 박스(2026-12-18): 현금 박스(위) · 계좌 박스(아래) 오른쪽에 두 박스를 합친 높이로 붙는다(.kind.mi와 같은 빨강) */
+.namecell .mi-box{flex:0 0 auto;align-self:stretch;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;text-orientation:upright;letter-spacing:0;margin-left:-3px;padding:1px 2px;border:1px solid #E6B2AD;border-radius:3px;background:#FCEFEE;color:#9C2A22;font-size:10px;font-weight:600;line-height:1}
 .code{color:#6B7484;font-weight:400}
 .dae{background:#FBE3E1;color:#9C2A22;font-size:11px;padding:1px 6px;border-radius:3px;font-weight:500}
 .st{padding:2px 6px;border-radius:9px;font-size:12px;font-weight:500;white-space:nowrap}

@@ -122,6 +122,12 @@
     // 계좌마다 바탕색을 달리한다(2026-12-08 사용자 요청). 색은 서버가 주는 계좌 순서를 따른다(행 배경의 대주 파랑 · 신용 빨강과 겹치지 않는 색).
     const acctColor = x => { const i = accounts().findIndex(a => x.acct ? a.id === x.acct : acct8(a.account) === acct8(x.account)); return 'acct-c' + (Math.max(0, i) % 3); };
     const acctTag = x => { const a = x.account || x.acct || state?.account; return a ? el('span', { class: 'acct-tag ' + acctColor(x), title: '계좌 ' + acct8(a) }, acct8(a)) : ''; };
+    // 미수 박스(2026-12-18 사용자 요청): 계좌 현금미수금이 있는 계좌의 현금 행에 현금 박스 · 계좌 박스 오른쪽, 두 박스를 합친 높이로 붙인다. 종목별 미수는 키움이 주지 않아 그 계좌의 현금 보유분 전체에 붙는다.
+    const miTag = x => {
+        if (!isSpot(x) || x?.kind !== 'cash') return '';
+        const a = accounts().find(a => x.acct ? a.id === x.acct : acct8(a.account) === acct8(x.account));
+        return a && a.uncl > 0 ? el('span', { class: 'mi-box', title: '이 계좌에 현금미수금이 있습니다(종목별 미수는 키움이 주지 않아 계좌의 현금 보유분에 모두 표시)' }, '미수') : '';
+    };
     const shown = list => list.filter(x => (!acctFilter || x.acct === acctFilter) && (filter === 'all' || x.side === filter));
     function renderAccounts() {
         const sel = $('acct'), list = accounts();
@@ -188,7 +194,7 @@
         if (!lots.length) { body.append(el('tr', {}, el('td', { colspan: 9, class: 'empty' }, filter === 'spot' ? '현물 잔고가 없습니다' : filter === 'short' ? '대주 잔고가 없습니다' : '보유 종목이 없습니다'))); return; }
         for (const l of lots) {
             const tr = el('tr', { class: 'pick' + rowClass(l) + (l.key === selectedLot ? ' sel' : ''), tabindex: 0, onclick: () => pickLot(l.key), onkeydown: e => { if (e.key === 'Enter') pickLot(l.key); } },
-                el('td', { title: `${dispName(l)} ${l.code}` }, el('span', { class: 'namecell strong' }, badges(l.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, dispName(l), kindTag(l)), el('span', { class: 'code' }, l.code, acctTag(l))))),
+                el('td', { title: `${dispName(l)} ${l.code}` }, el('span', { class: 'namecell strong' }, badges(l.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, dispName(l), kindTag(l)), el('span', { class: 'code' }, l.code, acctTag(l))), miTag(l))),
                 el('td', { class: 'r' }, fmt(l.qty)), el('td', { class: 'r' + (l.able < l.qty ? ' warn' : '') }, fmt(l.able) + (l.able < l.qty ? ` (미체결 ${fmt(l.qty - l.able)})` : '')),
                 el('td', { class: 'r' }, fmt(lotAmt(l))), el('td', { class: 'r' }, fmt(l.sellPrice)), el('td', { class: 'r' }, fmt(l.price)),
                 el('td', { class: 'r ' + (l.pl > 0 ? 'pl-up' : l.pl < 0 ? 'pl-down' : '') }, `${l.pl > 0 ? '+' : ''}${fmt(l.pl)} (${l.rate > 0 ? '+' : ''}${l.rate.toFixed(2)}%)`),
@@ -352,7 +358,7 @@
             buttons.append(el('button', { type: 'button', class: 'btn small link', onclick: e => { e.stopPropagation(); showLog(w.id); } }, '기록'));
             body.append(el('tr', { class: 'pick' + rowClass(w) + (w.id === selectedWatch ? ' sel' : ''), onclick: () => pickWatch(w.id) },
                 el('td', {}, box), el('td', {}, el('span', { class: 'st ' + statusClass(w.status) }, w.status)),
-                el('td', { title: `${dispName(w)} ${w.code}` }, el('span', { class: 'namecell' }, badges(w.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, dispName(w), kindTag(w), w.entry || w.fromEntry ? el('span', { class: 'kind en', title: '진입 조건으로 등록한 건' }, '진입') : ''), el('span', { class: 'code' }, w.code, acctTag(w))))),
+                el('td', { title: `${dispName(w)} ${w.code}` }, el('span', { class: 'namecell' }, badges(w.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, dispName(w), kindTag(w), w.entry || w.fromEntry ? el('span', { class: 'kind en', title: '진입 조건으로 등록한 건' }, '진입') : ''), el('span', { class: 'code' }, w.code, acctTag(w))), miTag(w))),
                 el('td', { class: 'r' }, amtText(w)), el('td', { class: 'r' }, qtyText(w)), el('td', { class: 'wrap', title: condLabel(w) }, condTags(w)), el('td', { class: 'wrap', title: methodText(w) }, methodText(w)),
                 el('td', { class: 'wrap ' + (['실패', '확인 필요', '부분체결'].includes(w.status) ? 'loss' : 'muted') }, lastText(w)),
                 el('td', { title: w.loanDt }, short(w.loanDt)), el('td', { title: '~' + w.until }, '~' + short(w.until)), el('td', {}, buttons)));

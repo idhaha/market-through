@@ -464,6 +464,44 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         const r = await call('stkinfo', 'ka10001', { stk_cd: ex === 'NXT' ? code + '_NX' : code });
         return { name: String(r.stk_nm || '').trim(), cur: abs(r.cur_prc), exp: abs(r.exp_cntr_pric), volume: abs(r.trde_qty), open: abs(r.open_pric), upper: abs(r.upl_pric), lower: abs(r.lst_pric), base: abs(r.base_pric), blank: String(r.open_pric ?? '').trim() === '', ok: r.return_code === 0 };
     }
+    // 전일종가(2026-12-18 사용자 결정): KRX도 애프터마켓이 20:00까지라서 키움 기준가(base_pric = 15:30 정규장 종가) 대신
+    // 전 거래일 마지막 가격(통합 _AL 1분봉의 마지막 봉, 19:59)을 쓴다. 매일 20:01 이후 진입 대기 종목의 마지막 가격을 미리 읽어 두고(prevCloseNightly),
+    // 그때 못 읽은 종목만 판정 · 등록 때 읽는다. 못 읽으면 키움 기준가로 대신하지 않고 0을 돌려주며 prevNote(code)에 이유를 남긴다(화면 알림).
+    // 기준가와 30%를 넘게 다르면(액면분할 · 권리락 같은 수정 기준가 날) 분봉이 수정 전 값일 수 있어 이것도 읽지 못한 것으로 보고 알린다.
+    const prevCloseCache = new Map(), compactDay = d => d.replaceAll('-', ''), dayBefore = d => new Date(Date.parse(d + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+    const prevNote = code => prevCloseCache.get(code)?.reason || '';
+    async function readPrevClose(code, b) { // b: 이 날짜(포함)까지의 마지막 분봉
+        const r = await call('chart', 'ka10080', { stk_cd: code + '_AL', tic_scope: '1', upd_stkpc_tp: '0', base_dt: compactDay(b) });
+        const row = (Array.isArray(r.stk_min_pole_chart_qry) ? r.stk_min_pole_chart_qry : []).find(x => String(x.cntr_tm || '').slice(0, 8) <= compactDay(b) && abs(x.cur_prc) > 0);
+        prevCloseCache.set(code, row ? { b, price: abs(row.cur_prc), at: now() } : { b, price: 0, at: now(), reason: `전일 마지막 분봉을 읽지 못했습니다(${r.return_msg || r.error || r.networkError || '분봉 없음'})` });
+    }
+    async function prevCloseOf(code, q, retry = false) { // retry: 사용자가 누른 등록 · 시세 읽기는 실패 뒤 1분을 기다리지 않고 바로 다시 읽는다
+        // 장중에는 어제까지의 마지막 가격(이미 정해진 값), 장이 끝난 20:01 뒤에는 오늘까지의 마지막 가격(다음 거래일 판정용)을 읽는다. 아직 형성되지 않은 오늘 종가는 쓰지 않는다.
+        const { day: today, minutes } = kstParts(now()), want = minutes >= 1201 ? today : dayBefore(today);
+        let c = prevCloseCache.get(code);
+        if (!(c && c.b === want && (c.price || !retry && now() - c.at < 60000))) { try { await readPrevClose(code, want); } catch (e) { prevCloseCache.set(code, { b: want, price: 0, at: now(), reason: '전일 마지막 분봉을 읽지 못했습니다(' + String(e.message || e) + ')' }); } c = prevCloseCache.get(code); }
+        if (!c.price) return 0;
+        const base = q?.base || 0;
+        if (base && Math.abs(c.price / base - 1) > 0.3) { c.reason = `전일 마지막 가격 ${won(c.price)}원이 키움 기준가 ${won(base)}원과 30% 넘게 달라 쓰지 않습니다(액면분할 · 권리락 가능, 확인 필요)`; return 0; }
+        c.reason = '';
+        return c.price;
+    }
+    // 매일 20:01 이후 진입 대기 종목의 오늘 마지막 가격을 읽어 둔다(내일 판정 때 바로 쓴다). 못 읽으면 화면 알림(기록 · 판정 칸)을 남기고 5분 뒤 다시 읽는다.
+    async function prevCloseNightly(t, day, minutes) {
+        if (minutes < 1201 || !entryEnabled()) return;
+        for (const e of state.entries) {
+            if (e.status !== '진입 대기' || !e.enabled) continue;
+            const c = prevCloseCache.get(e.code);
+            if (c && c.b === day && (c.price || t - c.at < 300000)) { if (!c.price) e.lastCheck = { at: t, text: c.reason }; continue; }
+            try { await readPrevClose(e.code, day); } catch (err) { prevCloseCache.set(e.code, { b: day, price: 0, at: now(), reason: '전일 마지막 분봉을 읽지 못했습니다(' + String(err.message || err) + ')' }); }
+            const r = prevCloseCache.get(e.code);
+            if (!r.price) { e.lastCheck = { at: t, text: r.reason }; if (e.prevWarn !== day) { e.prevWarn = day; event(e, '알림', r.reason + ' · 내일 판정 때 다시 읽습니다'); save(); } }
+        }
+    }
+    // 판정에 쓸 전일종가: 전일종가 대비 조건만 필요하다(가격 · 이평 조건은 쓰지 않으므로 -1로 통과시킴).
+    const prevFor = async (e, q) => e.cmp === 'prev' ? await prevCloseOf(e.code, q) : -1;
+    // 판정 때 전일종가를 못 읽었을 때의 알림: 판정 칸에 이유를 보이고, 기록에는 하루 한 번만 남긴다.
+    function prevMissing(e, t, day) { const why = prevNote(e.code) || '전일 마지막 가격을 읽지 못했습니다'; e.lastCheck = { at: t, text: '전일종가 없음 · ' + why }; if (e.prevWarn !== day + 'j') { e.prevWarn = day + 'j'; event(e, '알림', why + ' · 읽을 때까지 판정하지 않습니다'); save(); } }
     // 정정 기준 호가: 대주상환(매수)은 매도1호가, 현물 매도는 매수1호가
     async function bestAsk(code, ex) { const r = await call('mrkcond', 'ka10004', { stk_cd: ex === 'NXT' ? code + '_NX' : code }); return abs(spot ? r.buy_fpr_bid : r.sel_fpr_bid); }
     // 정규장 주문 거래소(2026-11-20 사용자 결정): NXT 거래 종목은 SOR(키움이 KRX · NXT 중 유리한 곳으로 보냄), NXT 비대상은 KRX.
@@ -688,6 +726,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             if (!enabled() || state.halted) return;
             const seg = segmentAt(t, openDate);
             await entryStep(t, seg);
+            await prevCloseNightly(t, day, minutes);
             const watching = state.watches.filter(w => w.status === '감시중' && w.enabled && !running.has(w.id));
             // 단일가 시간(15:20~15:30 KRX 종가 · 15:30~15:40 NXT 애프터)에는 판정 · 주문하지 않는다(2026-12-17 사용자 결정: 15:21~15:29 예상체결가에서 청산돼 버림,
             // 이 구간은 의미 없는 호가가 많다). 예전에는 예상체결가(ka10007)로 판정했다. 단일가 전에 이미 낸 주문은 그대로 두고, 단일가가 끝난 뒤 체결가로 다시 판정한다.
@@ -844,12 +883,14 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         if (!/^[0-9A-Z]{6}$/.test(code)) entryBad('종목을 고르세요');
         const q = await quote(code, 'KRX');
         if (!q.ok || !q.base) entryBad('종목 시세를 읽지 못했습니다. 종목코드를 확인하세요');
+        const prevC = await prevCloseOf(code, q, true);
         const base = ['price', 'nxtopen'].includes(input.entryBase) ? input.entryBase : 'open', op = ENTRY_OPS[input.entryOp] ? input.entryOp : 'le', cmp = input.entryCmp || 'prev';
         // 모르는 비교 기준을 전일종가 대비로 바꿔 주문하지 않는다.
         if (cmp !== 'prev' && cmp !== 'price' && !ENTRY_MA[cmp]) entryBad('진입 비교 기준이 잘못됐습니다. 화면을 새로고침하세요');
         const pct = Math.round((parseFloat(String(input.entryPct ?? '3').normalize('NFKC').replace(/[^0-9.+-]/g, '')) || 0) * 10) / 10, refPrice = Math.round(num(input.entryPrice));
         if (cmp === 'prev' && !(Math.abs(pct) >= 0 && Math.abs(pct) <= 50)) entryBad('진입 %는 -50~+50%입니다');
         if (cmp === 'price' && !(refPrice > 0)) entryBad('진입 기준 가격을 입력하세요');
+        if (cmp === 'prev' && !prevC) entryBad('전일종가를 읽지 못해 등록할 수 없습니다. ' + (prevNote(code) || '잠시 뒤 다시 시도하세요'));
         // NXT 시가: 2026-12-13 사용자 요청으로 서버 · 화면에서 열었다(서버가 nxtOpenEnabled를 켠다. 서비스 기본값은 꺼짐).
         if (base === 'nxtopen' && !nxtOpenEnabled()) entryBad('NXT 시가 진입은 이 서버에서 켜지 않았습니다');
         if (base === 'nxtopen' && !await nxtEligible(code)) entryBad('NXT에서 거래하지 않는 종목입니다');
@@ -857,7 +898,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         const e = { base, op, cmp, pct: cmp === 'prev' ? pct : 0, refPrice: cmp === 'price' ? refPrice : 0, etf };
         const ma = ENTRY_MA[cmp] ? await entryMa(code, cmp) : null;
         // 이평 기준은 값이 계속 바뀌고 시가 전에는 아직 없을 수 있어 상하한가 검사를 하지 않는다.
-        const thr = ma ? (ma.value ? entryThreshold(e, q.base, ma.value) : 0) : entryThreshold(e, q.base);
+        const thr = ma ? (ma.value ? entryThreshold(e, prevC, ma.value) : 0) : entryThreshold(e, prevC);
         if (ma) { /* 검사 없음 */ }
         else if (q.upper && thr > q.upper) entryBad(`환산가 ${won(thr)}원이 상한가 ${won(q.upper)}원보다 높습니다`);
         else if (q.lower && thr < q.lower) entryBad(`환산가 ${won(thr)}원이 하한가 ${won(q.lower)}원보다 낮습니다`);
@@ -873,7 +914,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             // 08:00 전의 NXT 시가는 전날 값일 수 있어 보지 않는다.
             if (base === 'nxtopen' && (minutes >= 530 || minutes >= 480 && (await quote(code, 'NXT')).open > 0)) entryBad('오늘은 이미 NXT 시가가 지났습니다. 진입 유효기간을 다음 거래일로 하세요');
         }
-        const est = base !== 'price' ? (thr || q.cur || q.base) : (q.cur || thr || q.base);
+        const est = base !== 'price' ? (thr || q.cur || prevC || q.base) : (q.cur || thr || prevC || q.base);
         let plan = null;
         if (input.stopOn || input.profitOn) {
             const exitInput = { ...input, lotKey: undefined };
@@ -882,7 +923,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         return { code, name: q.name || prev?.name || code, etf, nxt: await nxtEligible(code), credit: !!input.entryCredit, base, op, cmp, pct: e.pct, refPrice: e.refPrice, qtyMode, qtyValue, ticks, upperLimit: !!input.entryUpper,
             until: until.value, untilNote: until.note, exitInput: plan ? Object.fromEntries(['stopOn', 'stopMode', 'stopPct', 'stopBasis', 'trigger', 'profitOn', 'targetOn', 'targetMode', 'targetPct', 'targetBasis', 'target', 'trailOn', 'trailMin', 'trailMa', 'ticks', 'upperLimit', 'fix', 'chasePct', 'qtyMode', 'qtyValue', 'allLots', 'cancelPending', 'until'].map(k => [k, input[k]])) : null,
             plan: plan ? { stopOn: plan.stopOn, trigger: plan.trigger, stopMode: plan.stopMode, stopPct: plan.stopPct, profitOn: plan.profitOn, targetOn: plan.targetOn, target: plan.target, targetMode: plan.targetMode, targetPct: plan.targetPct, trailOn: plan.trailOn, trailMin: plan.trailMin, trailMa: plan.trailMa, estEntry: est } : null,
-            threshold: thr, prevClose: q.base };
+            threshold: thr, prevClose: prevC || q.base };
     }
     async function createEntry(input) {
         if (!spot) entryBad('진입은 현물에서만 쓸 수 있습니다');
@@ -919,7 +960,9 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         if (!/^[0-9A-Z]{6}$/.test(code)) entryBad('종목코드가 잘못됐습니다');
         const q = await quote(code, 'KRX');
         if (!q.ok) throw Object.assign(new Error('종목 시세를 읽지 못했습니다'), { status: 404 });
-        return { code, name: q.name, prev: q.base, price: q.cur, upper: q.upper, lower: q.lower, open: q.open, nxt: await nxtEligible(code), etf: await requireEtf(code), now: now(), ...(ENTRY_MA[cmp] ? { maCmp: cmp, ...await (async () => { const m = await entryMa(code, cmp); return { ma: m.value, maNote: m.reason || '' }; })() } : {}) };
+        const prev = await prevCloseOf(code, q, true);
+        if (!prev && !ENTRY_MA[cmp]) entryBad('전일종가를 읽지 못했습니다. ' + (prevNote(code) || '잠시 뒤 다시 시도하세요'));
+        return { code, name: q.name, prev, price: q.cur, upper: q.upper, lower: q.lower, open: q.open, nxt: await nxtEligible(code), etf: await requireEtf(code), now: now(), ...(ENTRY_MA[cmp] ? { maCmp: cmp, ...await (async () => { const m = await entryMa(code, cmp); return { ma: m.value, maNote: m.reason || '' }; })() } : {}) };
     }
     async function sendBuy(e, o, price) {
         // 현금 매수 kt10000, 신용 매수 kt10006(공식 명세에 신용구분 · 대출일 칸이 없다. 실계좌 시험 전에는 켜지 않는다)
@@ -1046,8 +1089,10 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
                     }
                     ma = m.value;
                 }
+                const prevO = await prevFor(e, q);
+                if (!prevO) { prevMissing(e, t, day); if (minutes >= 630) { e.seen.judged = true; event(e, '판정', '10:30까지 전일종가를 읽지 못해 오늘은 판정하지 않습니다'); await entryDayEnd(e, day); } continue; }
                 e.seen.judged = true;
-                const thr = entryThreshold(e, q.base, ma);
+                const thr = entryThreshold(e, prevO, ma);
                 if (!e.seen.pre) { event(e, '시가 놓침', `시가 ${won(q.open)}이 정해진 뒤에 감시를 시작해 오늘은 판정하지 않습니다(놓치면 그날 종료)`); e.lastCheck = { at: t, text: '시가 놓침 · 오늘은 판정 안 함' }; await entryDayEnd(e, day); continue; }
                 const atLimit = !!(q.upper && q.open >= q.upper || q.lower && q.open <= q.lower);
                 e.lastCheck = { at: t, ex: 'KRX', price: q.open, text: `KRX 시가 ${won(q.open)} ${ENTRY_OPS[e.op][0]} ${won(thr)} ${entryHit(e.op, q.open, thr) ? '→ 조건 맞음' : '→ 조건 밖'}` };
@@ -1065,13 +1110,14 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
             const randomEnd = seg.id === 'KRX' && openingRandomEnd(t), sources = [seg.ex]; if (seg.dual && !randomEnd && e.nxt) sources.push('NXT');
             const seen = []; let prevClose = 0, noExp = '';
             for (const ex of sources) {
-                if (seg.auction) { const x = await expectedPrice(e.code, ex); if (x.ok && x.exp) { seen.push({ ex, price: x.exp, expected: true }); if (!prevClose) prevClose = (await quote(e.code, 'KRX')).base; continue; } noExp = `${ex} 예상체결가 기준 · 아직 예상체결가 없음`; if (seg.id === 'KRX_CLOSE') continue; }
+                if (seg.auction) { const x = await expectedPrice(e.code, ex); if (x.ok && x.exp) { seen.push({ ex, price: x.exp, expected: true }); if (!prevClose) prevClose = await prevFor(e, await quote(e.code, 'KRX')); continue; } noExp = `${ex} 예상체결가 기준 · 아직 예상체결가 없음`; if (seg.id === 'KRX_CLOSE') continue; }
                 const q = await quote(e.code, ex);
                 if (randomEnd && !(q.ok && q.open > 0)) { noExp = 'KRX 시가 단일가 · 시가 결정 뒤 판정'; continue; }
-                if (q.ok && q.cur && q.volume) seen.push({ ex, price: q.cur }); if (q.base && ex === 'KRX') prevClose = q.base;
+                if (q.ok && q.cur && q.volume) seen.push({ ex, price: q.cur }); if (q.base && ex === 'KRX') prevClose = await prevFor(e, q);
             }
-            if (!prevClose) prevClose = (await quote(e.code, 'KRX')).base;
-            if (!seen.length || !prevClose) { e.lastCheck = { at: t, text: noExp || `${seg.ex} 오늘 체결 없음` }; continue; }
+            if (!prevClose) prevClose = await prevFor(e, await quote(e.code, 'KRX'));
+            if (seen.length && !prevClose) { prevMissing(e, t, day); continue; }
+            if (!seen.length) { e.lastCheck = { at: t, text: noExp || `${seg.ex} 오늘 체결 없음` }; continue; }
             let ma = 0;
             if (ENTRY_MA[e.cmp]) { const m = await entryMa(e.code, e.cmp); if (!m.value) { e.lastCheck = { at: t, text: `${ENTRY_MA[e.cmp].label} 대기 · ${m.reason}` }; continue; } ma = m.value; }
             const thr = entryThreshold(e, prevClose, ma), pick = (e.op === 'le' || e.op === 'lt') ? seen.reduce((a, b) => b.price < a.price ? b : a) : seen.reduce((a, b) => b.price > a.price ? b : a);
@@ -1104,7 +1150,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         if (e.seen.pre && !e.seen.cleared && q.open === e.seen.before) return waiting();
         e.seen.judged = true;
         if (!e.seen.pre) { event(e, '시가 놓침', `NXT 시가 ${won(q.open)}이 정해진 뒤에 감시를 시작해 오늘은 판정하지 않습니다(놓치면 그날 종료)`); e.lastCheck = { at: t, text: '시가 놓침 · 오늘은 판정 안 함' }; return entryDayEnd(e, day); }
-        const prev = (await quote(e.code, 'KRX')).base; if (!prev) { e.seen.judged = false; return; }
+        const prev = await prevFor(e, await quote(e.code, 'KRX')); if (!prev) { e.seen.judged = false; prevMissing(e, t, day); return; }
         let ma = 0;
         if (ENTRY_MA[e.cmp]) { const m = await entryMa(e.code, e.cmp); if (!m.value) { e.seen.judged = false; e.lastCheck = { at: t, text: `${ENTRY_MA[e.cmp].label} 대기 · ${m.reason}` }; return; } ma = m.value; }
         const thr = entryThreshold(e, prev, ma), hit = entryHit(e.op, q.open, thr);

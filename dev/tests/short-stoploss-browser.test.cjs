@@ -280,7 +280,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         const wide = await page.evaluate(() => [...document.querySelectorAll('#lotsTable thead th')].map(h => Math.round(h.getBoundingClientRect().width)));
         // 날짜 · 보유 · 가능수량은 기본 폭 그대로, 종목 · 가격 · 평가손익만 기본 폭 비율로 넓어짐(2026-11-20 사용자 요청: 날짜는 딱 맞게)
         assert.deepEqual([wide[1], wide[2], wide[3], wide[7], wide[8]], [60, 70, 84, 72, 72], JSON.stringify(wide)); // 열 순서 2026-11-24(2026-12-02 공매도액 추가): 종목 · 보유수량 · 가능수량 · 공매도액 · 공매도단가 · 현재가 · 평가손익 · 대출일 · 만기일
-        assert.ok(Math.abs(wide[0] / wide[6] - 150 / 120) < 0.05, JSON.stringify(wide));
+        assert.ok(Math.abs(wide[0] / wide[6] - 176 / 120) < 0.05, JSON.stringify(wide));
         await page.setViewportSize({ width: 1304, height: 880 });
         const fit = await page.evaluate(() => { const f = document.querySelector('.ss-form'); return { page: document.documentElement.scrollHeight - innerHeight, form: f.scrollHeight - f.clientHeight, wrapped: f.getBoundingClientRect().top > 100 }; });
         assert.deepEqual(fit, { page: 0, form: 0, wrapped: false }, JSON.stringify(fit));
@@ -518,6 +518,11 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.deepEqual(await sp.$$eval('#lotsTable tbody tr.pick', t => t.map(x => x.querySelector('.name').innerText.replace(/\s+/g, ' ').trim())), ['삼성전자현금', '*성신양회융자'], '현금 · 융자 줄, 대주 행은 빠짐');
         await sp.waitForFunction(() => /현금미수금/.test(document.getElementById('unclTags').textContent));
         assert.equal(await sp.innerText('#unclTags'), '3699-5772 현금미수금 있음');
+        // 미수 박스(2026-12-18 사용자 요청): 미수 있는 계좌의 현금 행만, 현금 · 계좌 박스 오른쪽에 두 박스 높이로
+        assert.deepEqual(await sp.$$eval('#lotsTable tbody tr.pick', t => t.map(x => x.querySelector('.mi-box')?.textContent || '')), ['미수', ''], '현금 행만 미수 박스, 융자 행은 없음');
+        assert.deepEqual(await sp.$eval('#lotsTable tbody tr.pick .mi-box', b => { const r = b.getBoundingClientRect(), n = b.parentElement.querySelector('.nm').getBoundingClientRect(), k = b.parentElement.querySelector('.kind').getBoundingClientRect(), c = b.parentElement.querySelector('.acct-tag').getBoundingClientRect();
+            return { right: r.left >= Math.max(k.right, c.right) - 0.5, sameH: Math.abs(r.height - n.height) <= 1, covers: r.top <= k.top + 0.5 && r.bottom >= c.bottom - 0.5 }; }), { right: true, sameH: true, covers: true });
+        assert.equal(await sp.$$eval('#lotsTable tbody tr.pick .code', t => t.filter(c => c.scrollWidth > c.clientWidth + 0.5).length), 0, '미수 박스를 붙여도 종목코드 · 계좌 박스가 잘리지 않음')
         assert.deepEqual(await sp.$$eval('#ticks option', o => [o[0].textContent, o.at(-1).textContent]), ['-10틱', '-1틱']);
         assert.deepEqual(await sp.$$eval('#chasePct option', o => [o[0].textContent, o.at(-1).textContent]), ['-10%', '-1%']);
         assert.deepEqual(await sp.evaluate(() => [...document.querySelectorAll('#slBox .ge, #targetSub .le, #trOp')].map(x => x.innerText.trim())), ['≧', '≧', '≦', '≦', '≦'], '목표가 ≧ · 트레일링 ≦ · 손절 ≦(화면 순서)');
