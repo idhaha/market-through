@@ -356,29 +356,30 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
             await op.close();
         }
         // 설정란 i 풍선은 왼쪽 칸 경계에 잘리지 않고 창 안에 다 보인다(2026-11-20 사용자 지적)
-        for (const label of ['미체결 정정 설명', '수량 설명', '주문 거래소 설명']) {
+        for (const label of ['미체결 정정 설명', '수량 설명']) {
             // 설정란이 세로로 스크롤되므로(2026-11-28) 먼저 보이게 스크롤한 뒤 올린다(스크롤하면 풍선이 닫힌다)
             await page.locator(`.ss-form [aria-label="${label}"]`).scrollIntoViewIfNeeded(); await page.waitForTimeout(150);
             await page.hover(`.ss-form [aria-label="${label}"]`);
             const b = await page.evaluate(() => { const r = document.getElementById('floatTip').getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, vis: getComputedStyle(document.getElementById('floatTip')).display, w: innerWidth, h: innerHeight }; });
             assert.ok(b.vis === 'block' && b.l >= 0 && b.r <= b.w && b.t >= 0 && b.b <= b.h, label + ' ' + JSON.stringify(b));
         }
-        // 주문 거래소 i 풍선에 엔진 시간표(8줄)와 장 마감 뒤 정리(2026-11-24 사용자 요청), 창(1220×880) 안에 다 보임
-        await page.hover('.ss-form [aria-label="주문 거래소 설명"]');
-        assert.equal(await page.locator('#floatTip table.tt tbody tr').count(), 8);
-        assert.match(await page.textContent('#floatTip'), /15:30~15:40: NXT 애프터 단일가라 새로 판정/);
-        assert.equal(await page.locator('#floatTip .mk-unk').count(), 0, '? 칸 없음(11/30 08:00~08:50 SOR 확인으로 모두 채움)');
-        assert.match(await page.textContent('#floatTip'), /11\/30 08:20 프리마켓 SOR 주문도 NXT에서 체결/);
+        assert.equal(await page.locator('.ss-form [aria-label="주문 거래소 설명"]').count(), 0, '주문 거래소 i는 주문창 i(정책)로 합쳐졌다(2026-12-18 사용자 요청)');
+        await page.mouse.move(5, 5);
+        // 정책 i
+        await page.click('#policyBtn'); assert.match(await page.textContent('#policyBody'), /추격 한도/);
+        // 주문 거래소 설명 합침(2026-12-18): 막대 · 표 · 장 시작 · 종가 단일가 · 장 마감 뒤 설명이 주문창 i 안에 그대로 있다
+        assert.equal(await page.locator('#policyBody .exbar').count(), 1, '시간대 막대');
+        assert.equal(await page.locator('#policyBody table:nth-of-type(2) tbody tr').count(), 8);
+        assert.match(await page.textContent('#policyBody'), /15:30~15:40: NXT 애프터 단일가라 새로 판정/);
+        assert.equal(await page.locator('#policyBody .mk-unk').count(), 0, '? 칸 없음(11/30 08:00~08:50 SOR 확인으로 모두 채움)');
+        assert.match(await page.textContent('#policyBody'), /11\/30 08:20 프리마켓 SOR 주문도 NXT에서 체결/);
         // 11/25 실계좌 시험 결과가 풍선 표와 설명에도 보인다(2026-11-26 사용자 요청)
-        const tipText = await page.textContent('#floatTip');
+        const tipText = await page.textContent('#policyBody');
         assert.match(tipText, /접수 × 장개시전 \(11\/25\)/); assert.match(tipText, /접수 ○ · 체결 ○ → NXT \(11\/25\)/);
         assert.match(tipText, /2번 모두 NXT에서 체결/); assert.match(tipText, /NXT는 08:50~09:00 · 15:20~15:30에 신규 주문을 받지 않습니다/);
         // 2026-12-02: 09:00:30 정정 보류 · 15:20:05부터 KRX 예상체결가(ka10007) 설명
         assert.match(tipText, /09:00~09:00:30: KRX 시가 단일가/); assert.match(tipText, /15:20~15:30: KRX 종가 단일가라 판정 · 주문하지 않습니다/); assert.match(tipText, /15:30~15:40: NXT 애프터 단일가라 새로 판정 · 주문하지 않습니다/); assert.doesNotMatch(tipText, /예상체결가로 판정합니다/);
-        assert.ok(await page.$eval('#floatTip', f => f.scrollWidth <= f.clientWidth + 1), '풍선 표가 가로로 넘치지 않음');
-        await page.mouse.move(5, 5);
-        // 정책 i
-        await page.click('#policyBtn'); assert.match(await page.textContent('#policyBody'), /추격 한도/);
+
         // 정책 표 3개: 확인 주기(3줄) · 엔진 시간표(8줄, 2026-11-24) · 서버 재시작(5줄)
         assert.equal(await page.locator('#policyBody table').count(), 3);
         assert.ok((await page.locator('#policyBody table').nth(0).textContent()).includes('내 주문체결(00) · 3초 조회')); assert.equal(await page.locator('#policyBody table').nth(0).locator('tbody tr').count(), 3);

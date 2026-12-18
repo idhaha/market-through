@@ -320,3 +320,7 @@ body:not(.side-spot) #enBox{display:none}
 /* 현물 설정란 가로폭: 진입 박스를 펴도 접어도 대주 화면과 같은 463px(2026-12-05) */
 body.side-spot .ss-form{min-width:463px}
 .en-acct{display:inline-flex;align-items:center;margin-left:8px;margin-right:0}.en-acct .inp{width:104px}.en-credit{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}.box.en>.row:first-child{flex-wrap:nowrap}.box.en>.row:first-child .en-sum{min-width:0}
+
+/* 주문 거래소 막대(정책 창, 2026-12-18) */
+.policy .exwrap{max-width:620px;margin:6px 0 4px}
+.policy .exlabels{color:#545E6E}
