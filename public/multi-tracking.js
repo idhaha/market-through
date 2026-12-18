@@ -547,7 +547,7 @@
     const hitCache = new WeakMap(); // 지난 시점까지 계산은 무거워서 자료와 설정이 같으면 다시 하지 않는다
     function trendHits(code, past, day = days.at(-1)) {
         const mode = $('trend').value;
-        if (mode === 'all') return { s: [], p: [] };
+        if (mode === 'all') return { s: [], p: [], both: false };
         const part = dataOf(code, day);
         if (!part) return null;
         const isLast = day === days.at(-1); // 더 불러온 지난날은 마지막 값이 묵었는지 보지 않는다
@@ -557,25 +557,32 @@
         const step = +$('step').value, gap = +$('gap').value, program = row => row[3] || NaN; // 0은 화면처럼 빈 값
         const live = isLast && day === overview?.today && !!overview?.live; // 장중의 오늘만 축을 추정한다
         const spans = $('method').value === 'C' ? { s: axisSpan(part, 's', live), p: axisSpan(part, 'p', live) } : null;
-        const run = (s, p, until) => $('method').value === 'C'
-            ? slopeAxis(part.strength, row => row[1], spans.s, gap, +$('rateS').value, step, bars, hits, dir, s, until) && slopeAxis(part.supply || [], program, spans.p, gap, +$('rateP').value, step, bars, hits, dir, p, until)
+        const runS = (s, until) => $('method').value === 'C'
+            ? slopeAxis(part.strength, row => row[1], spans.s, gap, +$('rateS').value, step, bars, hits, dir, s, until)
             : $('method').value === 'B'
-            ? slopeOf(part.strength, row => row[1], part.cell?.s, gap, +$('angleS').value, step, bars, hits, dir, s, until) && slopeOf(part.supply || [], program, part.cell?.p, gap, +$('angleP').value, step, bars, hits, dir, p, until)
-            : trendOf(part.strength, row => row[1], +$('maS').value, step, bars, hits, dir, s, until) && trendOf(part.supply || [], row => row[3], +$('maP').value, step, bars, hits, dir, p, until);
-        // 둘 다 통과한 시점만 점으로 남긴다(한 선만 통과한 시점의 점이 섞이지 않게 임시로 받았다가 옮긴다)
-        const check = (s, p, until) => { const a = [], b = [], ok = run(a, b, until); if (ok) { s.push(...a); p.push(...b); } return ok; };
-        const now = { s: [], p: [] };
-        if (!check(now.s, now.p, isLast ? undefined : 1e9)) { if (!past) return null; }
-        if (!past) return now;
-        // 지난 시점까지(2026-12-12): 그 분을 마지막 봉으로 보았을 때도 둘 다 만족했으면 그때의 인정 봉도 점으로 남긴다
+            ? slopeOf(part.strength, row => row[1], part.cell?.s, gap, +$('angleS').value, step, bars, hits, dir, s, until)
+            : trendOf(part.strength, row => row[1], +$('maS').value, step, bars, hits, dir, s, until);
+        const runP = (p, until) => $('method').value === 'C'
+            ? slopeAxis(part.supply || [], program, spans.p, gap, +$('rateP').value, step, bars, hits, dir, p, until)
+            : $('method').value === 'B'
+            ? slopeOf(part.supply || [], program, part.cell?.p, gap, +$('angleP').value, step, bars, hits, dir, p, until)
+            : trendOf(part.supply || [], row => row[3], +$('maP').value, step, bars, hits, dir, p, until);
+        // 종목을 보여 줄지는 두 선이 같은 시각에 모두 통과해야 하지만(both), 점은 선마다 자기 조건을 통과한 시점에 찍는다(2026-12-18 사용자 결정).
+        // 통과하지 못한 선이 임시로 받은 봉은 버린다.
+        const check = until => { const a = [], b = [], okS = runS(a, until), okP = runP(b, until); return { s: okS ? a : [], p: okP ? b : [], both: okS && okP }; };
+        const now = check(isLast ? undefined : 1e9);
+        if (!now.both && !past) return null;
+        if (!past) return { s: now.s, p: now.p, both: true };
+        // 지난 시점까지(2026-12-12): 그 분을 마지막 봉으로 보았을 때 통과한 선의 인정 봉도 점으로 남긴다
         const s = new Set(now.s), p = new Set(now.p);
-        for (const row of part.strength) { const a = [], b = []; if (check(a, b, row[0])) { a.forEach(m => s.add(m)); b.forEach(m => p.add(m)); } }
-        const value = !past ? null : { s: [...s], p: [...p] };
+        let both = now.both;
+        for (const row of part.strength) { const r = check(row[0]); r.s.forEach(m => s.add(m)); r.p.forEach(m => p.add(m)); both = both || r.both; }
+        const value = { s: [...s], p: [...p], both };
         hitCache.set(part, { key: cacheKey, value });
         return value;
     }
-    // '과거' 체크(2026-12-12): 불러온 날들 중 하루라도 두 선이 함께 조건을 만족한 시점이 있던 종목도 보인다(분석용). 끄면 가장 최근 날의 마지막 값 기준(장중에는 지금 만족하는 종목만).
-    const trendMatch = code => $('anyDay').checked && $('trend').value !== 'all' ? days.some(day => { const hit = trendHits(code, true, day); return !!hit && hit.s.length > 0 && hit.p.length > 0; }) : !!trendHits(code);
+    // '과거' 체크(2026-12-12): 불러온 날들 중 하루라도 두 선이 같은 시각에 함께 조건을 만족한 시점이 있던 종목도 보인다(분석용). 끄면 가장 최근 날의 마지막 값 기준(장중에는 지금 만족하는 종목만).
+    const trendMatch = code => $('anyDay').checked && $('trend').value !== 'all' ? days.some(day => { const hit = trendHits(code, true, day); return !!hit && hit.both; }) : !!trendHits(code);
     // 추세 필터를 켜면 체결강도 범위는 전체로 잠그고, 끄면 고른 범위로 돌려 놓는다(고른 값은 strongChoice에 남는다).
     let strongChoice = '';
     // 횟수는 봉 수를 넘을 수 없다: 봉 수보다 큰 횟수 선택지는 막고, 이미 골라 둔 값이 넘으면 봉 수로 낮춘다
