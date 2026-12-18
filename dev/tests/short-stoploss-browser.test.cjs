@@ -45,7 +45,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
             { stk_cd: 'A004980', stk_nm: '성신양회', crd_tp: '03', crd_tp_nm: '유통융자', crd_loan_dt: '20261125', rmnd_qty: '20', trde_able_qty: '20', pur_pric: '6900', pur_amt: '138000', cur_prc: '7000', evltv_prft: '2000', prft_rt: '1.45' },
             { stk_cd: 'A004980', stk_nm: '/성신양회', crd_tp: '05', crd_tp_nm: '대주', crd_loan_dt: '20261123', rmnd_qty: '1', trde_able_qty: '1', pur_pric: '7030', cur_prc: '7000' }] });
         if (api === 'ka10085') return r({ acnt_prft_rt: [{ stk_cd: '004980', loan_dt: '20261125', expr_dt: '20270325' }] });
-        if (api === 'kt00005') return r({ ch_uncla: '5000' });
+        if (api === 'kt00005') return r({ ch_uncla: '5000', entr_d1: '-00015826094', entr_d2: '000003736581' });
         if (api === 'ka10001') return r({ cur_prc: '+7000', trde_qty: '100', upl_pric: '+9100', lst_pric: '+4900', base_pric: '7000' });
         if (api === 'ka10080') { const N = Number(body.tic_scope) * 60000, last = Math.floor(clock.t / N) * N; return r({ stk_min_pole_chart_qry: [7000, ...Array(9).fill(7020)].map((c, i) => ({ cntr_tm: new Date(last - i * N + 9 * 3600000).toISOString().replace(/\D/g, '').slice(0, 14), cur_prc: '-' + c })) }); }
         return r({});
@@ -280,7 +280,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         const wide = await page.evaluate(() => [...document.querySelectorAll('#lotsTable thead th')].map(h => Math.round(h.getBoundingClientRect().width)));
         // 날짜 · 보유 · 가능수량은 기본 폭 그대로, 종목 · 가격 · 평가손익만 기본 폭 비율로 넓어짐(2026-11-20 사용자 요청: 날짜는 딱 맞게)
         assert.deepEqual([wide[1], wide[2], wide[3], wide[7], wide[8]], [60, 70, 84, 72, 72], JSON.stringify(wide)); // 열 순서 2026-11-24(2026-12-02 공매도액 추가): 종목 · 보유수량 · 가능수량 · 공매도액 · 공매도단가 · 현재가 · 평가손익 · 대출일 · 만기일
-        assert.ok(Math.abs(wide[0] / wide[6] - 176 / 120) < 0.05, JSON.stringify(wide));
+        assert.ok(Math.abs(wide[0] / wide[6] - 150 / 120) < 0.05, JSON.stringify(wide));
         await page.setViewportSize({ width: 1304, height: 880 });
         const fit = await page.evaluate(() => { const f = document.querySelector('.ss-form'); return { page: document.documentElement.scrollHeight - innerHeight, form: f.scrollHeight - f.clientHeight, wrapped: f.getBoundingClientRect().top > 100 }; });
         assert.deepEqual(fit, { page: 0, form: 0, wrapped: false }, JSON.stringify(fit));
@@ -306,7 +306,9 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.ok(seenTokens.has('S' + tok.slice(0, 8)) && !seenTokens.has(tok), '여는 토큰은 바꾸는 데만 쓰고 대주 API에는 창 토큰'); assert.equal(await np.evaluate(() => location.hash), '', '주소에서 토큰을 지운다');
         // 항상 위 체크박스(2026-11-26 사용자 요청): 독립창 앱에서만 보이고, 켜고 끄면 앱에 topmost 메시지를 보낸다. 머리줄이 넘치지 않는다.
         assert.equal(await page.isVisible('#topmostWrap'), false, '브라우저에서는 항상 위를 감춤'); assert.equal(await np.isVisible('#topmostWrap'), true, '앱에서는 항상 위가 보임');
-        await np.check('#topmost'); await np.uncheck('#topmost');
+        // 기본값 켜짐(2026-12-18 사용자 요청): 열자마자 체크돼 있고 앱에 topmost:true를 보낸다. 끄면 기억해 다시 열어도 꺼진 채로 둔다
+        assert.equal(await np.isChecked('#topmost'), true, '항상 위 기본 켜짐'); assert.ok((await np.evaluate(() => window.__msgs || [])).includes('topmost:true'), '열 때 앱에 topmost:true');
+        await np.uncheck('#topmost'); assert.equal(await np.evaluate(() => localStorage.getItem('ss-topmost')), 'false'); await np.check('#topmost'); assert.equal(await np.evaluate(() => localStorage.getItem('ss-topmost')), 'true');
         // 메인창과 보기배율 동기화(2026-11-26 사용자 요청): 기본 끔이면 메인 배율(200%)을 따라가지 않아 Ctrl+로 키운 배율이 유지되고, 켜면 바로 따라간다. 시계 오른쪽 → 동기화 → 항상 위 순서
         await np.waitForTimeout(2600); assert.equal(await np.isChecked('#scaleSync'), false, '기본 끔');
         assert.deepEqual((await np.evaluate(() => window.__msgs || [])).filter(m => m.startsWith('page-scale:')), [], '끔: 메인 배율을 따라가지 않음');
@@ -315,7 +317,7 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         await np.uncheck('#scaleSync'); const nScale = (await np.evaluate(() => window.__msgs)).filter(m => m.startsWith('page-scale:')).length; await np.waitForTimeout(5600);
         assert.equal((await np.evaluate(() => window.__msgs)).filter(m => m.startsWith('page-scale:')).length, nScale, '다시 끄면 더 따라가지 않음');
         assert.ok(await np.evaluate(() => { const r = id => document.getElementById(id).getBoundingClientRect(); return r('clock').right <= r('scaleSync').left && r('scaleSync').right <= r('topmost').left && Math.abs(r('clock').top + r('clock').height / 2 - (r('topmost').top + r('topmost').height / 2)) < 4; }), '시계 → 동기화 → 항상 위, 한 줄');
-        assert.deepEqual((await np.evaluate(() => window.__msgs || [])).filter(m => m.startsWith('topmost:')), ['topmost:true', 'topmost:false']);
+        assert.deepEqual((await np.evaluate(() => window.__msgs || [])).filter(m => m.startsWith('topmost:')), ['topmost:true', 'topmost:false', 'topmost:true'], '열 때 켬 · 끔 · 다시 켬');
         assert.ok(await np.$eval('.ss-top', h => h.scrollWidth <= h.clientWidth && document.querySelector('.ss-topmost').getBoundingClientRect().right <= h.getBoundingClientRect().right), '1200 폭 머리줄에 항상 위가 다 보임');
         const nInfo = () => np.evaluate(() => ({ msgs: window.__msgs || [], leftW: Math.round(document.querySelector('.ss-left').getBoundingClientRect().width), closed: document.body.classList.contains('form-closed'), fold: JSON.parse(localStorage.getItem('short-stoploss-fold') || 'null'), need: Math.ceil(document.querySelector('.ss-fold').getBoundingClientRect().right) + 12 }));
         const n0 = await nInfo(); assert.deepEqual(n0.msgs.filter(m => m.startsWith('resize-window')), [], '처음에는 창 크기를 바꾸지 않는다');
@@ -517,12 +519,11 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.deepEqual([await sp.evaluate(() => window.__ssFilter()), await sp.evaluate(() => window.localStorage.getItem('order-filter'))], ['spot', 'spot']);
         assert.deepEqual(await sp.$$eval('#lotsTable thead th', t => t.map(x => x.innerText.trim())), ['종목', '보유수량', '가능수량', '매입액', '매입단가', '현재가', '평가손익', '대출일', '만기일']);
         assert.deepEqual(await sp.$$eval('#lotsTable tbody tr.pick', t => t.map(x => x.querySelector('.name').innerText.replace(/\s+/g, ' ').trim())), ['삼성전자현금', '*성신양회융자'], '현금 · 융자 줄, 대주 행은 빠짐');
-        await sp.waitForFunction(() => /현금미수금/.test(document.getElementById('unclTags').textContent));
-        assert.equal(await sp.innerText('#unclTags'), '3699-5772 현금미수금 있음');
-        // 미수 박스(2026-12-18 사용자 요청): 미수 있는 계좌의 현금 행만, 현금 · 계좌 박스 오른쪽에 두 박스 높이로
-        assert.deepEqual(await sp.$$eval('#lotsTable tbody tr.pick', t => t.map(x => x.querySelector('.mi-box')?.textContent || '')), ['미수', ''], '현금 행만 미수 박스, 융자 행은 없음');
-        assert.deepEqual(await sp.$eval('#lotsTable tbody tr.pick .mi-box', b => { const r = b.getBoundingClientRect(), n = b.parentElement.querySelector('.nm').getBoundingClientRect(), k = b.parentElement.querySelector('.kind').getBoundingClientRect(), c = b.parentElement.querySelector('.acct-tag').getBoundingClientRect();
-            return { right: r.left >= Math.max(k.right, c.right) - 0.5, sameH: Math.abs(r.height - n.height) <= 1, covers: r.top <= k.top + 0.5 && r.bottom >= c.bottom - 0.5 }; }), { right: true, sameH: true, covers: true });
+        await sp.waitForFunction(() => /당일 미수금/.test(document.getElementById('unclTags').textContent));
+        assert.deepEqual(await sp.$$eval('#unclTags .kind', n => n.map(x => x.textContent)), ['3699-5772', '당일 미수금', 'D+1 미수금', 'D+2 미수금'], '이름은 박스(2026-12-18)');
+        assert.equal((await sp.innerText('#unclTags')).replace(/\s+/g, ' '), '3699-5772 당일 미수금 0.5 만원, D+1 미수금 1,582.6 만원, D+2 미수금 0원', '당일 · D+1 · D+2 미수금(2026-12-18)');
+        assert.equal(await sp.locator('#lotsTable .mi-box').count(), 0, '종목별 미수 박스는 없음(키움이 종목별 미수를 주지 않음)');
+        assert.deepEqual(await sp.evaluate(() => [0, 5000, 35057181, 1234567890, 1e8, 123456789012345].map(window.__ssKrw)), ['0원', '0.5 만원', '3,505.7 만원', '12.3 억원', '1.0 억원', '123.4 조원'], '금액 단위');
         assert.equal(await sp.$$eval('#lotsTable tbody tr.pick .code', t => t.filter(c => c.scrollWidth > c.clientWidth + 0.5).length), 0, '미수 박스를 붙여도 종목코드 · 계좌 박스가 잘리지 않음')
         assert.deepEqual(await sp.$$eval('#ticks option', o => [o[0].textContent, o.at(-1).textContent]), ['-10틱', '-1틱']);
         assert.deepEqual(await sp.$$eval('#chasePct option', o => [o[0].textContent, o.at(-1).textContent]), ['-10%', '-1%']);

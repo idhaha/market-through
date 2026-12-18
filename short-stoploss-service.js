@@ -115,7 +115,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
     let state = { watches: [], entries: [], halted: false, haltedReason: '', haltedAt: 0 };
     try { const saved = JSON.parse(fs.readFileSync(file, 'utf8')); if (Array.isArray(saved.watches)) state = { ...state, ...saved }; } catch {}
     if (!Array.isArray(state.entries)) state.entries = [];
-    let account = null, lots = [], lotsAt = 0, lotsError = '', viewedAt = 0, timer = null, ticking = false, uncl = 0;
+    let account = null, lots = [], lotsAt = 0, lotsError = '', viewedAt = 0, timer = null, ticking = false, uncl = 0, unclD1 = 0, unclD2 = 0;
     const nxtCache = new Map(), running = new Set();
     // ---- 공용 실시간(0B 체결 · 00 주문체결 · 04 잔고) ----
     let rtItems = null, rtAccount = false, rtCounts = {}, rtOrders = [], rtLogAt = 0, lastPollAt = 0;
@@ -294,7 +294,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
         // kt00018 평가손익은 수수료 · 세금만 뺀 값이고, 이자는 ka10085 crd_int에 따로 있다. 수익률은 0345처럼 매입(신용)금액 대비로 다시 계산한다.
         for (const lot of next) { lot.interest = interest.get(lot.key) || 0; lot.pl -= lot.interest; if (lot.purAmt) lot.rate = Math.round(lot.pl / lot.purAmt * 10000) / 100; }
         // 현물: 계좌 현금미수금(2026-11-29 사용자 요청: 계좌 단위 "현금미수금 있음"). 키움은 종목별 미수를 주지 않는다
-        if (spot) { const u = await call('acnt', 'kt00005', { dmst_stex_tp: 'KRX' }); if (u && u.return_code === 0) uncl = abs(u.ch_uncla); }
+        if (spot) { const u = await call('acnt', 'kt00005', { dmst_stex_tp: 'KRX' }); if (u && u.return_code === 0) { uncl = abs(u.ch_uncla); unclD1 = Math.max(0, -num(u.entr_d1)); unclD2 = Math.max(0, -num(u.entr_d2)); } } // 당일 = 현금미수금, D+1 · D+2 = 예수금이 마이너스인 만큼(2026-12-18 사용자 요청)
         lots = next; lotsAt = now(); lotsError = '';
         dropGone();
         return lots;
@@ -323,7 +323,7 @@ function createShortStopLoss({ directory, http, getToken, rejectToken = () => {}
     function snapshot() {
         viewedAt = now();
         const seg = segmentAt(now(), openDate);
-        return { side, uncl, enabled: !!enabled(), realtime: realtime ? { connected: !!realtime.connected(), state: realtime.state?.() || '' } : null, account, segment: seg, halted: state.halted, haltedReason: state.haltedReason, haltedAt: state.haltedAt,
+        return { side, uncl, unclD1, unclD2, enabled: !!enabled(), realtime: realtime ? { connected: !!realtime.connected(), state: realtime.state?.() || '' } : null, account, segment: seg, halted: state.halted, haltedReason: state.haltedReason, haltedAt: state.haltedAt,
             lots, lotsAt, lotsError, watches: [...state.watches.map(publicWatch), ...state.entries.map(publicEntry)], entryEnabled: !!entryEnabled(), now: now() };
     }
 

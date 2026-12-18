@@ -106,9 +106,14 @@
         $('haltBanner').hidden = !halted.length;
         $('haltText').textContent = halted.length ? '전체 감시 중지: ' + halted.map(s => (halted.length > 1 ? NAME[s] + ' ' : '') + states[s].haltedReason).join(' / ') : '';
         renderAccounts();
-        // 계좌 현금미수금(현물만, 2026-11-29 사용자 요청): 0보다 큰 계좌만 "계좌번호 현금미수금 있음". 종목별 미수는 키움이 주지 않는다
-        const unclSig = filter === 'short' ? '' : accounts().filter(a => a.uncl > 0 && (!acctFilter || a.id === acctFilter)).map(a => a.account).join('|');
-        if ($('unclTags').dataset.sig !== unclSig) { $('unclTags').textContent = ''; for (const a of unclSig ? unclSig.split('|') : []) $('unclTags').append(el('span', { class: 'kind mi', title: '키움 kt00005 계좌 현금미수금이 있습니다(종목별로는 알 수 없음)' }, `${acct8(a)} 현금미수금 있음`)); $('unclTags').dataset.sig = unclSig; }
+        // 계좌 미수금(현물만, 2026-11-29, 2026-12-18 사용자 요청으로 당일 · D+1 · D+2 금액을 보인다). 종목별 미수는 키움이 주지 않는다. 당일 = kt00005 현금미수금, D+1 · D+2 = 예수금이 마이너스인 만큼
+        const unclList = filter === 'short' ? [] : accounts().filter(a => (a.uncl > 0 || a.unclD1 > 0 || a.unclD2 > 0) && (!acctFilter || a.id === acctFilter));
+        const unclSig = unclList.map(a => [a.account, a.uncl, a.unclD1, a.unclD2].join(':')).join('|');
+        if ($('unclTags').dataset.sig !== unclSig) { $('unclTags').textContent = ''; for (const a of unclList) {
+            const tip = '키움 kt00005 기준. 당일 = 현금미수금, D+1 · D+2 = 예수금이 마이너스인 금액입니다(종목별로는 알 수 없음)';
+            $('unclTags').append(el('span', { class: 'uncl-acct', title: tip }, el('span', { class: 'kind mi' }, acct8(a.account)),
+                ...[['당일 미수금', a.uncl], ['D+1 미수금', a.unclD1], ['D+2 미수금', a.unclD2]].flatMap(([name, v], i) => [el('span', { class: 'kind mi' }, name), ' ' + krwUnit(v) + (i < 2 ? ',' : '')])));
+        } $('unclTags').dataset.sig = unclSig; }
         $('lotsAt').textContent = state.lotsError ? '잔고 조회 실패: ' + state.lotsError : state.lotsAt ? new Date(state.lotsAt + 9 * 3600000).toISOString().slice(11, 19) + ' 조회' : '';
     }
     // 계좌(2026-11-21): 잔고 · 감시 건은 저마다 자기 계좌로 조회 · 주문한다. 계좌가 둘 이상이면 종목 코드 옆에 계좌번호 뒤 4자리를 붙이고,
@@ -120,14 +125,10 @@
     const acct8 = a => { const d = String(a || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(0, 4) + '-' + d.slice(4, 8) : String(a || ''); }; // 앞 8자리(3699-5772-11 → 3699-5772, 2026-11-24)
     // 계좌는 표의 종목명 아래 줄, 종목 코드 오른쪽에 앞 8자리로(2026-11-24 사용자 결정, 계좌가 하나뿐이어도 보인다)
     // 계좌마다 바탕색을 달리한다(2026-12-08 사용자 요청). 색은 서버가 주는 계좌 순서를 따른다(행 배경의 대주 파랑 · 신용 빨강과 겹치지 않는 색).
+    // 금액 표기(2026-12-18 사용자 요청): 1억 미만은 소수 첫째 자리 만원(35,057,181 → 3,505.7 만원), 1억 이상은 억(12.3 억원), 1조 이상은 조 단위. 0은 0원
+    const krwUnit = n => { n = Math.abs(Number(n) || 0); if (!n) return '0원'; const [d, u] = n >= 1e12 ? [1e12, '조'] : n >= 1e8 ? [1e8, '억'] : [1e4, '만']; return (Math.floor(n / d * 10) / 10).toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' ' + u + '원'; };
     const acctColor = x => { const i = accounts().findIndex(a => x.acct ? a.id === x.acct : acct8(a.account) === acct8(x.account)); return 'acct-c' + (Math.max(0, i) % 3); };
     const acctTag = x => { const a = x.account || x.acct || state?.account; return a ? el('span', { class: 'acct-tag ' + acctColor(x), title: '계좌 ' + acct8(a) }, acct8(a)) : ''; };
-    // 미수 박스(2026-12-18 사용자 요청): 계좌 현금미수금이 있는 계좌의 현금 행에 현금 박스 · 계좌 박스 오른쪽, 두 박스를 합친 높이로 붙인다. 종목별 미수는 키움이 주지 않아 그 계좌의 현금 보유분 전체에 붙는다.
-    const miTag = x => {
-        if (!isSpot(x) || x?.kind !== 'cash') return '';
-        const a = accounts().find(a => x.acct ? a.id === x.acct : acct8(a.account) === acct8(x.account));
-        return a && a.uncl > 0 ? el('span', { class: 'mi-box', title: '이 계좌에 현금미수금이 있습니다(종목별 미수는 키움이 주지 않아 계좌의 현금 보유분에 모두 표시)' }, '미수') : '';
-    };
     const shown = list => list.filter(x => (!acctFilter || x.acct === acctFilter) && (filter === 'all' || x.side === filter));
     function renderAccounts() {
         const sel = $('acct'), list = accounts();
@@ -194,7 +195,7 @@
         if (!lots.length) { body.append(el('tr', {}, el('td', { colspan: 9, class: 'empty' }, filter === 'spot' ? '현물 잔고가 없습니다' : filter === 'short' ? '대주 잔고가 없습니다' : '보유 종목이 없습니다'))); return; }
         for (const l of lots) {
             const tr = el('tr', { class: 'pick' + rowClass(l) + (l.key === selectedLot ? ' sel' : ''), tabindex: 0, onclick: () => pickLot(l.key), onkeydown: e => { if (e.key === 'Enter') pickLot(l.key); } },
-                el('td', { title: `${dispName(l)} ${l.code}` }, el('span', { class: 'namecell strong' }, badges(l.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, dispName(l), kindTag(l)), el('span', { class: 'code' }, l.code, acctTag(l))), miTag(l))),
+                el('td', { title: `${dispName(l)} ${l.code}` }, el('span', { class: 'namecell strong' }, badges(l.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, dispName(l), kindTag(l)), el('span', { class: 'code' }, l.code, acctTag(l))))),
                 el('td', { class: 'r' }, fmt(l.qty)), el('td', { class: 'r' + (l.able < l.qty ? ' warn' : '') }, fmt(l.able) + (l.able < l.qty ? ` (미체결 ${fmt(l.qty - l.able)})` : '')),
                 el('td', { class: 'r' }, fmt(lotAmt(l))), el('td', { class: 'r' }, fmt(l.sellPrice)), el('td', { class: 'r' }, fmt(l.price)),
                 el('td', { class: 'r ' + (l.pl > 0 ? 'pl-up' : l.pl < 0 ? 'pl-down' : '') }, `${l.pl > 0 ? '+' : ''}${fmt(l.pl)} (${l.rate > 0 ? '+' : ''}${l.rate.toFixed(2)}%)`),
@@ -238,6 +239,7 @@
         return `손익 ${r > 0 && t !== '0.0' ? '+' : ''}${t}%`;
     }
     window.__ssPnlText = (w, lots) => pnlText(w, lots); // 화면 시험용
+    window.__ssKrw = krwUnit; // 화면 시험용
     function lastText(w) { const t = lastTextBase(w), p = pnlText(w); return p ? (t ? t + ' · ' + p : p) : t; }
     function entryLast(w) {
         const hms = t => new Date(t + 9 * 3600000).toISOString().slice(11, 19);
@@ -358,7 +360,7 @@
             buttons.append(el('button', { type: 'button', class: 'btn small link', onclick: e => { e.stopPropagation(); showLog(w.id); } }, '기록'));
             body.append(el('tr', { class: 'pick' + rowClass(w) + (w.id === selectedWatch ? ' sel' : ''), onclick: () => pickWatch(w.id) },
                 el('td', {}, box), el('td', {}, el('span', { class: 'st ' + statusClass(w.status) }, w.status)),
-                el('td', { title: `${dispName(w)} ${w.code}` }, el('span', { class: 'namecell' }, badges(w.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, dispName(w), kindTag(w), w.entry || w.fromEntry ? el('span', { class: 'kind en', title: '진입 조건으로 등록한 건' }, '진입') : ''), el('span', { class: 'code' }, w.code, acctTag(w))), miTag(w))),
+                el('td', { title: `${dispName(w)} ${w.code}` }, el('span', { class: 'namecell' }, badges(w.nxt), el('span', { class: 'nm' }, el('span', { class: 'name' }, dispName(w), kindTag(w), w.entry || w.fromEntry ? el('span', { class: 'kind en', title: '진입 조건으로 등록한 건' }, '진입') : ''), el('span', { class: 'code' }, w.code, acctTag(w))))),
                 el('td', { class: 'r' }, amtText(w)), el('td', { class: 'r' }, qtyText(w)), el('td', { class: 'wrap', title: condLabel(w) }, condTags(w)), el('td', { class: 'wrap', title: methodText(w) }, methodText(w)),
                 el('td', { class: 'wrap ' + (['실패', '확인 필요', '부분체결'].includes(w.status) ? 'loss' : 'muted') }, lastText(w)),
                 el('td', { title: w.loanDt }, short(w.loanDt)), el('td', { title: '~' + w.until }, '~' + short(w.until)), el('td', {}, buttons)));
@@ -841,7 +843,7 @@
     // 현물 탭 정책(2026-11-29 사용자 결정). 시간표 · 확인 주기 · 계좌 · 서버 재시작 동작은 대주와 같다
     const SPOT_POLICY = [
         ['현물 (2026-11-29, 2026-12-05 잔고 탭으로 합침)', ['대주와 같은 화면 · 같은 엔진이고, 진입 · 청산 방향만 반대입니다. 진입(매수)은 영웅문에서 하고, 이 창은 보유분 매도 청산만 합니다', '탭은 "잔고" 하나이고 현물 · 대주 · 신용(융자) 보유분을 한 표에 보입니다. 대주 행은 옅은 파랑 · 이름 앞 /, 신용 행은 옅은 빨강 · 이름 앞 *입니다. 위 전체 · 현물 · 대주로 보일 종류를 고르고, 행을 누르면 설정란이 그 행의 방향으로 바뀝니다', '잔고와 감시 목록 사이 띠를 끌면 두 칸의 높이를 바꿀 수 있습니다(두 번 누르면 반반)']],
-        ['잔고', ['키움 kt00018 개별 조회. 현금 보유분(미수 포함)은 종목마다 한 줄, 신용매수(융자) 보유분은 대출일마다 한 줄. 대주 행은 같은 표에서 옅은 파랑으로 구분합니다', '미수는 키움이 종목별로 주지 않아(종목 행에 미수 항목 없음, 2026-11-29 확인) 계좌 현금미수금(kt00005)이 있으면 잔고 제목 옆에 "계좌번호 현금미수금 있음"만 보입니다', '융자 만기일 · 신용이자는 ka10085. 평가손익에서 신용이자를 뺍니다']],
+        ['잔고', ['키움 kt00018 개별 조회. 현금 보유분(미수 포함)은 종목마다 한 줄, 신용매수(융자) 보유분은 대출일마다 한 줄. 대주 행은 같은 표에서 옅은 파랑으로 구분합니다', '미수는 키움이 종목별로 주지 않아(종목 행에 미수 항목 없음, 2026-11-29 확인 · 2026-12-18 원본 응답 재확인) 종목 행에는 미수 표시를 붙이지 않고, 잔고 제목 옆에 계좌 단위 "계좌번호 당일 미수금 · D+1 미수금 · D+2 미수금" 금액만 보입니다(당일 = kt00005 현금미수금, D+1 · D+2 = 예수금이 마이너스인 금액)', '융자 만기일 · 신용이자는 ka10085. 평가손익에서 신용이자를 뺍니다']],
         ['발동 조건', ['손절: 현재가 ≦ 손절가(KRX · NXT 중 낮은 체결). %는 기준가 × (1 − %)를 호가 내림', '익절 목표가: 현재가 ≧ 목표가(높은 체결). %는 기준가 × (1 + %)를 호가 올림. 기본값 매입단가 +3%', '익절 트레일링: KRX+NXT 통합 N분봉 종가 ≦ M이평이고 종가 > 매입단가일 때(매입단가 이하는 손절 조건에 맡김)', '각자 자기 조건만 봅니다. 손절을 끄면 내리는 쪽은 아무도 보지 않습니다(조건 추가 때 확인)']],
         ['주문', ['현금 보유분: 일반 매도 kt10001(정정 kt10002 · 취소 kt10003). 융자 보유분: 신용 매도 kt10007 신용구분 33 · 대출일(정정 kt10008 · 취소 kt10009)', '가격: 발동 체결가 − 틱(기본 −10틱) 지정가, 하한가보다 낮으면 하한가. 하한가로를 켜면 처음부터 하한가', '미체결 추격: 3초 간격 최대 3회 아래로(매수1호가 − 틱, − 틱×2, 한도). 한도 = 발동가 × (1 − %)를 호가 올림, 하한가 이상', '접수 3초 안에 매도(대주매도가 아닌 것)로 확인되지 않으면 즉시 취소하고 현물 감시를 모두 멈춥니다', '동일종목 미체결 매도 취소 후 주문(기본 켜짐): 영웅문에서 낸 매도 주문도 취소합니다', '주문 거래소 · 시간표는 대주 탭과 같습니다(KRX · NXT가 함께 열리면 SOR, 한쪽만 열리면 그 시장)']],
         ['자동 주문 스위치', ['서버 설정 SPOT_STOPLOSS=on인 서버에서만 현물 매도 주문을 냅니다(대주 SHORT_STOPLOSS와 따로). 오라클은 켜고 로컬은 끕니다', '관리자 계정(초기 관리자 하나)만 쓸 수 있습니다']],
@@ -865,7 +867,10 @@
     }
     // 항상 위(2026-11-26 사용자 요청): 독립창 앱(WebView2)에 topmost 메시지를 보낸다. 브라우저에서는 감춘다.
     if (window.chrome?.webview) {
-        $('topmost').addEventListener('change', e => window.chrome.webview.postMessage('topmost:' + e.target.checked));
+        // 기본값 켜짐(2026-12-18 사용자 요청). 사용자가 끄면 그 선택을 이 PC에 기억한다.
+        try { $('topmost').checked = localStorage.getItem('ss-topmost') !== 'false'; } catch { $('topmost').checked = true; }
+        if ($('topmost').checked) window.chrome.webview.postMessage('topmost:true');
+        $('topmost').addEventListener('change', e => { try { localStorage.setItem('ss-topmost', String(e.target.checked)); } catch {} window.chrome.webview.postMessage('topmost:' + e.target.checked); });
         try { $('scaleSync').checked = localStorage.getItem('ss-scale-sync') === 'true'; } catch {}
         $('scaleSync').addEventListener('change', e => { try { localStorage.setItem('ss-scale-sync', String(e.target.checked)); } catch {} if (e.target.checked) { scaleAt = 0; followScale(); } });
     } else $('topmostWrap').hidden = true;
@@ -1113,7 +1118,7 @@
         return { ...base,
             lots: SIDES.flatMap(s => (st[s]?.lots || []).map(l => ({ ...l, side: s, rawKey: l.key, key: s + '|' + l.key }))),
             watches: SIDES.flatMap(s => (st[s]?.watches || []).map(w => ({ ...w, side: s, rawLotKey: w.lotKey, lotKey: s + '|' + w.lotKey }))),
-            accounts: (base.accounts || []).map(a => ({ ...a, uncl: spotAcct(a.id)?.uncl })),
+            accounts: (base.accounts || []).map(a => ({ ...a, uncl: spotAcct(a.id)?.uncl, unclD1: spotAcct(a.id)?.unclD1, unclD2: spotAcct(a.id)?.unclD2 })),
             enabled: other.some(x => x.enabled), halted: other.some(x => x.halted),
             lotsError: other.map(x => x.lotsError).filter(Boolean).join(' / '), lotsAt: Math.max(0, ...other.map(x => x.lotsAt || 0)) || base.lotsAt };
     }

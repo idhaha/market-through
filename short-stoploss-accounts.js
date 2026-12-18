@@ -34,7 +34,7 @@ function createShortStopLossAccounts(accounts, { base = '/api/short-stoploss', n
             // 진입 주문(ENTRY_ORDER, 현물, 2026-12-05): 자동 주문 스위치와 따로 켠다
             entryEnabled: snaps.some(([, s]) => s.entryEnabled),
             // uncl: 계좌 현금미수금(현물만, 2026-11-29)
-            accounts: snaps.map(([a, s]) => ({ id: a.id, account: tag(a, s), enabled: !!s.enabled, entryEnabled: !!s.entryEnabled, lotsAt: s.lotsAt, lotsError: s.lotsError, halted: s.halted, realtime: s.realtime, uncl: s.uncl || 0 })),
+            accounts: snaps.map(([a, s]) => ({ id: a.id, account: tag(a, s), enabled: !!s.enabled, entryEnabled: !!s.entryEnabled, lotsAt: s.lotsAt, lotsError: s.lotsError, halted: s.halted, realtime: s.realtime, uncl: s.uncl || 0, unclD1: s.unclD1 || 0, unclD2: s.unclD2 || 0 })),
             account: snaps.map(([a, s]) => tag(a, s)).join(' · '),
             halted: halted.length > 0, haltedReason: halted.map(([a, s]) => (snaps.length > 1 ? tag(a, s) + ': ' : '') + s.haltedReason).join(' / '), haltedAt: Math.max(0, ...halted.map(([, s]) => s.haltedAt || 0)),
             lotsAt: Math.min(...snaps.map(([, s]) => s.lotsAt || 0)) || 0,

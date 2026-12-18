@@ -104,8 +104,6 @@ body.form-closed .fold-btn svg{transform:rotate(180deg)}
 .pill.nxt{background:var(--purple);color:#FFFFFF}
 .pill.none{background:transparent;color:transparent}
 .namecell{display:flex;align-items:center;gap:6px}
-/* 미수 박스(2026-12-18): 현금 박스(위) · 계좌 박스(아래) 오른쪽에 두 박스를 합친 높이로 붙는다(.kind.mi와 같은 빨강) */
-.namecell .mi-box{flex:0 0 auto;align-self:stretch;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;text-orientation:upright;letter-spacing:0;margin-left:-3px;padding:1px 2px;border:1px solid #E6B2AD;border-radius:3px;background:#FCEFEE;color:#9C2A22;font-size:10px;font-weight:600;line-height:1}
 .code{color:#6B7484;font-weight:400}
 .dae{background:#FBE3E1;color:#9C2A22;font-size:11px;padding:1px 6px;border-radius:3px;font-weight:500}
 .st{padding:2px 6px;border-radius:9px;font-size:12px;font-weight:500;white-space:nowrap}
@@ -324,3 +322,5 @@ body.side-spot .ss-form{min-width:463px}
 /* 주문 거래소 막대(정책 창, 2026-12-18) */
 .policy .exwrap{max-width:620px;margin:6px 0 4px}
 .policy .exlabels{color:#545E6E}
+
+.uncl-acct{display:inline-flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap;margin-right:8px}.uncl-acct .kind{margin-left:0}
