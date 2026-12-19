@@ -369,6 +369,10 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         await page.mouse.move(5, 5);
         // 정책 i
         await page.click('#policyBtn'); assert.match(await page.textContent('#policyBody'), /추격 한도/);
+        // 안내(i) 창의 닫기(2026-12-19): 맨 위는 'x'가 아니라 '닫기' 글자, 맨 아래에도 닫기
+        assert.deepEqual(await page.$$eval('#policyModal [data-close]', list => list.map(b => b.textContent.trim())), ['닫기', '닫기'], '정책 창 닫기 단추는 위 · 아래 두 개');
+        await page.locator('#policyModal [data-close]').last().click(); assert.equal(await page.$eval('#policyModal', m => m.hidden), true, '맨 아래 닫기로 닫힌다');
+        await page.click('#policyBtn');
         // 주문 거래소 설명 합침(2026-12-18): 막대 · 표 · 장 시작 · 종가 단일가 · 장 마감 뒤 설명이 주문창 i 안에 그대로 있다
         assert.equal(await page.locator('#policyBody .exbar').count(), 1, '시간대 막대');
         assert.equal(await page.locator('#policyBody table:nth-of-type(2) tbody tr').count(), 8);

@@ -151,6 +151,8 @@ table.tt thead th{background:#33476A}
 .modal-box.wide{width:min(880px,100%)}
 .modal-hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
 .x{border:none;background:none;font-size:22px;line-height:1;padding:2px 8px;cursor:pointer;color:#3B4556}
+.closebtn{padding:6px 12px;border:1px solid #64748b;background:transparent;color:inherit;border-radius:6px;cursor:pointer;font:inherit}
+.modal-ft{display:flex;justify-content:flex-end;margin-top:14px}
 .log{border:1px solid var(--line2);border-radius:6px;margin-top:10px}
 .lr{display:grid;grid-template-columns:104px 72px 1fr;gap:8px;padding:7px 10px;border-bottom:1px solid #EEF0F3;align-items:start}
 .lr:last-child{border-bottom:none}
