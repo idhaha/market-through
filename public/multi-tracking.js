@@ -178,7 +178,7 @@
         const join = (before, after) => [...(before || []).filter(row => row[0] < since), ...after];
         cache.get(day).set(code, old ? {
             price: old.price.type === part.price.type ? { type: part.price.type, rows: join(old.price.rows, part.price.rows) } : part.price,
-            strength: join(old.strength, part.strength), supply: join(old.supply, part.supply), cell: part.cell, axis: part.axis
+            strength: join(old.strength, part.strength), supply: join(old.supply, part.supply), cell: part.cell, axis: part.axis, base: part.base
         } : part);
     }
     async function fetchCodes(day, codes, since) {
@@ -324,6 +324,17 @@
                 }
             }));
             averages(y);
+            // 오른쪽 등락률(2026-12-18): 최고 · 최저 · 현재가를 그날 전일 종가 대비 %로 적는다(전일 종가를 모르면 적지 않는다)
+            const lastPart = data.at(-1), base = lastPart?.base, lastRow = lastPart?.price.rows.at(-1);
+            if (base > 0 && lastRow) {
+                const [lo, hi] = range(priceValues), now = lastPart.price.type === 'candle' ? lastRow[4] : lastRow[1], [top, height] = areas.price;
+                const pct = v => { const r = (v / base - 1) * 100; return (r > 0 ? '+' : '') + r.toFixed(1) + '%'; };
+                const colorOf = v => v > base ? '#dc2626' : v < base ? '#2563eb' : '#475569';
+                const put = (v, py, bold) => { let size = 10; c.font = (bold ? 'bold ' : '') + size + 'px sans-serif'; while (size > 7 && c.measureText(pct(v)).width > AXIS - 4) { size--; c.font = (bold ? 'bold ' : '') + size + 'px sans-serif'; } c.fillStyle = colorOf(v); c.textAlign = 'left'; c.fillText(pct(v), pw + 3, Math.max(top + 8, Math.min(top + height - 1, py + 3))); c.font = '10px sans-serif'; };
+                const ny = y(now), spots = [[hi, y(hi)], [lo, y(lo)]].filter(([, py]) => Math.abs(py - ny) >= 10 && !(hi === lo));
+                for (const [v, py] of spots) put(v, py, false);
+                put(now, ny, true);
+            }
         } else empty(areas.price);
         // 체결강도: 100%가 늘 영역 가운데. 강도 축 선택이 숫자면 모든 종목이 같은 범위이고 넘는 부분은 그리지 않는다(영역에서 잘림. 세로선 값은 실제 값).
         // '자동'이면 종목마다 자료가 다 들어오게 연다.

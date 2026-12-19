@@ -158,7 +158,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         // 체결강도 세로축은 모든 종목이 같다(2026-12-08): 튄 종목이 있어도 50~150%, 범위를 넘는 부분은 그리지 않는다
         const axisLabels = () => page.evaluate(() => {
             const seen = new Map(), original = CanvasRenderingContext2D.prototype.fillText;
-            CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { if (String(text).endsWith('%')) seen.set(this.canvas, [...(seen.get(this.canvas) || []), text]); return original.call(this, text, ...rest); };
+            CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { if (/^-?\d+%$/.test(String(text))) seen.set(this.canvas, [...(seen.get(this.canvas) || []), text]); return original.call(this, text, ...rest); };
             window.dispatchEvent(new Event('resize'));
             CanvasRenderingContext2D.prototype.fillText = original;
             return [...new Set([...seen.values()].map(list => list.join()))];
@@ -222,7 +222,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         assert.match(await page.getAttribute('#main', 'data-state'), /확대 (09:59|10:00)~(11:00|11:01)/);
         for (const code of ['100001', '100002']) assert.match(await middle(code), /^12-08 10:(29|30|31) · /, code + ' 확대 구간의 가운데');
         const axisInk = await page.locator('.tile[data-code="100001"] canvas').evaluate(canvas => {
-            const ratio = devicePixelRatio, data = canvas.getContext('2d').getImageData(Math.ceil((canvas.clientWidth - 33) * ratio), 0, Math.floor(30 * ratio), Math.floor((canvas.clientHeight - 12) / 3 * ratio)).data;
+            const ratio = devicePixelRatio, data = canvas.getContext('2d').getImageData(Math.ceil((canvas.clientWidth - 36) * ratio), 0, Math.floor(3 * ratio), Math.floor((canvas.clientHeight - 12) / 3 * ratio)).data;
             let n = 0; for (let i = 3; i < data.length; i += 4) if (data[i] > 100) n++; return n;
         });
         assert.equal(axisInk, 0, '확대한 가격선이 오른쪽 축 자리로 넘치지 않는다');
@@ -852,6 +852,18 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
             }
             await app.selectOption('#strong', ''); await app.selectOption('#cols', '4'); await app.waitForTimeout(800);
             await appContext.close();
+        }
+
+        // ---- 가격 오른쪽 등락률(2026-12-18): 최고 · 최저 · 현재가를 전일 종가(저장 일봉) 대비 %로 적는다. 일봉이 없는 종목은 적지 않는다
+        {
+            const labels = await page.evaluate(async () => {
+                const seen = [], fill = CanvasRenderingContext2D.prototype.fillText;
+                CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { if (/^[+-]?\d+\.\d%$/.test(String(text))) seen.push(String(text)); return fill.call(this, text, ...rest); };
+                document.querySelector('#unit').dispatchEvent(new Event('change'));
+                await new Promise(done => setTimeout(done, 400));
+                CanvasRenderingContext2D.prototype.fillText = fill; return seen;
+            });
+            assert.ok(labels.length >= 2, '가격 오른쪽에 등락률이 적힌다: ' + JSON.stringify(labels));
         }
 
         // ---- 서버가 연결을 잊으면(재시작) 안내

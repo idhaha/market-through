@@ -219,7 +219,11 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         // 지난 날들의 마감 축 높이 중앙값(C 방식이 장중 오늘 축을 추정할 때 섞는다)
         const spans = entries => { const list = entries.filter(entry => entry.axis).map(entry => entry.axis.span); return list.length ? median(list) : null; };
         const axis = { s: spans(pastS), p: spans(pastP) };
+        // 전일 종가(2026-12-18): 저장된 일봉에서 그 날 바로 앞 거래일의 종가. 가격 오른쪽의 등락률(%) 기준이다. 일봉이 없으면 null
+        const dayKey = day.replaceAll('-', ''), saved = daily?.saved(`${code}_AL`);
+        const before = saved?.rows?.filter(row => String(row.dt) < dayKey && price(row.cur_prc)).sort((a, b) => String(a.dt).localeCompare(String(b.dt))).at(-1);
         return {
+            base: before ? price(before.cur_prc) : null,
             cell, axis,
             price: candles.length ? { type: 'candle', rows: candles.filter(from) } : { type: 'line', rows: line.filter(from) },
             strength: strong.filter(point => Number.isFinite(point.value)).map(point => [point.minute, point.value]).filter(from),

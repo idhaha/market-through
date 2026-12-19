@@ -124,7 +124,7 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
         assert.deepEqual(today['005930'].supply.find(r => r[0] === 575).slice(1), [200, 0, 40]);
         assert.deepEqual(today['005930'].supply.find(r => r[0] === 610).slice(1), [300, -70, 60]);
         assert.ok(today['005930'].supply.every(r => r[0] < 630), '지금 분은 아직 보이지 않음');
-        for (const code of ['000660', '123456']) assert.deepEqual(today[code], { cell: { s: null, p: null }, axis: { s: null, p: null }, price: { type: 'line', rows: [] }, strength: [], supply: [] });
+        for (const code of ['000660', '123456']) assert.deepEqual(today[code], { base: null, cell: { s: null, p: null }, axis: { s: null, p: null }, price: { type: 'line', rows: [] }, strength: [], supply: [] });
         // 바뀐 분만
         const part = (await get('/api/multi-tracking/data?date=2026-12-08&codes=005930&since=600')).stocks['005930'];
         assert.deepEqual(part.price.rows, [[629, 70300]]); assert.ok(part.supply.every(r => r[0] >= 600));
@@ -237,6 +237,9 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
         // ---- C 방식(2026-12-13): 지난 날 마감 축 높이(중앙값)와 장중 성장 곡선. 체결강도는 값 + 100, 수급은 세 선 + 0(수량)
         assert.deepEqual(today['005930'].axis, { s: 15, p: 150 }, '12-07 체결강도 95~110(15) · 수급 -50~100(150), 12-04 체결강도 100~105(5) → 큰 쪽 중앙값');
         assert.deepEqual(today['000660'].axis, { s: null, p: null }, '지난 자료가 없으면 없음');
+        // 전일 종가(2026-12-18): 그 날 바로 앞 저장 일봉의 종가(부호 제거). 일봉이 없으면 null
+        assert.equal(today['005930'].base, 130, '12-08의 전일 종가는 12-07 일봉 종가');
+        assert.equal(today['000660'].base, null, '일봉이 없으면 전일 종가도 없음');
         const todayBody = await get('/api/multi-tracking/data?date=2026-12-08&codes=005930');
         assert.deepEqual(todayBody.curve, { s: null, p: null }, '지난날 표본이 5개 미만이면 곡선은 없다');
         assert.equal((await get('/api/multi-tracking/data?date=2026-12-07&codes=005930')).curve, null, '지난 날을 볼 때는 곡선이 필요 없다');
