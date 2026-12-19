@@ -111,6 +111,8 @@
         close.addEventListener('click', () => dialog.close()); dialog.append(close);
         const heading = document.createElement('h2'); heading.id = 'viMonitorGuideTitle'; heading.textContent = 'VI 모니터 안내'; dialog.append(heading);
         for (const spec of [sources, reasons, cautions, tests]) guide.build(dialog, spec);
+        // 맨 아래에도 닫기(2026-12-19): 긴 안내를 끝까지 읽고 위로 올라가지 않아도 닫을 수 있다
+        { const foot = document.createElement('div'); foot.style.cssText = 'display:flow-root;margin-top:14px'; const last = close.cloneNode(true); last.addEventListener('click', () => dialog.close()); foot.append(last); dialog.append(foot); }
         document.body.append(dialog);
         icon.addEventListener('click', () => dialog.showModal());
         dialog.addEventListener('click', event => {

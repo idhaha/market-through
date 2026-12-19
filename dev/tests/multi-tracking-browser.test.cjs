@@ -301,7 +301,11 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         assert.equal(guideView.open, true, 'i를 누르면 안내가 열린다');
         assert.deepEqual(guideView.titles, ['받는 자료', '화면 보는 법', '추세 필터와 점의 규칙', '알려진 한계 (2026-12-13)']);
         ['ka10095', 'H0UNPGM0', 'kiwoom-strength-live', 'kis-supply', '"과거" 체크', 'y번째 봉'].forEach(word => assert.ok(guideView.text.includes(word), '안내에 ' + word));
-        await page.click('.mt-guide-close');
+        assert.equal(await page.locator('#multiTrackingGuide .mt-guide-close').count(), 2, '닫기가 맨 위와 맨 아래에 있다');
+        assert.equal(await page.locator('#multiTrackingGuide > :last-child .mt-guide-close').count(), 1, '마지막 요소가 닫기 단추');
+        await page.locator('#multiTrackingGuide .mt-guide-close').last().click(); // 맨 아래 닫기로 닫는다
+        assert.equal(await page.locator('#multiTrackingGuide').evaluate(d => d.open), false, '맨 아래 닫기로 닫힌다');
+        await page.click('.mt-info-button'); await page.locator('.mt-guide-close').first().click();
         assert.equal(await page.evaluate(() => document.getElementById('multiTrackingGuide').open), false, '닫기');
         // 가장 많이 나온 상태(순위 탭)에서도 한 줄. 175% 배율 PC 전체 화면(1646)과 기본 창(1250)
         for (const width of [1646, 1500, 1250]) {

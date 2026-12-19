@@ -53,6 +53,8 @@
             text('p', note, dialog).className = 'market-alert-guide-note';
         }
         text('p', '※ 실제 경보는 LS JIF의 발동·해제 통보를 따릅니다. JIF는 이벤트 시각을 제공하지 않아 화면 시각은 한국 시간 수신시각입니다.', dialog).className = 'market-alert-guide-footnote';
+        // 맨 아래에도 닫기(2026-12-19): 긴 안내를 끝까지 읽고 위로 올라가지 않아도 닫을 수 있다
+        { const foot = document.createElement('div'); foot.style.cssText = 'display:flow-root;margin-top:14px'; const last = close.cloneNode(true); last.addEventListener('click', () => dialog.close()); foot.append(last); dialog.append(foot); }
         document.body.append(dialog);
         infoIcon.addEventListener('click', () => dialog.showModal());
         dialog.addEventListener('click', event => { if (event.target === dialog) { const r = dialog.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close(); } });

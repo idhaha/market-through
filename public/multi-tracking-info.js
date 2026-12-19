@@ -78,6 +78,8 @@
         close.addEventListener('click', () => dialog.close()); dialog.append(close);
         const title = document.createElement('h2'); title.id = 'multiTrackingGuideTitle'; title.textContent = '멀티 트래킹 안내'; dialog.append(title);
         for (const spec of [sources, reading, trend, limits]) guide.build(dialog, spec);
+        // 맨 아래에도 닫기(2026-12-19): 긴 안내를 끝까지 읽고 위로 올라가지 않아도 닫을 수 있다
+        { const foot = document.createElement('div'); foot.style.cssText = 'display:flow-root;margin-top:14px'; const last = close.cloneNode(true); last.addEventListener('click', () => dialog.close()); foot.append(last); dialog.append(foot); }
         document.body.append(dialog);
         icon.addEventListener('click', () => dialog.showModal());
         dialog.addEventListener('click', event => {
