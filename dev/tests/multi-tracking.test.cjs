@@ -43,7 +43,7 @@ confirmed('2026-12-07', '005930', [point('2026-12-07', '0901', 110, 69000), poin
 confirmed('2026-12-04', '005930', [point('2026-12-04', '0901', 105, 68000)]);
 // 지난날 1분봉(12-07만): 시 · 고 · 저 · 종, 키움 원본처럼 부호가 붙은 글자
 const candle = (time, o, h, l, c) => ({ cntr_tm: time, open_pric: '+' + o, high_pric: '+' + h, low_pric: '-' + l, cur_prc: '-' + c, trde_qty: '1', pred_pre: '0', pred_pre_sig: '3' });
-minuteStore.save('005930_AL', '20261207', [candle('20261207090100', 69000, 69200, 68900, 69100), candle('20261207090000', 68800, 69000, 68700, 69000)], '20261204');
+minuteStore.save('005930_AL', '20261207', [candle('20261207090100', 69000, 69200, 68900, 69100), candle('20261207090000', 68800, 69000, 68700, 69000), candle('20261207153000', 69900, 70100, 69800, 70000), candle('20261207195900', 70900, 71100, 70800, 71000)], '20261204');
 // 한투 수급
 const flows = (day, hhmm, foreign, institution, program) => kis.store.merge('005930', { t: at(`${day}T${hhmm}:00`), foreign, institution, program, foreign_at: at(`${day}T${hhmm}:00`) });
 flows('2026-12-07', '10:00', 100, -50, 30);
@@ -134,7 +134,7 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
 
         // ---- 지난날: 캔들 파일이 있으면 캔들(시 · 고 · 저 · 종), 없으면 체결강도 현재가 선
         const monday = (await get('/api/multi-tracking/data?date=2026-12-07&codes=005930')).stocks['005930'];
-        assert.deepEqual(monday.price, { type: 'candle', rows: [[540, 68800, 69000, 68700, 69000], [541, 69000, 69200, 68900, 69100]] });
+        assert.deepEqual(monday.price, { type: 'candle', rows: [[540, 68800, 69000, 68700, 69000], [541, 69000, 69200, 68900, 69100], [930, 69900, 70100, 69800, 70000], [1199, 70900, 71100, 70800, 71000]] });
         assert.deepEqual(monday.strength, [[541, 110], [900, 95]]);
         assert.deepEqual(monday.supply.find(r => r[0] === 600).slice(1), [100, -50, 30]);
         const friday = (await get('/api/multi-tracking/data?date=2026-12-04&codes=005930')).stocks['005930'];
@@ -238,8 +238,8 @@ const sessions = { 'sid=admin': { email: 'admin@x' }, 'sid=user': { email: 'user
         assert.deepEqual(today['005930'].axis, { s: 15, p: 150 }, '12-07 체결강도 95~110(15) · 수급 -50~100(150), 12-04 체결강도 100~105(5) → 큰 쪽 중앙값');
         assert.deepEqual(today['000660'].axis, { s: null, p: null }, '지난 자료가 없으면 없음');
         // 전일 종가(2026-12-18): 그 날 바로 앞 저장 일봉의 종가(부호 제거). 일봉이 없으면 null
-        assert.equal(today['005930'].base, 130, '12-08의 전일 종가는 12-07 일봉 종가');
-        assert.equal(today['000660'].base, null, '일봉이 없으면 전일 종가도 없음');
+        assert.equal(today['005930'].base, 70000, '12-08의 전일 종가는 12-07 15:30 분봉 종가(애프터 20:00의 71000이 아니다)');
+        assert.equal(today['000660'].base, null, '전날 분봉이 없으면 전일 종가도 없음');
         const todayBody = await get('/api/multi-tracking/data?date=2026-12-08&codes=005930');
         assert.deepEqual(todayBody.curve, { s: null, p: null }, '지난날 표본이 5개 미만이면 곡선은 없다');
         assert.equal((await get('/api/multi-tracking/data?date=2026-12-07&codes=005930')).curve, null, '지난 날을 볼 때는 곡선이 필요 없다');
