@@ -1104,12 +1104,18 @@ function formatNumber(num) {
 /**
  * 등락률 포맷팅
  */
-function formatChangeRate(rate) {
+function formatChangeRate(rate, digits = 2) {
     const numRate = parseFloat(rate);
     if (isNaN(numRate)) return '-';
 
     const sign = numRate > 0 ? '+' : '';
-    return `${sign}${numRate.toFixed(2)}%`;
+    return `${sign}${numRate.toFixed(digits)}%`;
+}
+
+// 순위표 체결강도: 정수. 값이 없거나 0(체결 전)이면 '-'.
+function formatStrength(value) {
+    const strength = Number(String(value ?? '').replace(/[,+]/g, ''));
+    return Number.isFinite(strength) && strength > 0 ? String(Math.round(strength)) : '-';
 }
 
 /**
@@ -1130,7 +1136,7 @@ function renderTable(data) {
     if (!Array.isArray(stocks) || stocks.length === 0) {
         tableBody.innerHTML = `
             <tr>
-                <td colspan="6" style="text-align: center; padding: 2rem; color: var(--text-muted);">
+                <td colspan="7" style="text-align: center; padding: 2rem; color: var(--text-muted);">
                     데이터가 없습니다.
                 </td>
             </tr>
@@ -1157,10 +1163,11 @@ function renderTable(data) {
                     ${stock.stk_nm || '-'}
                 </td>
                 <td class="align-right num-cell ${getPriceClass(changeRate)}">
-                    ${formatChangeRate(changeRate)}
+                    ${formatChangeRate(changeRate, 1)}
                 </td>
-                <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td>
+                <td class="align-right num-cell">${formatStrength(stock.cntr_str)}</td>
                 <td class="align-right num-cell">${stock.concentration_rate != null && Number.isFinite(Number(stock.concentration_rate)) ? `${Number(stock.concentration_rate)}%` : '-'}</td>
+                <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td>
             </tr>
         `;
     }).join('');
@@ -1222,7 +1229,7 @@ function renderEfriendTable(stocks) {
                 <td class="market-type align-center">${marketLabel}</td>
                 <td>${prdtName}</td>
                 <td class="align-right num-cell ${getPriceClass(changeRate)}">
-                    ${formatChangeRate(changeRate)}
+                    ${formatChangeRate(changeRate, 1)}
                 </td>
                 <td class="align-right num-cell ${tradActiveQty > 0 ? 'price-up' : ''}">${formatNumber(tradActiveQty)}</td>
                 <td class="align-right num-cell">${formatNumber(tradActiveValue)}</td>
@@ -1271,7 +1278,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
             console.log("Transaction Items:", items.length);
 
             if (items.length === 0) {
-                transactionBody.innerHTML = `<tr><td colspan="6" class="align-center">데이터가 없습니다.</td></tr>`;
+                transactionBody.innerHTML = `<tr><td colspan="7" class="align-center">데이터가 없습니다.</td></tr>`;
                 if(!refreshMarketCharts && !listOnly)window.refreshConcentrationChart?.();
                 return;
             }
@@ -1291,10 +1298,11 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
                         <td class="market-type">${marketLabel}</td>
                         <td title="${stock.stk_nm || stock.isu_nm || '-'}">${stock.stk_nm || stock.isu_nm || '-'}</td>
                         <td class="align-right num-cell ${getPriceClass(changeRate)}">
-                            ${formatChangeRate(changeRate)}
+                            ${formatChangeRate(changeRate, 1)}
                         </td>
-                        <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td>
+                        <td class="align-right num-cell">${formatStrength(stock.cntr_str)}</td>
                         <td class="align-right num-cell">${stock.concentration_rate != null && Number.isFinite(Number(stock.concentration_rate)) ? `${Number(stock.concentration_rate)}%` : '-'}</td>
+                        <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td>
                     </tr>
                 `;
             }).join('');
@@ -1316,7 +1324,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
         } else {
             if (document.querySelector('.tab-content.active')?.id === PERM_TAB_ID) {
                 console.error("Trans Rank Error:", result.error);
-                transactionBody.innerHTML = `<tr><td colspan="6" class="align-center error">통신 오류</td></tr>`;
+                transactionBody.innerHTML = `<tr><td colspan="7" class="align-center error">통신 오류</td></tr>`;
             } else {
                 console.warn('[Rank] 거래대금 백그라운드 갱신 실패 (UI 억제됨):', result.error);
             }
@@ -1326,7 +1334,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
         if (reportStatus) updateStatus('error', '거래대금 조회 실패');
         if (document.querySelector('.tab-content.active')?.id === PERM_TAB_ID) {
             console.error("Trans Rank Fetch Fail:", e);
-            transactionBody.innerHTML = `<tr><td colspan="6" class="align-center error">통신 오류</td></tr>`;
+            transactionBody.innerHTML = `<tr><td colspan="7" class="align-center error">통신 오류</td></tr>`;
         } else {
             console.warn('[Rank] 거래대금 백그라운드 갱신 실패 (UI 억제됨):', e.message);
         }
@@ -1374,7 +1382,7 @@ function renderWatchlistTable(stocks) {
                 <td class="market-type">${marketLabel}</td>
                 <td>${stock.stk_nm || stock.isu_nm || '-'}</td>
                 <td class="align-right num-cell ${getPriceClass(changeRate)}">
-                    ${formatChangeRate(changeRate)}
+                    ${formatChangeRate(changeRate, 1)}
                 </td>
                 <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td>
             </tr>

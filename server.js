@@ -946,6 +946,7 @@ app.get('/api/stock', async (req, res) => {
         const enrichedStocks = [];
         // 거래대금은 ka10095 한 번으로 받는다(2026-12-08: 종목마다 ka10007을 부르면 키움 관문 초당 4건에 걸려 20종목에 5초). 빠진 종목만 ka10007.
         const batchAmounts = new Map();
+        const batchStrengths = new Map(); // 같은 응답의 체결강도(cntr_str, 통합)
         if (stocks.length) {
             try {
                 const batch = await axios.post("https://api.kiwoom.com/api/dostk/stkinfo", { "stk_cd": stocks.map(stock => `${stock.stk_cd}_AL`).join('|') },
@@ -953,6 +954,7 @@ app.get('/api/stock', async (req, res) => {
                 for (const row of batch.data?.atn_stk_infr || []) {
                     const amount = parseInt(row.trde_prica, 10);
                     if (Number.isFinite(amount)) batchAmounts.set(String(row.stk_cd || '').replace(/_AL$/i, ''), amount);
+                    batchStrengths.set(String(row.stk_cd || '').replace(/_AL$/i, ''), row.cntr_str);
                 }
             } catch (e) {
                 fileLog(`[Warning] /api/stock ka10095 일괄 조회 실패, 개별 조회로 전환: ${e.message}`);
@@ -1047,6 +1049,7 @@ app.get('/api/stock', async (req, res) => {
                         bigd_rank: stock.bigd_rank || stock.rank || 0,
                         base_comp_chgr: stock.base_comp_chgr || stock.flu_rt || stock.fluc_rt || stock.prdy_ctrt || '0',
                         mkt_type: marketType, // Explicit market type from ka10100
+                        cntr_str: batchStrengths.get(stock.stk_cd) ?? null,
                         etf,
                         trde_amt: trdeAmtMillion // 기존 로직 호환 (클라이언트가 /100 할수도, 확인 필요. 일단 ka10007은 백만단위 trde_prica 리턴함. 클라이언트에서 그대로 쓰도록 수정했으니 여기선 *100 안하고 그대로 줘야함? 아님 클라이언트가 백만단위 기대?)
                         // [Fix] 클라이언트 renderTable: const trdeAmtMillion = trdeAmtNum; (백만단위 그대로 사용)
@@ -1235,7 +1238,24 @@ async function transactionRankHandler(req, res) {
             if (called) await new Promise(resolve => setTimeout(resolve, 100));
         }
 
-        const { items: dataWithConcentration, marketTurnover } = await addConcentrationRates(enrichedItems, accessToken, 'trde_amt');
+        // 체결강도: ka10032에는 없어 표의 종목(20개 이하)을 ka10095 한 번으로 받는다. 거래소 선택(KRX · NXT · 통합)과 같은 시세를 쓴다.
+        // 실패해도 표는 보여 주고 체결강도 칸만 비운다.
+        const bareCode = value => String(value || '').replace(/_(AL|NX)$/i, '');
+        const exchangeSuffix = { '1': '', '2': '_NX' }[stex_tp] ?? '_AL';
+        const readStrengths = async () => {
+            const strengths = new Map();
+            if (!enrichedItems.length) return strengths;
+            try {
+                const batch = await axios.post("https://api.kiwoom.com/api/dostk/stkinfo", { "stk_cd": enrichedItems.map(item => bareCode(item.stk_cd) + exchangeSuffix).join('|') },
+                    { headers: { "Content-Type": "application/json", "Authorization": `Bearer ${accessToken}`, "api-id": "ka10095" }, timeout: 5000 });
+                for (const row of batch.data?.atn_stk_infr || []) strengths.set(bareCode(row.stk_cd), row.cntr_str);
+            } catch (e) {
+                fileLog(`[Warning] /api/transaction_rank 체결강도(ka10095) 조회 실패: ${e.message}`);
+            }
+            return strengths;
+        };
+        const [{ items: withConcentration, marketTurnover }, strengths] = await Promise.all([addConcentrationRates(enrichedItems, accessToken, 'trde_amt'), readStrengths()]);
+        const dataWithConcentration = withConcentration.map(item => ({ ...item, cntr_str: strengths.get(bareCode(item.stk_cd)) ?? null }));
         // NH trade value unit check: 삼성전자 in this table (million KRW) against NH, once per 10 minutes.
         void viMonitorService.checkSamsungAmount(dataWithConcentration.find(item => String(item.stk_cd).startsWith('005930'))?.trde_prica);
 

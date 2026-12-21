@@ -19,7 +19,7 @@ const assert = require('node:assert/strict');
             getRankChartState: () => ({ selection }),
             selectRankChartStock: stock => { selection = stock; selected.push(stock); }
         },
-        getPriceClass: () => '', formatChangeRate: String, formatNumber: String
+        getPriceClass: () => '', formatChangeRate: String, formatStrength: String, formatNumber: String
     });
     vm.runInContext(code, context);
     const old = context.loadTransactionRank();

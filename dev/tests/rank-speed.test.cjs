@@ -11,16 +11,24 @@ test('거래대금 상위: 시장구분을 모두 아는 두 번째 조회는 �
     const from = source.indexOf('async function transactionRankHandler');
     const code = source.slice(from, source.indexOf("app.get('/api/transaction_rank'", from));
     const items = Array.from({ length: 60 }, (_, i) => ({ stk_cd: String(100000 + i), stk_nm: (i % 2 ? 'KODEX ' : '종목') + i }));
-    let basics = 0;
+    let basics = 0; const batches = [];
     const axios = { post: async (url, body, { headers }) => headers['api-id'] === 'ka10032' ? { data: { return_code: 0, trde_prica_upper: items } }
+        // 체결강도 일괄 조회(ka10095): 표의 종목만, 고른 거래소의 코드로 한 번.
+        : headers['api-id'] === 'ka10095' ? (batches.push(body.stk_cd.split('|')), { data: { atn_stk_infr: batches.at(-1).map(code => ({ stk_cd: code, cntr_str: '123.45' })) } })
         : (basics++, { data: { return_code: 0, marketCode: Number(body.stk_cd) % 2 ? '8' : '0' } }) };
     const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'viMonitorService', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'multiTracking',
         code + '\nreturn transactionRankHandler;')({ env: { KIWOOM_APPKEY: 'k', KIWOOM_SECRETKEY: 's' } }, async () => 't', axios, () => {}, {},
         () => 'K', async list => ({ items: list }), { checkSamsungAmount: async () => {} }, () => {}, rankEtf, quiet, { setRank() {} });
-    const run = async () => { let out; const started = Date.now(); await handler({ query: { etf: '1' } }, { status() { return this; }, json: v => { out = v; } }); return [out.items.length, Date.now() - started]; };
+    let last; const run = async (query = {}) => { let out; const started = Date.now(); await handler({ query: { etf: '1', ...query } }, { status() { return this; }, json: v => { out = v; } }); last = out.items; return [out.items.length, Date.now() - started]; };
     await run();
     const asked = basics, [count, ms] = await run();
     assert.equal(count, 20); assert.equal(basics, asked, '캐시를 쓴다'); assert.ok(ms < 500, `${ms}ms`);
+    assert.equal(batches.length, 2, '조회마다 ka10095 한 번'); assert.equal(batches[1].length, 20);
+    for (const [stex_tp, suffix] of [['1', ''], ['2', '_NX'], ['3', '_AL']]) {
+        await run({ stex_tp });
+        assert.ok(batches.at(-1).every(code => code === code.slice(0, 6) + suffix), `stex_tp ${stex_tp}`);
+        assert.ok(last.every(item => item.cntr_str === '123.45'));
+    }
 });
 
 async function enrich(batchRows) {
@@ -41,9 +49,10 @@ async function enrich(batchRows) {
 }
 
 test('실시간 조회 순위: 거래대금은 ka10095 한 번 · 빠진 종목만 ka10007', async () => {
-    const all = await enrich(stocks => stocks.map((s, i) => ({ stk_cd: s.stk_cd + '_AL', trde_prica: String(1000 + i) })));
+    const all = await enrich(stocks => stocks.map((s, i) => ({ stk_cd: s.stk_cd + '_AL', trde_prica: String(1000 + i), cntr_str: String(100 + i) })));
     assert.deepEqual(all.calls, ['ka10095']);
     assert.deepEqual([all.result.length, all.result[0].trde_amt, all.result[19].trde_amt], [20, 1000, 1019]);
+    assert.deepEqual([all.result[0].cntr_str, all.result[19].cntr_str], ['100', '119']);
     assert.ok(all.ms < 500, `${all.ms}ms`);
     const part = await enrich(stocks => stocks.slice(0, 19).map(s => ({ stk_cd: s.stk_cd + '_AL', trde_prica: '5' })));
     assert.deepEqual(part.calls, ['ka10095', 'ka10007']);

@@ -304,7 +304,7 @@ body {
 }
 
 #tab_rank .grid-container {
-    grid-template-columns: 1.2fr 1fr 1.15fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr)); /* 순위 카드 3개의 가로 크기를 같게(2026-12-22). 아래 차트 3열과도 맞는다 */
 }
 
 .panel {
@@ -710,19 +710,19 @@ input:checked+.slider:before {
 
 :is(#transactionTable, #stockTable) thead th:nth-child(1),
 :is(#transactionTable, #stockTable) tbody td:nth-child(1) {
-    width: 8%;
+    width: 7%;
     white-space: nowrap;
 }
 
 :is(#transactionTable, #stockTable) thead th:nth-child(2),
 :is(#transactionTable, #stockTable) tbody td:nth-child(2) {
-    width: 8%;
+    width: 7%;
     white-space: nowrap;
 }
 
 :is(#transactionTable, #stockTable) thead th:nth-child(3),
 :is(#transactionTable, #stockTable) tbody td:nth-child(3) {
-    width: 30%;
+    width: 24%;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -730,18 +730,30 @@ input:checked+.slider:before {
 
 :is(#transactionTable, #stockTable) thead th:nth-child(4),
 :is(#transactionTable, #stockTable) tbody td:nth-child(4) {
-    width: 18%;
+    width: 16%;
 }
 
 :is(#transactionTable, #stockTable) thead th:nth-child(5),
 :is(#transactionTable, #stockTable) tbody td:nth-child(5) {
-    width: 22%;
+    width: 15%;
+    white-space: nowrap;
 }
 
 :is(#transactionTable, #stockTable) thead th:nth-child(6),
 :is(#transactionTable, #stockTable) tbody td:nth-child(6) {
-    width: 14%;
+    width: 12%;
     white-space: nowrap;
+}
+
+:is(#transactionTable, #stockTable) thead th:nth-child(7),
+:is(#transactionTable, #stockTable) tbody td:nth-child(7) {
+    width: 19%;
+}
+
+/* 7열이라 좁은 창에서도 값이 잘리지 않게 두 순위표만 좌우 여백을 줄인다(2026-12-22). */
+:is(#transactionTable, #stockTable) :is(th, td):nth-child(n) {
+    padding-left: 0.25rem;
+    padding-right: 0.25rem;
 }
 
 /* Colspan fix for empty messages */
