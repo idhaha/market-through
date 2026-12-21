@@ -249,7 +249,7 @@ app.get('/api/server/storage', async (req, res) => {
 createRankIndependentRelay({
     canAutoRefresh:()=>tradingSession.spotAt(),session:()=>tradingSession.snapshot(),
     onPeerActivity:(id,active)=>backgroundRefreshService.touchBrowser('independent:'+id,active,120000),
-    marketAlerts: { snapshot: user => marketAlertService.snapshot(user) },
+    marketAlerts: { snapshot: user => marketAlertService.snapshot(user), acknowledge: (user, ids) => marketAlertService.acknowledge(user, ids) },
     refresh: async (snapshot, email) => {
         const data = await new Promise((resolve, reject) => {
             transactionRankHandler({ query: { mrkt_tp: snapshot.conditions?.mrktTp, stex_tp: snapshot.conditions?.stexTp, etf: snapshot.conditions?.rankIncludeEtf } },
@@ -385,7 +385,7 @@ const { viRealtime, alertsRealtime, stockFuturesCollect, viHistoryDays, viAlerts
 const marketAlertService = require('./market-alert-service').createMarketAlerts({
     directory: path.join(__dirname, 'data', 'market-alerts'), getToken: () => lsMarketSupplyProvider.accessToken(),
     rejectToken: () => lsMarketSupplyProvider.invalidateToken(),
-    enabled: alertsRealtime
+    enabled: alertsRealtime, openDate: date => tradingSession.openDate(date) // openDate: 만기일 알림(휴장이면 직전 거래일)
 });
 // VI: Kiwoom realtime 1h events, NH current prices, LS daily masters. Run it on one server only (viRealtime above):
 // the server with it off does not connect even when a VI window opens.

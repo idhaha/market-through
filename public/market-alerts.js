@@ -52,6 +52,8 @@
             const body = table.createTBody(); for (const row of rows) { const tr = body.insertRow(); for (const key of ['stage', 'condition', 'action']) text('td', row[key], tr); }
             text('p', note, dialog).className = 'market-alert-guide-note';
         }
+        text('h3', '선물 · 옵션 만기일', dialog);
+        text('p', `옵션 만기일(초록): ${guide.expiry.option.condition}\n트리플 위칭 데이(보라): ${guide.expiry.witching.condition}\n당일 NXT 개장 5분 전(07:55)부터 깜박입니다(개장이 늦는 날은 그만큼 뒤).\n눌러 확인하면 그날은 연한 색이 남습니다.\n시장경보가 겹치면 시장경보 색을 먼저 보입니다.\n위클리 옵션 · 미국 만기일은 알리지 않습니다.`, dialog).className = 'market-alert-expiry-note';
         text('p', '※ 실제 경보는 LS JIF의 발동·해제 통보를 따릅니다. JIF는 이벤트 시각을 제공하지 않아 화면 시각은 한국 시간 수신시각입니다.', dialog).className = 'market-alert-guide-footnote';
         // 맨 아래에도 닫기(2026-12-19): 긴 안내를 끝까지 읽고 위로 올라가지 않아도 닫을 수 있다
         { const foot = document.createElement('div'); foot.style.cssText = 'display:flow-root;margin-top:14px'; const last = close.cloneNode(true); last.addEventListener('click', () => dialog.close()); foot.append(last); dialog.append(foot); }
@@ -94,11 +96,11 @@
             if (signature === lastSignature) return;
             lastSignature = signature;
             const unread = events.some(e => !e.acknowledged);
-            const rank = e => (e.active ? 0 : 2) + (e.kind === 'circuit' ? 0 : 1);
+            const rank = guide.rank;
             const representative = [...events].sort((a, b) => rank(a) - rank(b))[0];
             root.classList.toggle('market-alert-unread', unread);
             if (representative) {
-                root.dataset.alertColor = representative.kind === 'circuit' ? 'red' : representative.stage === 'sell' ? 'blue' : 'orange';
+                root.dataset.alertColor = guide.color(representative);
             } else { delete root.dataset.alertColor; }
             root.style.setProperty('--alert-delay', `${-(Date.now() % 1500)}ms`);
             banner.replaceChildren();
@@ -111,6 +113,12 @@
             for (const event of displayed) {
                 const description = guide.describe(event), item = document.createElement('div');
                 item.className = 'market-alert-banner'; item.dataset.unread = String(!event.acknowledged);
+                if (event.kind === 'expiry') {
+                    text('strong', `${description.title} · ${event.date}`, item);
+                    text('span', '[조건] ' + description.condition, item).className = 'market-alert-detail';
+                    text('span', '[조치] ' + description.action, item).className = 'market-alert-detail';
+                    item.title = item.textContent; banner.append(item); continue;
+                }
                 const label = `${event.market === '1' ? '코스피' : '코스닥'} ${event.kind === 'circuit' ? '서킷브레이커 ' + event.stage + '단계' : '사이드카 ' + (event.stage === 'buy' ? '매수' : '매도')}`;
                 // Until the release arrives, count down to the expected release in its place.
                 const strong = text('strong', `${label} · 발동(${time(event.occurredAt)})`, item), hold = holdMs(event);

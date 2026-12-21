@@ -77,6 +77,8 @@ const { createMarketAlerts } = require('../../market-alert-service');
         // 메인 화면(브라우저): 독립창 앱이 없어도 화면에 큰 팝업, 누르면 확인
         emit('61');
         const mainPage = await context.newPage(); mainPage.on('pageerror', e => errors.push(e.message));
+        // 화면 시계를 시험 날짜에 맞춘다(실제 날짜가 지나면 해제 카운트다운이 만료돼 실패했다, 2026-12-21)
+        await mainPage.addInitScript(start => { const real = Date.now.bind(Date), base = real(); Date.now = () => start + real() - base; }, clock);
         await mainPage.goto('http://window.test/');
         await mainPage.addScriptTag({ url: '/market-alert-data.js' }); await mainPage.addScriptTag({ url: '/market-alert-window.js' });
         await mainPage.evaluate(() => {

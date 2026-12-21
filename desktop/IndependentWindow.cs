@@ -337,7 +337,7 @@ internal sealed class AlertPopupForm : Form {
     protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x00000008 | 0x00000080; return p; } } // NOACTIVATE | TOPMOST | TOOLWINDOW
     internal static Form Create(Screen screen, System.Collections.Generic.Dictionary<string, object> info, Action acknowledge) {
         string color = Convert.ToString(info["color"]);
-        Color accent = color == "red" ? Color.FromArgb(201, 0, 0) : color == "blue" ? Color.FromArgb(37, 99, 235) : Color.FromArgb(249, 115, 22);
+        Color accent = color == "red" ? Color.FromArgb(201, 0, 0) : color == "blue" ? Color.FromArgb(37, 99, 235) : color == "green" ? Color.FromArgb(21, 128, 61) : color == "violet" ? Color.FromArgb(124, 58, 237) : Color.FromArgb(249, 115, 22);
         double until = info.ContainsKey("until") ? Convert.ToDouble(info["until"]) : 0;
         var form = new AlertPopupForm();
         form.FormBorderStyle = FormBorderStyle.None; form.ShowInTaskbar = false; form.TopMost = true; form.StartPosition = FormStartPosition.Manual;
@@ -354,7 +354,7 @@ internal sealed class AlertPopupForm : Form {
         };
         var footer = label("아무 곳이나 눌러 확인(모든 창의 깜박임이 멈춥니다)", 12F, FontStyle.Regular, Color.FromArgb(71, 85, 105), ContentAlignment.MiddleCenter, 44);
         footer.Dock = DockStyle.Bottom; footer.BackColor = Color.FromArgb(241, 245, 249);
-        var header = label("⚠ 시장경보 · " + Convert.ToString(info["at"]) + " 발동", 18F, FontStyle.Bold, Color.White, ContentAlignment.MiddleLeft, 56);
+        var header = label(info.ContainsKey("header") ? Convert.ToString(info["header"]) : "⚠ 시장경보 · " + Convert.ToString(info["at"]) + " 발동", 18F, FontStyle.Bold, Color.White, ContentAlignment.MiddleLeft, 56);
         header.BackColor = accent; header.Padding = new Padding(16, 0, 0, 0);
         var action = label("[조치] " + Convert.ToString(info["action"]), 16F, FontStyle.Regular, Color.FromArgb(30, 41, 59), ContentAlignment.MiddleLeft, 64);
         var condition = label("[조건] " + Convert.ToString(info["condition"]), 16F, FontStyle.Regular, Color.FromArgb(30, 41, 59), ContentAlignment.MiddleLeft, 64);

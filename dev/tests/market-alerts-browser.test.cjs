@@ -23,7 +23,7 @@ const { createMarketAlerts } = require('../../market-alert-service');
             if(fs.existsSync(file))return route.fulfill({contentType:file.endsWith('.css')?'text/css':'application/javascript',body:fs.readFileSync(file,'utf8')});
             return route.fulfill({status:404,body:''});
         });
-        async function open(independent=false) {
+        async function open(independent=false,popup=false) {
             const page=await context.newPage({viewport:{width:1450,height:1100}});
             page.on('pageerror',e=>errors.push(e.message));
             await page.goto('http://market.test'+(independent?'/peer':'/'));
@@ -34,7 +34,7 @@ const { createMarketAlerts } = require('../../market-alert-service');
                 document.querySelector('#tabContents')?.style.setProperty('display','block');
                 document.querySelector('#loginOverlay')?.remove();
             },independent);
-            await page.addScriptTag({url:'/market-alert-data.js'});await page.addScriptTag({url:'/market-alerts.js'});
+            await page.addScriptTag({url:'/market-alert-data.js'});if (popup) await page.addScriptTag({url:'/market-alert-window.js'});await page.addScriptTag({url:'/market-alerts.js'});
             if (!independent) await page.addScriptTag({url:'/tab-scroll-layout.js'});
             await page.evaluate(()=>document.dispatchEvent(new Event('DOMContentLoaded')));
             await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
@@ -142,6 +142,25 @@ const { createMarketAlerts } = require('../../market-alert-service');
         emit('41');emit('41','2');await push(main);
         assert.equal(await main.locator('.market-alert-banner').count(),0);
         assert.equal(await main.locator('#tab_rank').getAttribute('data-alert-color'),null,'Session close clears background');
+        // 만기일 알림(2026-12-21): 메인 트레이딩 탭의 색 · 깜박임 · 제목 줄 글자 · 확인 · 안내 창
+        await main.setViewportSize({width:1450,height:1100});
+        for (const [date,color,title,bright,light] of [['2027-01-14','green','오늘은 옵션 만기일','#dcfce7','rgb(220, 252, 231)'],['2027-03-11','violet','오늘은 트리플 위칭 데이','#ede9fe','rgb(237, 233, 254)']]) {
+            const expiry=createMarketAlerts({now:()=>Date.parse(date+'T09:00:00+09:00'),openDate:()=>null});
+            await context.unroute('http://market.test/api/**');
+            await context.route('http://market.test/api/**',route=>route.fulfill({json:route.request().method()==='POST'?expiry.acknowledge('owner',route.request().postDataJSON().ids):expiry.snapshot('owner')}));
+            const page=await open(false,true);
+            await page.waitForFunction(c=>document.querySelector('#tab_rank').dataset.alertColor===c,color);
+            const tab=page.locator('#tab_rank');
+            assert.equal(await tab.evaluate(n=>getComputedStyle(n).animationName),'market-alert-background');
+            assert.equal(await tab.evaluate(n=>getComputedStyle(n).getPropertyValue('--alert-bright').trim()),bright);
+            assert.match(await page.locator('.market-alert-banner').innerText(),new RegExp(title+' · '+date));
+            await page.locator('#marketAlertPopup').click();
+            await page.waitForFunction(()=>!document.querySelector('#tab_rank').classList.contains('market-alert-unread'));
+            assert.equal(await background(page),light);
+            await page.getByRole('button',{name:'시장경보'}).click();
+            assert.match(await page.locator('.market-alert-expiry-note').innerText(),/트리플 위칭 데이\(보라\)/);
+            await page.close();
+        }
         assert.deepEqual(errors,[]);
         console.log('PASS title-row timeline, intact loading/cards, whole-tab blinking, main-background-only acknowledgement, shared light color, release/resume persistence, stage rearm and session close');
     } finally {await browser.close();}

@@ -3,6 +3,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const dayKey = t => new Date(t + 9 * 3600000).toISOString().slice(0, 10);
+// 만기일(2026-12-21): 그 달 둘째 목요일, 휴장이면 직전 거래일. 3·6·9·12월은 선물 · 옵션 동시 만기('witching'), 나머지 달은 옵션 만기('option').
+// 위클리 옵션과 미국 만기일은 넣지 않는다. openDate가 null(달력 미확인)인 평일은 거래일로 본다.
+function expiryOf(day, openDate) {
+    const [year, month] = day.split('-').map(Number);
+    const format = t => new Date(t).toISOString().slice(0, 10), open = t => ![0, 6].includes(new Date(t).getUTCDay()) && openDate(format(t)) !== false;
+    let t = Date.UTC(year, month - 1, 8 + (4 - new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 7) % 7);
+    for (let i = 0; i < 10 && !open(t); i++) t -= 86400000;
+    return format(t) === day ? (month % 3 === 0 ? 'witching' : 'option') : null;
+}
 // LS official JIF jstatus descriptions, retrieved 2026-10-30. Only markets 1/2.
 const codes = {
     '61': ['circuit', 1, 'start'], '62': ['circuit', 1, 'release'], '63': ['circuit', 1, 'resume'],
@@ -11,7 +20,7 @@ const codes = {
     '66': ['sidecar', 'buy', 'start'], '67': ['sidecar', 'buy', 'release']
 };
 
-function createMarketAlerts({ directory, now = Date.now, getToken, rejectToken = () => {}, enabled = () => true, WebSocket = require('ws'), log = console.warn } = {}) {
+function createMarketAlerts({ directory, now = Date.now, getToken, rejectToken = () => {}, enabled = () => true, WebSocket = require('ws'), log = console.warn, openDate } = {}) {
     const file = directory && path.join(directory, 'state.json');
     let state = { day: dayKey(now()), version: 0, events: [], acknowledged: {}, closed: [], diagnostics: [] };
     const epoch = crypto.randomUUID();
@@ -47,12 +56,21 @@ function createMarketAlerts({ directory, now = Date.now, getToken, rejectToken =
         }
     }
     const userKey = user => crypto.createHash('sha256').update(String(user)).digest('hex');
+    // 만기일 알림은 저장하지 않고 날짜로 매번 만든다(확인 여부만 저장). openDate를 준 서버에서만 만들며 LS 수신을 꺼 둔 서버에서도 나온다.
+    function expiryEvents() {
+        const stage = openDate && expiryOf(state.day, openDate);
+        if (!stage) return [];
+        // NXT 개장(08:00) 5분 전인 07:55부터. 개장이 늦는 날은 그만큼 늦춘다.
+        const from = Date.parse(state.day + 'T07:55:00+09:00') + require('./market-open-delay').openDelay(state.day, openDate) * 60000;
+        return now() < from ? [] : [{ id: 'expiry-' + state.day, market: '', kind: 'expiry', stage, active: true, date: state.day,
+            occurredAt: from, releasedAt: null, resumedAt: null }];
+    }
     function snapshot(user) {
         rollover();
         const acknowledged = state.acknowledged[userKey(user)] || [];
         return { day: state.day, epoch, version: state.version, startedAt, lastReceivedAt, disconnectedAt, connection, storageError,
             historyWarning: '수신 이전·연결 중단 중 경보 이력 미확인 · JIF 과거 이력 조회 미지원',
-            events: state.events.map(event => ({ ...event, visible: !state.closed.includes(event.market), acknowledged: acknowledged.includes(event.id) })) };
+            events: [...expiryEvents(), ...state.events].map(event => ({ ...event, visible: !state.closed.includes(event.market), acknowledged: acknowledged.includes(event.id) })) };
     }
     function acknowledge(user, ids) {
         rollover();
@@ -60,7 +78,7 @@ function createMarketAlerts({ directory, now = Date.now, getToken, rejectToken =
             const error = new Error('잘못된 경보 확인 요청'); error.status = 400; throw error;
         }
         if (!ids.length) return snapshot(user);
-        const key = userKey(user), known = new Set(state.events.map(event => event.id));
+        const key = userKey(user), known = new Set([...expiryEvents(), ...state.events].map(event => event.id));
         const previous = state.acknowledged[key] || [];
         const next = [...new Set([...previous, ...ids.filter(id => known.has(id))])].slice(-64);
         if (next.length === previous.length && next.every((id, index) => id === previous[index])) return snapshot(user);
@@ -168,4 +186,4 @@ function createMarketAlerts({ directory, now = Date.now, getToken, rejectToken =
     function stop() { stopped = true;clearInterval(sessionTimer);sessionTimer=null; clearTimeout(retryTimer); retryTimer = null; cleanup(); const old = socket; socket = null; old?.terminate(); connection = '수신 중지'; persist(); }
     return { start, stop, receive, snapshot, acknowledge, diagnostics };
 }
-module.exports = { createMarketAlerts, codes, dayKey };
+module.exports = { createMarketAlerts, codes, dayKey, expiryOf };

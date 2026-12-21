@@ -128,3 +128,58 @@ test('independent peer can acknowledge alerts like the main window (2026-12-12)'
     assert.equal(call('/api/rank-independent/peer/:id', ticket).result.marketAlerts.events[1].acknowledged, false);
     assert.equal(call('/api/rank-independent/peer/:id', ticket, { marketAlertAck: 'bad' }).status, 400);
 });
+
+test('expiry day: second Thursday, previous trading day on holidays, Mar/Jun/Sep/Dec is triple witching (2026-12-21)', () => {
+    const { expiryOf } = require('../../market-alert-service'), unknown = () => null;
+    assert.equal(expiryOf('2027-01-14', unknown), 'option');
+    assert.equal(expiryOf('2027-03-11', unknown), 'witching');
+    assert.equal(expiryOf('2026-12-10', unknown), 'witching');
+    assert.equal(expiryOf('2027-04-08', unknown), 'option', '1일이 목요일인 달');
+    for (const day of ['2027-01-07', '2027-01-13', '2027-01-15', '2027-01-21']) assert.equal(expiryOf(day, unknown), null, day);
+    const holiday = day => day !== '2027-01-14';
+    assert.equal(expiryOf('2027-01-14', holiday), null, '휴장한 목요일에는 알리지 않는다');
+    assert.equal(expiryOf('2027-01-13', holiday), 'option', '직전 거래일');
+});
+
+test('expiry alert is acknowledged per user, survives restart, clears next day and needs no LS connection', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'market-expiry-'));
+    try {
+        let clock = Date.parse('2027-01-14T07:54:59+09:00');
+        const make = () => createMarketAlerts({ directory, now: () => clock, openDate: () => null, enabled: () => false });
+        let service = make();
+        assert.equal(service.snapshot('a').events.length, 0, '개장 5분 전까지는 알리지 않는다');
+        clock += 1000;
+        const [event] = service.snapshot('a').events;
+        assert.deepEqual([event.id, event.kind, event.stage, event.visible, event.acknowledged], ['expiry-2027-01-14', 'expiry', 'option', true, false]);
+        service.acknowledge('a', [event.id]);
+        clock = Date.parse('2027-01-14T23:59:00+09:00'); service = make();
+        assert.equal(service.snapshot('a').events[0].acknowledged, true);
+        assert.equal(service.snapshot('b').events[0].acknowledged, false);
+        // 장 종료 통보로 시장경보가 사라져도 만기일 알림은 남는다
+        service.receive(packet('64')); assert.equal(service.snapshot('a').events.length, 2);
+        service.receive(packet('41'));
+        assert.deepEqual(service.snapshot('a').events.filter(e => e.visible).map(e => e.kind), ['expiry']);
+        clock = Date.parse('2027-01-15T00:00:01+09:00');
+        assert.equal(service.snapshot('a').events.length, 0);
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('server.js wires acknowledge into the independent window relay (2026-12-21)', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../../server.js'), 'utf8');
+    const literal = source.match(/createRankIndependentRelay\(\{[\s\S]*?marketAlerts: (\{.*\}),\r?\n/)[1];
+    const service = createMarketAlerts({ now: () => initial }); service.receive(packet('61'));
+    const wired = new Function('marketAlertService', 'return ' + literal)(service);
+    wired.acknowledge('owner', [service.snapshot('owner').events[0].id]);
+    assert.equal(wired.snapshot('owner').events[0].acknowledged, true);
+});
+
+test('expiry alert follows a delayed market open (2026-12-21)', () => {
+    const { OPEN_DELAY } = require('../../market-open-delay');
+    OPEN_DELAY['2027-01-14'] = { open: 60, close: 60, reason: '시험' };
+    try {
+        let clock = Date.parse('2027-01-14T08:54:59+09:00');
+        const service = createMarketAlerts({ now: () => clock, openDate: () => null });
+        assert.equal(service.snapshot('a').events.length, 0);
+        clock += 1000; assert.equal(service.snapshot('a').events.length, 1);
+    } finally { delete OPEN_DELAY['2027-01-14']; }
+});

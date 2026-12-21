@@ -8,7 +8,7 @@
     if (window.MarketAlertWindow) return;
     const style = document.createElement('style');
     style.textContent = `#marketAlertTint{position:fixed;inset:0;z-index:2147483000;pointer-events:none;display:none;opacity:.32;background:var(--alert-bright,#fff)}
-html[data-alert-color="red"]{--alert-dark:#c90000;--alert-bright:#ff9999}html[data-alert-color="orange"]{--alert-dark:#f97316;--alert-bright:#ffedd5}html[data-alert-color="blue"]{--alert-dark:#2563eb;--alert-bright:#dbeafe}
+html[data-alert-color="red"]{--alert-dark:#c90000;--alert-bright:#ff9999}html[data-alert-color="orange"]{--alert-dark:#f97316;--alert-bright:#ffedd5}html[data-alert-color="blue"]{--alert-dark:#2563eb;--alert-bright:#dbeafe}html[data-alert-color="green"]{--alert-dark:#15803d;--alert-bright:#dcfce7}html[data-alert-color="violet"]{--alert-dark:#7c3aed;--alert-bright:#ede9fe}
 html[data-alert-color] #marketAlertTint{display:block}
 html[data-alert-unread="true"] #marketAlertTint{animation:marketAlertWindowBlink 1.5s ease-in-out infinite;animation-delay:var(--alert-delay,0s)}
 @keyframes marketAlertWindowBlink{0%,100%{background:var(--alert-dark)}50%{background:var(--alert-bright)}}
@@ -20,15 +20,19 @@ html[data-alert-unread="true"] #marketAlertTint{animation:marketAlertWindowBlink
     let state = null, headers = null, relay = false, pending = false, signature = '', popupId = '', mainAck = null;
     const visible = () => (state?.events || []).filter(event => event.visible);
     const unreadIds = () => visible().filter(event => !event.acknowledged).map(event => event.id);
-    const rank = e => (e.active ? 0 : 2) + (e.kind === 'circuit' ? 0 : 1);
+    const rank = e => window.marketAlertGuide.rank(e);
     const time = value => value == null ? '' : new Date(value).toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const holdMs = event => !event.active || event.releasedAt != null || event.occurredAt == null ? 0 : event.kind === 'sidecar' ? 5 * 60000 : event.kind === 'circuit' && event.stage !== 3 ? 20 * 60000 : 0;
     const post = message => { try { window.chrome?.webview?.postMessage(message); } catch { /* 앱이 아니면 없음 */ } };
     function popupOf(event) {
+        if (event.kind === 'expiry') {
+            const info = window.marketAlertGuide.describe(event);
+            return { id: event.id, color: info.color, header: '⚠ 만기일 알림 · ' + event.date, title: info.title, at: event.date, until: 0, condition: info.condition, action: info.action, final: false };
+        }
         const description = window.marketAlertGuide?.describe?.(event) || { condition: '', action: '' }, market = event.market === '1' ? '코스피' : '코스닥';
         const title = event.kind === 'circuit' ? `${market} 서킷브레이커 ${event.stage}단계` : `${market} 사이드카 ${event.stage === 'buy' ? '매수' : '매도'}`;
         const hold = holdMs(event);
-        return { id: event.id, color: event.kind === 'circuit' ? 'red' : event.stage === 'sell' ? 'blue' : 'orange', title, at: time(event.occurredAt), until: hold ? event.occurredAt + hold : 0,
+        return { id: event.id, color: window.marketAlertGuide.color(event), header: '⚠ 시장경보 · ' + time(event.occurredAt) + ' 발동', title, at: time(event.occurredAt), until: hold ? event.occurredAt + hold : 0,
             condition: description.condition, action: description.action, final: event.active && event.stage === 3 };
     }
     function paint() {
@@ -37,7 +41,7 @@ html[data-alert-unread="true"] #marketAlertTint{animation:marketAlertWindowBlink
         signature = key;
         const representative = [...list].sort((a, b) => rank(a) - rank(b))[0];
         if (representative) {
-            root.dataset.alertColor = representative.kind === 'circuit' ? 'red' : representative.stage === 'sell' ? 'blue' : 'orange';
+            root.dataset.alertColor = window.marketAlertGuide.color(representative);
             root.dataset.alertUnread = String(unread);
             root.style.setProperty('--alert-delay', `${-(Date.now() % 1500)}ms`);
         } else { delete root.dataset.alertColor; delete root.dataset.alertUnread; }
@@ -50,13 +54,13 @@ html[data-alert-unread="true"] #marketAlertTint{animation:marketAlertWindowBlink
     let overlay = null, overlayTimer = 0;
     function showOverlay(info) {
         hideOverlay();
-        const accent = info.color === 'red' ? '#c90000' : info.color === 'blue' ? '#2563eb' : '#f97316';
+        const accent = { red: '#c90000', blue: '#2563eb', green: '#15803d', violet: '#7c3aed' }[info.color] || '#f97316';
         overlay = document.createElement('div'); overlay.id = 'marketAlertPopup'; overlay.setAttribute('role', 'alertdialog');
         overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483600;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.82);cursor:pointer;font-family:inherit';
         const card = document.createElement('div');
         card.style.cssText = `width:min(1100px,86vw);background:#fff;border:6px solid ${accent};border-radius:14px;overflow:hidden;text-align:center;color:#1e293b`;
         const add = (css, text) => { const node = document.createElement('div'); node.style.cssText = css; node.textContent = text; card.append(node); return node; };
-        add(`background:${accent};color:#fff;font-weight:700;font-size:clamp(16px,2vw,26px);padding:14px 24px;text-align:left`, '⚠ 시장경보 · ' + info.at + ' 발동');
+        add(`background:${accent};color:#fff;font-weight:700;font-size:clamp(16px,2vw,26px);padding:14px 24px;text-align:left`, info.header);
         add(`color:${accent};font-weight:800;font-size:clamp(26px,5vw,64px);padding:28px 16px 6px`, info.title);
         const count = add('font-weight:700;font-size:clamp(18px,3vw,38px);padding:6px 16px 14px;font-family:Consolas,monospace;color:#0f172a', info.final ? '당일 시장 종료' : '');
         add('font-size:clamp(14px,1.8vw,22px);padding:6px 32px;text-align:left', '[조건] ' + info.condition);
