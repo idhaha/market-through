@@ -5961,12 +5961,13 @@ function applyFullStateBackup(data) {
         startAutoRefresh();
     }
     // 4.1 서버가 따로 저장하는 정렬 · 테마도 백업 값으로 바꾼다(백업에 없으면 그대로, 2026-12-22)
-    if (data.tableSort !== undefined || data.stockThemes !== undefined) {
+    if (data.tableSort !== undefined || data.stockThemes !== undefined || data.tableWidths !== undefined) {
         fetch('/api/settings/restore-server-keys', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...(data.tableSort !== undefined ? { tableSort: data.tableSort } : {}), ...(data.stockThemes !== undefined ? { stockThemes: data.stockThemes } : {}) }) })
+            body: JSON.stringify({ ...(data.tableSort !== undefined ? { tableSort: data.tableSort } : {}), ...(data.stockThemes !== undefined ? { stockThemes: data.stockThemes } : {}), ...(data.tableWidths !== undefined ? { tableWidths: data.tableWidths } : {}) }) })
             .then(response => response.json()).then(result => {
                 if (!result.success) throw new Error(result.error || '복원 실패');
                 if (result.tableSort) window.RankTableSort?.seedAll?.(result.tableSort);
+                if (result.tableWidths) window.TableColumnWidths?.seedAll?.(result.tableWidths);
                 if (result.themeCount !== undefined) window.loadTransactionRank?.({ refreshMarketCharts: false });
             }).catch(error => console.error('[Restore] 정렬 · 테마 복원 실패:', error.message));
     }

@@ -3085,12 +3085,32 @@ function writeJsonAtomically(filePath, value) {
 // 순위표 정렬 저장(2026-12-22): 표마다 {key(머리글 글자), direction(-1 내림 · 1 오름)}. 기억할 설정은 새 파일을 만들지 않고
 // 사용자 설정 파일(SETTINGS_FILE)의 tableSort 키에 둔다(AGENTS.md). /api/settings의 일반 저장이 지우지 않게 보호 키 목록에도 넣었다.
 // 설정 파일에 전용 API가 따로 저장하는 키(화면의 일반 저장이 지우지 않고, 전체 설정 백업에는 서버 값을 넣는다).
-const SETTINGS_SERVER_KEYS = ['multiTracking', 'tableSort', 'stockThemes'];
+const SETTINGS_SERVER_KEYS = ['multiTracking', 'tableSort', 'stockThemes', 'tableWidths'];
 const TABLE_SORT_IDS = ['transactionTable', 'stockTable', 'efriendStockTable'];
 function readSettingsFile() {
     try { const value = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
     catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
 }
+// 표 열 너비(2026-12-23): 순위 표 3개의 열 너비(%)를 설정 파일의 tableWidths 키에 둔다.
+const cleanTableWidths = widths => (Array.isArray(widths) && widths.length >= 2 && widths.length <= 20 && widths.every(v => typeof v === 'number' && Number.isFinite(v) && v >= 3 && v <= 100) && Math.abs(widths.reduce((a, b) => a + b, 0) - 100) < 1) ? widths.map(v => Math.round(v * 100) / 100) : null;
+app.get('/api/table-widths', (req, res) => {
+    try { const map = readSettingsFile().tableWidths; res.set('Cache-Control', 'no-store').json({ success: true, data: map && typeof map === 'object' && !Array.isArray(map) ? map : {} }); }
+    catch { res.status(500).json({ success: false, error: '열 너비를 불러오지 못했습니다.' }); }
+});
+app.put('/api/table-widths', (req, res) => {
+    const { id, widths } = req.body || {};
+    if (!TABLE_SORT_IDS.includes(id)) return res.status(400).json({ success: false, error: '알 수 없는 표입니다.' });
+    const clean = widths === null ? null : cleanTableWidths(widths);
+    if (widths !== null && !clean) return res.status(400).json({ success: false, error: '열 너비 값이 올바르지 않습니다.' });
+    try {
+        const settings = readSettingsFile(), all = { ...(settings.tableWidths && typeof settings.tableWidths === 'object' && !Array.isArray(settings.tableWidths) ? settings.tableWidths : {}) };
+        if (clean === null) delete all[id]; else all[id] = clean;
+        writeJsonAtomically(SETTINGS_FILE, { ...settings, tableWidths: all });
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ success: false, error: '열 너비를 저장하지 못했습니다.' });
+    }
+});
 app.get('/api/table-sort', (req, res) => {
     try { const map = readSettingsFile().tableSort; res.set('Cache-Control', 'no-store').json({ success: true, data: map && typeof map === 'object' && !Array.isArray(map) ? map : {} }); }
     catch { res.status(500).json({ success: false, error: '정렬을 불러오지 못했습니다.' }); }
@@ -3115,13 +3135,19 @@ app.put('/api/table-sort', (req, res) => {
 // 전체 설정 백업을 복원할 때 정렬 · 테마도 백업의 값으로 바꾼다(백업에 없는 항목은 그대로 둔다).
 app.post('/api/settings/restore-server-keys', (req, res) => {
     try {
-        const { tableSort, stockThemes: themes } = req.body || {};
+        const { tableSort, stockThemes: themes, tableWidths } = req.body || {};
         const result = {};
         if (tableSort !== undefined) {
             const clean = {};
             for (const id of TABLE_SORT_IDS) { const state = tableSort?.[id]; if (state && typeof state.key === 'string' && state.key.length <= 40 && (state.direction === 1 || state.direction === -1)) clean[id] = { key: state.key, direction: state.direction }; }
             writeJsonAtomically(SETTINGS_FILE, { ...readSettingsFile(), tableSort: clean });
             result.tableSort = clean;
+        }
+        if (tableWidths !== undefined) {
+            const clean = {};
+            for (const id of TABLE_SORT_IDS) { const value = cleanTableWidths(tableWidths?.[id]); if (value) clean[id] = value; }
+            writeJsonAtomically(SETTINGS_FILE, { ...readSettingsFile(), tableWidths: clean });
+            result.tableWidths = clean;
         }
         if (themes !== undefined) result.themeCount = stockThemes.replaceAll(themes);
         res.json({ success: true, ...result });
@@ -3174,7 +3200,7 @@ app.post('/api/settings', (req, res) => {
 
         // Routine settings saves must never replace the last explicitly saved memo.
         // multiTracking(2026-12-09)은 멀티 트래킹 창만 바꾼다. 메인 화면의 저장이 지우지 않게 같이 지킨다.
-        for (const key of ['memoHtml', 'memoDelta', 'memoUpdatedAt', 'multiTracking', 'tableSort', 'stockThemes']) { // SETTINGS_SERVER_KEYS와 같은 키(이 줄은 시험이 따로 잘라 쓰므로 직접 적는다)
+        for (const key of ['memoHtml', 'memoDelta', 'memoUpdatedAt', 'multiTracking', 'tableSort', 'stockThemes', 'tableWidths']) { // SETTINGS_SERVER_KEYS와 같은 키(이 줄은 시험이 따로 잘라 쓰므로 직접 적는다)
             if (savedSettings && Object.prototype.hasOwnProperty.call(savedSettings, key)) {
                 settings[key] = savedSettings[key];
             } else {

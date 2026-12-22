@@ -255,7 +255,7 @@
         const chartTitle = document.getElementById('concentrationChartTitle');
         chartHeading.append(chartTitle, chart.querySelector('.concentration-stock-picker'), document.getElementById('concentrationMarket')); chart.prepend(chartHeading);
         collapseControl(chart, chartTitle, [chartBody]);
-        let sortSeeded = false;
+        let sortSeeded = false, widthsSeeded = false;
         function apply(snapshot) {
             if (!snapshot) return;
             deferredSnapshot = pending.size > 0 || !!supplySettingsPending;
@@ -306,6 +306,7 @@
             }
             // 표 정렬(2026-12-22): 창을 열 때 한 번만 메인 화면이 저장한 정렬을 받는다. 이후 이 창에서 바꾼 정렬은 아래에서 메인 화면에 알린다.
             if (!sortSeeded && snapshot.tableSort !== undefined && window.RankTableSort) { sortSeeded = true; window.RankTableSort?.seed('transactionTable', snapshot.tableSort); }
+            if (!widthsSeeded && snapshot.tableWidths !== undefined && window.TableColumnWidths) { widthsSeeded = true; window.TableColumnWidths.seed('transactionTable', snapshot.tableWidths); }
             // Chart queries, pages and display state belong to this window.
             initialDisplayApplied = true;
         }
@@ -315,6 +316,7 @@
         });
         // 테마(2026-12-22): 독립창은 서버를 직접 부르지 않고 메인 화면에 저장을 맡긴다.
         document.addEventListener('stock-theme-save', event => { enqueue({ type: 'stock-theme', code: event.detail.code, theme: event.detail.theme }); });
+        document.addEventListener('table-widths-change', event => { if (event.detail.id === 'transactionTable') enqueue({ type: 'table-widths', id: 'transactionTable', widths: event.detail.widths }); });
         document.addEventListener('rank-table-sort-change', event => { if (event.detail.id === 'transactionTable') enqueue({ type: 'table-sort', id: 'transactionTable', state: event.detail.state }); });
         for (const key of ['mrktTp', 'stexTp', 'refreshInterval']) document.getElementById(key).addEventListener('change', event => { enqueue({ type: 'conditions', values: { [key]: event.target.value } }); });
         document.getElementById('rankIncludeEtf')?.addEventListener('change', event => { enqueue({ type: 'conditions', values: { rankIncludeEtf: event.target.checked ? '1' : '0' } }); });

@@ -770,7 +770,7 @@ input:checked+.slider:before {
 :is(#transactionTable, #stockTable) thead th .rank-sort-button { line-height: 1.05; text-align: right; }
 
 /* 테마 칸(2026-12-22): 대표 테마만 말줄임으로 보이고, 누르면 고르는 창이 열린다. */
-.theme-cell { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary, inherit); }
+.theme-cell { cursor: pointer; white-space: nowrap; text-align: center; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary, inherit); }
 .theme-cell:hover { text-decoration: underline; }
 .theme-cell.theme-empty { color: var(--text-muted); opacity: .55; text-align: center; }
 .theme-popover { position: fixed; z-index: 10050; min-width: 170px; max-width: 280px; padding: 8px; border: 1px solid var(--border-color, #cbd5e1); border-radius: 8px;
@@ -3431,3 +3431,9 @@ td, th { font-variant-numeric: tabular-nums; }
 .rank-strength-panel .concentration-stock-picker { margin-left:10px; min-width:0; }
 .rank-strength-panel .strength-latest { margin-left:auto; }
 @media (max-width:700px) { .rank-chart-row > #rankStrengthChartPanel { grid-column:1; grid-row:auto; } }
+
+/* 순위 표 열 너비 조절(2026-12-23): 머리글 오른쪽 경계를 끌어 바꾼다. */
+.col-resize-handle { position:absolute; top:0; right:0; bottom:0; width:6px; z-index:3; cursor:col-resize; touch-action:none; }
+.col-resize-handle:hover { background:rgba(59,130,246,.35); }
+body.col-resizing { cursor:col-resize; user-select:none; }
+.theme-head, .theme-head .rank-sort-button { text-align: center !important; justify-content: center; }
