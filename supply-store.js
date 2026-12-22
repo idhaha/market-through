@@ -12,7 +12,9 @@ const { MAX_STOCKS, MAX_KEEP } = require('./supply-limits'); // 종목수 상한
 let report = message => console.error(message);
 const setReport = fn => { report = typeof fn === 'function' ? fn : (message => console.error(message)); };
 
-function createSupplyStore({ directory, now = Date.now, fields: valueFields = fields }) {
+// themes: 종목 테마 저장소(stock-themes.js). 있으면 테마는 watchlist.json이 아니라 사용자 설정 파일 한 곳에 두고,
+// config()가 테마를 거기서 읽어 채운다. 예전 파일에 남은 테마는 처음 읽을 때 한 번 옮긴다(2026-12-22).
+function createSupplyStore({ directory, now = Date.now, fields: valueFields = fields, themes = null }) {
     const configFile = path.join(directory, 'watchlist.json');
     const reported = new Set();
     function atomicBytes(filename, bytes) {
@@ -28,11 +30,33 @@ function createSupplyStore({ directory, now = Date.now, fields: valueFields = fi
         try { return JSON.parse(fs.readFileSync(filename, 'utf8')); }
         catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
     }
+    let themesMigrated = !themes;
+    function migrateThemes(saved) {
+        if (themesMigrated) return saved;
+        const legacy = [...saved.stocks, ...saved.archive].filter(stock => typeof stock.theme === 'string');
+        try {
+            if (legacy.length) {
+                const current = themes.all(), moves = {};
+                for (const stock of legacy) if (stock.theme.trim() && !current[stock.code] && !moves[stock.code]) moves[stock.code] = stock.theme;
+                themes.set(moves);
+                const strip = stock => { const { theme, ...rest } = stock; return rest; };
+                const cleaned = { ...saved, stocks: saved.stocks.map(strip), archive: saved.archive.map(strip) };
+                atomic(configFile, cleaned);
+                saved = cleaned;
+            }
+            themesMigrated = true;
+        } catch (error) { report('[종목 수급] 테마 이전 실패, 다음에 다시 시도합니다: ' + error.message); }
+        return saved;
+    }
     function config() {
-        const saved = read(configFile, { revision: 0, stocks: [], archive: [] });
+        let saved = read(configFile, { revision: 0, stocks: [], archive: [] });
         if (!Array.isArray(saved.stocks) || !Array.isArray(saved.archive) || saved.stocks.length > MAX_STOCKS
             || [...saved.stocks, ...saved.archive].some(stock => !validCode(stock.code))) throw failure('수급 종목 설정 파일을 확인해 주세요.', 500);
-        return saved;
+        if (!themes) return saved;
+        saved = migrateThemes(saved);
+        const map = themes.all();
+        const fill = stock => { const { theme, ...rest } = stock; const text = map[stock.code] || (themesMigrated ? '' : theme || ''); return text ? { ...rest, theme: text } : rest; };
+        return { ...saved, stocks: saved.stocks.map(fill), archive: saved.archive.map(fill) };
     }
     function configure(stocks, revision) {
         const previous = config();
@@ -42,16 +66,19 @@ function createSupplyStore({ directory, now = Date.now, fields: valueFields = fi
         // keep(계속 저장)을 안 넘기면 이전 값을 그대로 둔다.
         // theme(사용자가 적은 테마)은 안 넘기면 이전 값(뺐다가 다시 넣어도 보관 목록의 값)을 둔다.
         const themeOf = stock => typeof stock.theme === 'string' ? stock.theme : (previous.stocks.find(item => item.code === stock.code) || previous.archive.find(item => item.code === stock.code))?.theme || '';
+        // 테마 저장소가 있으면 새로 적은 테마는 거기에 쓰고, 이 파일에는 남기지 않는다.
+        if (themes) themes.set(Object.fromEntries(stocks.filter(stock => typeof stock.theme === 'string').map(stock => [stock.code, stock.theme])));
         // market(K 코스피 · Q 코스닥)은 등록할 때 종목 목록에서 확인해 두고, 안 넘기면 이전 값을 둔다(2026-12-10).
         const marketOf = stock => /^[KQ]$/.test(stock.market) ? stock.market : (previous.stocks.find(item => item.code === stock.code) || previous.archive.find(item => item.code === stock.code))?.market;
-        const active = stocks.map(stock => ({ code: stock.code, name: stock.name, ...(marketOf(stock) ? { market: marketOf(stock) } : {}), ...(themeOf(stock) ? { theme: themeOf(stock) } : {}),
+        const active = stocks.map(stock => ({ code: stock.code, name: stock.name, ...(marketOf(stock) ? { market: marketOf(stock) } : {}), ...(!themes && themeOf(stock) ? { theme: themeOf(stock) } : {}),
             added_at: previous.stocks.find(item => item.code === stock.code)?.added_at || now(),
             keep: typeof stock.keep === 'boolean' ? stock.keep : Boolean(previous.stocks.find(item => item.code === stock.code)?.keep) }));
         if (active.filter(stock => stock.keep).length > MAX_KEEP) throw failure(`계속 저장은 최대 ${MAX_KEEP}종목까지 지정할 수 있습니다.`);
         const archive = new Map([...previous.archive, ...previous.stocks, ...active].map(stock => [stock.code, stock]));
-        const next = { revision: previous.revision + 1, stocks: active, archive: [...archive.values()] };
+        const strip = stock => { if (!themes) return stock; const { theme, ...rest } = stock; return rest; };
+        const next = { revision: previous.revision + 1, stocks: active.map(strip), archive: [...archive.values()].map(strip) };
         atomic(configFile, next);
-        return next;
+        return themes ? config() : next;
     }
     // 시장 구분만 채운다(이미 등록된 종목의 빈칸 보충). 설정 번호는 올리지 않아 열린 창의 저장이 충돌하지 않는다.
     function setMarkets(markets) {

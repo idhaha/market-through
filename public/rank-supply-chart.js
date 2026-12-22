@@ -737,6 +737,7 @@
                     config = await request('/api/supply/watchlist', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ codes: config.stocks.map(item => item.code), keep: keepCodes(), themes: { [code]: value }, revision: config.revision }) });
                     pickerStatus.textContent = name + ' 테마를 저장했습니다.'; // 테마는 차트가 쓰지 않아 카드를 다시 받지 않는다
+                    document.dispatchEvent(new CustomEvent('stock-theme-changed', { detail: { code, theme: value } })); // 순위 표의 테마 칸도 같은 값으로(2026-12-22)
                 } catch (error) {
                     pickerStatus.textContent = name + ' 테마 저장 실패: ' + error.message;
                     if (error.status === 409) try { config = await request('/api/supply/watchlist', { cache: 'no-store' }); pickerStatus.textContent = '다른 창에서 종목이 바뀌었습니다. 테마를 다시 입력하세요.'; } catch {}

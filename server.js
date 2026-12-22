@@ -63,6 +63,9 @@ function resolveKiwoomMarketType(basicInfo, fallback = 'Q') {
     return fallback;
 }
 
+// 순위표 프로그램 순매수 금액(백만원, 2026-12-22): 종목별 ka90008 + 30초 재사용. program-net-buy.js 참고.
+const programNetBuy = require('./program-net-buy').createProgramNetBuyReader({ http: axios, log: message => fileLog(message) });
+
 async function addConcentrationRates(items, accessToken, amountField) {
     // 시장 전체 거래대금은 KOSPI/KOSDAQ별 1회씩 조회해 순위 종목에 배분한다.
     // ka20001: 업종현재거래량요청, trde_prica를 분모로 사용한다.
@@ -238,7 +241,16 @@ app.use('/api', (req, res, next) => {
 
 app.use('/api',(req,res,next)=>{
     const value=backgroundRefreshService.cached(req.method,req.baseUrl+req.path,req.query);
-    if(value)return res.set('Cache-Control','no-store').json(value);
+    if(value){
+        // 서버가 미리 받아 둔 응답에도 지금의 테마를 다시 붙인다(방금 바꾼 테마가 옛 응답에 가려지지 않게, 2026-12-22).
+        const bare=item=>String(item?.stk_cd||'').replace(/_(AL|NX)$/i,'');
+        try{
+            const path=req.baseUrl+req.path;
+            if(path==='/api/transaction_rank')stockThemes.attach(value.items,bare);
+            else if(path==='/api/stock'&&value.data){stockThemes.attach(value.data.kiwoom,bare);stockThemes.attach(value.data.efriend,item=>String(item?.pdno||'').trim());}
+        }catch{}
+        return res.set('Cache-Control','no-store').json(value);
+    }
     next();
 });
 app.get('/api/server/storage', async (req, res) => {
@@ -310,7 +322,10 @@ const kiwoomDailyStore = require('./kiwoom-daily-store').createKiwoomDailyStore(
 const kiwoomDailyHttp = kiwoomDailyStore.wrap(indexHttp);
 const concentrationChartService = createConcentrationChartService({ axios: kiwoomDailyHttp, getAccessToken, marketCache, ...minuteStoreOptions,
     directoryFile: path.join(__dirname, 'data', 'stock-directory.json') });
+// 종목 테마(2026-12-22): 사용자 설정 파일(SETTINGS_FILE)의 stockThemes 한 곳. 순위 표와 수급 종목 추가 창이 함께 쓴다.
+const stockThemes = require('./stock-themes').createStockThemes({ file: () => SETTINGS_FILE });
 const supplyService = createSupplyService({
+    themes: stockThemes,
     directory: path.join(__dirname, 'data', 'supply'), http: kiwoomDailyHttp, minuteStore: kiwoomMinuteStore,
     historyDirectory: path.join(__dirname, 'data', 'daily-history', 'kiwoom-stock-flow'), // 끝난 날 일별 수급(2026-11-22)
     getToken: () => getAccessToken(process.env.KIWOOM_APPKEY, process.env.KIWOOM_SECRETKEY),
@@ -1072,6 +1087,12 @@ app.get('/api/stock', async (req, res) => {
         }
 
         const { items: watchStocksWithConcentration } = includeRanking ? await addConcentrationRates(enrichedStocks, accessToken, 'trde_amt') : { items: null };
+        if (Array.isArray(watchStocksWithConcentration) && watchStocksWithConcentration.length) {
+            const programs = await programNetBuy.read(watchStocksWithConcentration.map(item => String(item.stk_cd || '').replace(/_(AL|NX)$/i, '')), accessToken, '_AL');
+            for (const item of watchStocksWithConcentration) item.prm_netprps_amt = programs.get(String(item.stk_cd || '').replace(/_(AL|NX)$/i, '')) ?? null;
+            stockThemes.attach(watchStocksWithConcentration, item => String(item.stk_cd || '').replace(/_(AL|NX)$/i, ''));
+        }
+        stockThemes.attach(efriendStocks, item => String(item.pdno || '').trim());
 
 
         console.log("Step 5: 데이터 보정 및 병합 완료");
@@ -1254,8 +1275,9 @@ async function transactionRankHandler(req, res) {
             }
             return strengths;
         };
-        const [{ items: withConcentration, marketTurnover }, strengths] = await Promise.all([addConcentrationRates(enrichedItems, accessToken, 'trde_amt'), readStrengths()]);
-        const dataWithConcentration = withConcentration.map(item => ({ ...item, cntr_str: strengths.get(bareCode(item.stk_cd)) ?? null }));
+        const [{ items: withConcentration, marketTurnover }, strengths, programs] = await Promise.all([addConcentrationRates(enrichedItems, accessToken, 'trde_amt'), readStrengths(),
+            programNetBuy.read(enrichedItems.map(item => bareCode(item.stk_cd)), accessToken, exchangeSuffix)]);
+        const dataWithConcentration = stockThemes.attach(withConcentration.map(item => ({ ...item, cntr_str: strengths.get(bareCode(item.stk_cd)) ?? null, prm_netprps_amt: programs.get(bareCode(item.stk_cd)) ?? null })), item => bareCode(item.stk_cd));
         // NH trade value unit check: 삼성전자 in this table (million KRW) against NH, once per 10 minutes.
         void viMonitorService.checkSamsungAmount(dataWithConcentration.find(item => String(item.stk_cd).startsWith('005930'))?.trde_prica);
 
@@ -3033,6 +3055,11 @@ app.post('/api/settings/backups', (req, res) => {
         if (!fullState || !Array.isArray(fullState.tabs) || !fullState.contents || typeof fullState.contents !== 'object') {
             return res.status(400).json({ success: false, error: '올바른 전체 설정 JSON 백업이 아닙니다.' });
         }
+        // 전용 API가 설정 파일에 따로 저장하는 항목(정렬 · 테마 · 멀티 트래킹)도 같이 백업한다(2026-12-22). 화면이 보낸 값보다 서버 값이 최신이다.
+        try {
+            const current = readSettingsFile();
+            for (const key of SETTINGS_SERVER_KEYS) if (Object.prototype.hasOwnProperty.call(current, key)) fullState[key] = current[key];
+        } catch (error) { console.error('❌ 백업에 서버 설정 항목을 넣지 못했습니다:', error.message); }
         const stamp = new Date().toISOString().replace(/[-:T]/g, '').replace(/(\d{8})(\d{6})\.(\d{3})Z$/, '$1_$2_$3');
         const jsonFilename = `user_settings_manualsaved_${stamp}.json`;
         const jsonPath = getBackupPath(jsonFilename);
@@ -3054,6 +3081,67 @@ function writeJsonAtomically(filePath, value) {
         throw error;
     }
 }
+
+// 순위표 정렬 저장(2026-12-22): 표마다 {key(머리글 글자), direction(-1 내림 · 1 오름)}. 기억할 설정은 새 파일을 만들지 않고
+// 사용자 설정 파일(SETTINGS_FILE)의 tableSort 키에 둔다(AGENTS.md). /api/settings의 일반 저장이 지우지 않게 보호 키 목록에도 넣었다.
+// 설정 파일에 전용 API가 따로 저장하는 키(화면의 일반 저장이 지우지 않고, 전체 설정 백업에는 서버 값을 넣는다).
+const SETTINGS_SERVER_KEYS = ['multiTracking', 'tableSort', 'stockThemes'];
+const TABLE_SORT_IDS = ['transactionTable', 'stockTable', 'efriendStockTable'];
+function readSettingsFile() {
+    try { const value = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
+    catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
+}
+app.get('/api/table-sort', (req, res) => {
+    try { const map = readSettingsFile().tableSort; res.set('Cache-Control', 'no-store').json({ success: true, data: map && typeof map === 'object' && !Array.isArray(map) ? map : {} }); }
+    catch { res.status(500).json({ success: false, error: '정렬을 불러오지 못했습니다.' }); }
+});
+app.put('/api/table-sort', (req, res) => {
+    const { id, state } = req.body || {};
+    if (!TABLE_SORT_IDS.includes(id)) return res.status(400).json({ success: false, error: '알 수 없는 표입니다.' });
+    if (state !== null && !(state && typeof state.key === 'string' && state.key.length > 0 && state.key.length <= 40 && (state.direction === 1 || state.direction === -1))) {
+        return res.status(400).json({ success: false, error: '정렬 값이 올바르지 않습니다.' });
+    }
+    try {
+        const settings = readSettingsFile(), all = { ...(settings.tableSort && typeof settings.tableSort === 'object' && !Array.isArray(settings.tableSort) ? settings.tableSort : {}) };
+        if (state === null) delete all[id]; else all[id] = { key: state.key, direction: state.direction };
+        writeJsonAtomically(SETTINGS_FILE, { ...settings, tableSort: all });
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ success: false, error: '정렬을 저장하지 못했습니다.' });
+    }
+});
+
+// 종목 테마(2026-12-22): 순위 표 3개와 수급 종목 추가 창이 같은 값을 읽고 쓴다. 저장소는 stock-themes.js.
+// 전체 설정 백업을 복원할 때 정렬 · 테마도 백업의 값으로 바꾼다(백업에 없는 항목은 그대로 둔다).
+app.post('/api/settings/restore-server-keys', (req, res) => {
+    try {
+        const { tableSort, stockThemes: themes } = req.body || {};
+        const result = {};
+        if (tableSort !== undefined) {
+            const clean = {};
+            for (const id of TABLE_SORT_IDS) { const state = tableSort?.[id]; if (state && typeof state.key === 'string' && state.key.length <= 40 && (state.direction === 1 || state.direction === -1)) clean[id] = { key: state.key, direction: state.direction }; }
+            writeJsonAtomically(SETTINGS_FILE, { ...readSettingsFile(), tableSort: clean });
+            result.tableSort = clean;
+        }
+        if (themes !== undefined) result.themeCount = stockThemes.replaceAll(themes);
+        res.json({ success: true, ...result });
+    } catch (error) {
+        res.status(500).json({ success: false, error: '정렬 · 테마를 복원하지 못했습니다.' });
+    }
+});
+app.get('/api/stock-themes', (req, res) => {
+    res.set('Cache-Control', 'no-store').json({ success: true, data: stockThemes.all() });
+});
+app.put('/api/stock-themes', (req, res) => {
+    const { code, theme } = req.body || {};
+    if (typeof code !== 'string' || typeof theme !== 'string') return res.status(400).json({ success: false, error: '종목코드와 테마가 필요합니다.' });
+    try {
+        stockThemes.set({ [code]: theme });
+        res.json({ success: true, theme: stockThemes.get(code) });
+    } catch (error) {
+        res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '테마를 저장하지 못했습니다.' });
+    }
+});
 
 app.get('/api/settings', (req, res) => {
     console.log("📥 GET /api/settings 요청됨");
@@ -3086,7 +3174,7 @@ app.post('/api/settings', (req, res) => {
 
         // Routine settings saves must never replace the last explicitly saved memo.
         // multiTracking(2026-12-09)은 멀티 트래킹 창만 바꾼다. 메인 화면의 저장이 지우지 않게 같이 지킨다.
-        for (const key of ['memoHtml', 'memoDelta', 'memoUpdatedAt', 'multiTracking']) {
+        for (const key of ['memoHtml', 'memoDelta', 'memoUpdatedAt', 'multiTracking', 'tableSort', 'stockThemes']) { // SETTINGS_SERVER_KEYS와 같은 키(이 줄은 시험이 따로 잘라 쓰므로 직접 적는다)
             if (savedSettings && Object.prototype.hasOwnProperty.call(savedSettings, key)) {
                 settings[key] = savedSettings[key];
             } else {

@@ -18,10 +18,11 @@ function transactionRank() {
         ? { return_code: 0, trde_prica_upper: items } : { return_code: 0, marketCode: market[body.stk_cd] } }) };
     const marketCache = {};
     let remembered = null;
-    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'viMonitorService', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'multiTracking',
+    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'viMonitorService', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'multiTracking', 'programNetBuy', 'stockThemes',
         code + '\nreturn transactionRankHandler;')({ env: { KIWOOM_APPKEY: 'k', KIWOOM_SECRETKEY: 's' } }, async () => 'token', axios, () => {}, marketCache,
         (info, fallback) => info.marketCode === '10' ? 'Q' : info.marketCode === '0' ? 'K' : fallback, async list => ({ items: list }), { checkSamsungAmount: async () => {} }, () => {}, rankEtf, { log() {}, warn() {}, error() {} },
-        { setRank: (kind, list) => { remembered = [kind, list.map(x => x.stk_cd)]; } });
+        { setRank: (kind, list) => { remembered = [kind, list.map(x => x.stk_cd)]; } },
+        { read: async codes => new Map(codes.map(code => [code, null])) }, { attach: items => items });
     return async (query, authUser = { isAdmin: true }) => { let out; remembered = null; await handler({ query, authUser }, { status() { return this; }, json: value => { out = value; } }); assert.deepEqual(remembered, authUser.isAdmin ? ['turnover', out.items.map(x => x.stk_cd)] : null, '멀티 트래킹 창이 읽는 순위는 관리자에게 준 목록만'); return out.items.map(x => [x.stk_cd, x.mkt_type, x.etf]); };
 }
 

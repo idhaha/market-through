@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>[독립창]</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="style.css?v=20261222_width">
+<title>[독립창]</title><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="style.css?v=20261222_theme">
 <link rel="stylesheet" href="rank-independent.css?v=24">
 <script src="rank-connection-status.js?v=20261208_kiwoom" defer></script>
-<script src="rank-independent-client.js?v=20261222_rank" defer></script><script src="rank-table-sort.js?v=20261207_picker" defer></script>
+<script src="rank-independent-client.js?v=20261222_theme" defer></script><script src="rank-table-sort.js?v=20261222_theme2" defer></script><script src="stock-theme.js?v=20261222_theme" defer></script>
 <script src="trading-refresh.js?v=20261106_close_times" defer></script>
 <script src="market-alert-data.js?v=20261221_expiry"></script><script src="market-alert-window.js?v=20261221_expiry"></script>
 <script src="rank-chart-cache.js?v=20261207_strength" defer></script>
@@ -15,6 +15,7 @@
 <span id="rankRefreshStatus" role="status"><span id="independentStatusText">대기 중</span> | <span id="independentLastUpdate">-</span></span>
 <span id="rankConnectionStatus" role="status">메인 페이지 연결 중</span>
 <div class="independent-refresh-controls">
+<label class="independent-topmost independent-etf" title="거래대금 상위 순위에 ETF를 넣습니다"><input type="checkbox" id="rankIncludeEtf"> ETF 포함</label>
 <label class="independent-topmost"><input id="independentAlwaysOnTop" type="checkbox"> 항상 위</label>
 <label>갱신 <select id="refreshInterval" class="interval-select">
                                     <option value="5" data-interval="30000">30초 간격</option>
@@ -37,7 +38,6 @@
                                     <option value="001">코스피</option>
                                     <option value="101">코스닥</option>
                                 </select>
-                                <label class="lendable-zero-toggle"><input type="checkbox" id="rankIncludeEtf"> ETF 포함</label>
                                 <select id="stexTp" class="interval-select">
                                     <option value="1">KRX</option>
                                     <option value="2">NXT</option>
@@ -51,11 +51,13 @@
                                     <tr>
                                         <th>순위</th>
                                         <th>시장</th>
+                                        <th>테마</th>
                                         <th>종목명</th>
                                         <th>등락률</th>
                                         <th class="align-right">체결강도</th>
+                                        <th class="align-right">프로그램<br>(백만)</th>
                                         <th class="align-right">쏠림율</th>
-                                        <th class="align-right">거래대금(백만)</th>
+                                        <th class="align-right">거래대금<br>(백만)</th>
                                     </tr>
                                 </thead>
                                 <tbody id="transactionBody">

@@ -78,6 +78,8 @@ async function capture(puppeteer) {
     const browser = await puppeteer.launch({ headless: true, userDataDir: PROFILE, ...(exe ? { executablePath: exe } : {}), defaultViewport: { width: 1900, height: 1000 } });
     try {
         const page = await browser.newPage();
+        // 화면이 서버의 사용자 설정(추세 등)을 받아 적용한 뒤에 추세를 '전체'로 바꾼다(그 전에 바꾸면 설정이 늦게 와서 덮어쓴다)
+        const settingsSeen = page.waitForResponse(response => response.url().includes('/api/multi-tracking/settings') && response.request().method() === 'GET', { timeout: 60000 }).catch(() => null);
         await page.goto(BASE + '/multi-tracking.html', { waitUntil: 'domcontentloaded', timeout: 60000 });
         const info = await probe(page);
         if (info.status === 401 || info.status === 403) { notify('로그인이 풀렸습니다. 로그인.cmd로 다시 로그인하세요.', true); return 3; }
@@ -88,7 +90,13 @@ async function capture(puppeteer) {
         const file = path.join(OUT, `multi-tracking-${sessionDay}.png`);
         if (fs.existsSync(file) && !args.has('--force')) { log(`저장 안 함: 이미 있습니다 ${path.basename(file)}`); return 0; }
         await page.waitForFunction(() => document.querySelectorAll('.tile').length > 0 && typeof window.multiTrackingPrepareCapture === 'function', { timeout: 90000 });
+        await settingsSeen;
         await new Promise(resolve => setTimeout(resolve, 5000)); // 자료가 들어와 그려질 때까지
+        // 추세 설정은 항상 '전체'로 두고 저장한다(2026-12-22). 서버 설정은 바꾸지 않는 화면 쪽 함수를 쓴다.
+        let restored = null;
+        const trend = await page.evaluate(() => typeof window.multiTrackingShowAllTrend === 'function' ? window.multiTrackingShowAllTrend() : null);
+        if (trend !== 'all') { log('저장 안 함: 서버 화면에 추세 \'전체\' 저장 기능이 없습니다(서버 배포 전). 추세가 켜진 그림이 저장되는 것을 막았습니다.'); return 5; }
+        await new Promise(resolve => setTimeout(resolve, 2000)); // 걸러져 있던 종목 칸이 그려질 때까지
         let size = await page.evaluate(() => window.multiTrackingPrepareCapture());
         const height = Math.min(Math.max(size.height, 600), 16000);
         await page.setViewport({ width: Math.max(size.width, 1900), height });
@@ -96,10 +104,13 @@ async function capture(puppeteer) {
         size = await page.evaluate(() => window.multiTrackingPrepareCapture()); // 크기가 바뀐 뒤 다시 그린다
         await new Promise(resolve => setTimeout(resolve, 1000));
         const temp = file + '.tmp';
-        await page.screenshot({ path: temp, type: 'png', fullPage: true });
+        try { await page.screenshot({ path: temp, type: 'png', fullPage: true }); }
+        finally { // 저장이 끝나면(실패해도) 추세를 원래 설정으로 되돌린다
+            restored = await page.evaluate(() => typeof window.multiTrackingRestoreTrend === 'function' ? window.multiTrackingRestoreTrend() : null).catch(() => null);
+        }
         fs.renameSync(temp, file);
         try { fs.unlinkSync(MARK); } catch { /* 없으면 그대로 */ }
-        log(`저장 완료: ${path.basename(file)} (${size.width}x${size.height}, 칸 ${await page.evaluate(() => document.querySelectorAll('.tile').length)}개)`);
+        log(`저장 완료: ${path.basename(file)} (추세 전체로 저장, 저장 뒤 원래 추세 '${restored}'로 되돌림, ${size.width}x${size.height}, 칸 ${await page.evaluate(() => document.querySelectorAll('.tile').length)}개)`);
         if (size.height > 16000) log('경고: 화면이 너무 길어 16000px까지만 저장했습니다.');
         return 0;
     } finally { await browser.close().catch(() => {}); }

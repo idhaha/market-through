@@ -69,6 +69,7 @@
                 refreshStatus: { time: document.getElementById('lastUpdate')?.textContent || '-', text: document.getElementById('statusText')?.textContent || '대기 중' },
                 typography: { rootFontSize: getComputedStyle(document.documentElement).fontSize, family: getComputedStyle(document.body).fontFamily,
                     pixelRatio: devicePixelRatio, cellFont: style?.fontSize, cellPadding: style && parseFloat(style.paddingTop), rowHeight: cell?.parentElement.getBoundingClientRect().height },
+                tableSort: window.RankTableSort?.get('transactionTable') ?? null,
                 conditions: { ...Object.fromEntries(['mrktTp', 'stexTp', 'refreshInterval'].map(id => [id, document.getElementById(id)?.value])), rankIncludeEtf: document.getElementById('rankIncludeEtf')?.checked ? '1' : '0' } };
         }
         async function execute(command) {
@@ -91,6 +92,12 @@
                         if ([...select.options].some(option => option.value === value) && select.value !== value) { select.value = value; select.dispatchEvent(new Event('change')); }
                     }
                     dirty = true; return;
+                }
+                if (command.type === 'stock-theme') { await window.StockTheme?.saveFromPeer(command.code, command.theme); dirty = true; return; }
+                if (command.type === 'table-sort') {
+                    const state = command.state;
+                    if (command.id === 'transactionTable' && (state === null || (state && typeof state.key === 'string' && (state.direction === 1 || state.direction === -1)))) window.RankTableSort?.remote('transactionTable', state);
+                    return;
                 }
                 if (command.type === 'refresh') { if (window.loadTransactionRank) await window.loadTransactionRank({ refreshMarketCharts: false, reportStatus: true }); else window.refreshConcentrationChart?.(); return; }
                 if (command.type !== 'request' || !allowed(command.path) || command.path.length > 300) throw new Error('지원하지 않는 요청입니다.');
@@ -170,6 +177,7 @@
             if (key !== chartKey) { chartKey = key; dirty = true; }
         });
         document.addEventListener('rank-supply-state', () => { dirty = true; });
+        document.addEventListener('rank-table-sort-change', () => { dirty = true; });
         for (const id of ['mrktTp', 'stexTp', 'refreshInterval', 'rankIncludeEtf']) document.getElementById(id)?.addEventListener('change', () => { dirty = true; });
         window.addEventListener('resize', () => { dirty = true; });
         window.addEventListener('pagehide', () => { if (channel) rawFetch(`/api/rank-independent/${channel.id}/owner`, { method: 'DELETE', headers: { 'X-Rank-Owner': channel.ownerKey }, keepalive: true }); });

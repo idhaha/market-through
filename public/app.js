@@ -1112,10 +1112,35 @@ function formatChangeRate(rate, digits = 2) {
     return `${sign}${numRate.toFixed(digits)}%`;
 }
 
+// 순위표 테마 칸(2026-12-22): 대표(맨 앞) 테마만 보이고 전체는 마우스를 올리면 나온다. 비어 있으면 '＋'로 눌러 입력한다.
+// 방금 이 화면에서 고친 테마는 서버가 미리 받아 둔 옛 응답보다 우선한다(stock-theme.js의 themeFor).
+function themeCellHtml(code, serverTheme) {
+    const key = String(code || '').replace(/_(AL|NX)$/i, '').trim();
+    const text = String(window.StockTheme?.themeFor ? window.StockTheme.themeFor(key, serverTheme) : (serverTheme || ''));
+    const main = text.split(/[,，]/)[0].trim();
+    const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+    const empty = !main;
+    return `<td class="theme-cell${empty ? ' theme-empty' : ''}" data-theme-code="${escape(key)}" data-sort-value="${escape(main)}" data-theme-full="${escape(text)}" title="${escape(empty ? '눌러서 테마 입력' : text + ' (눌러서 바꾸기)')}">${empty ? '＋' : escape(main)}</td>`;
+}
+
 // 순위표 체결강도: 정수. 값이 없거나 0(체결 전)이면 '-'.
 function formatStrength(value) {
     const strength = Number(String(value ?? '').replace(/[,+]/g, ''));
     return Number.isFinite(strength) && strength > 0 ? String(Math.round(strength)) : '-';
+}
+
+// 순위표 프로그램 순매수: 금액(백만원), 부호 포함. 값이 없으면 '-'. 0은 0으로 보인다.
+function formatProgramNetBuy(value) {
+    if (value == null || value === '') return '-';
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) return '-';
+    return (amount > 0 ? '+' : '') + Math.round(amount).toLocaleString('ko-KR');
+}
+
+// 체결강도 100 이상(표시값 기준)은 붉은 글자
+function strengthClass(value) {
+    const strength = Number(String(value ?? '').replace(/[,+]/g, ''));
+    return Number.isFinite(strength) && Math.round(strength) >= 100 ? 'price-up' : '';
 }
 
 /**
@@ -1136,7 +1161,7 @@ function renderTable(data) {
     if (!Array.isArray(stocks) || stocks.length === 0) {
         tableBody.innerHTML = `
             <tr>
-                <td colspan="7" style="text-align: center; padding: 2rem; color: var(--text-muted);">
+                <td colspan="9" style="text-align: center; padding: 2rem; color: var(--text-muted);">
                     데이터가 없습니다.
                 </td>
             </tr>
@@ -1159,13 +1184,14 @@ function renderTable(data) {
             <tr class="fade-in" ${window.rankChartRowAttributes(stock)}>
                 <td class="align-right">${stock.bigd_rank || (index + 1)}</td>
                 <td class="market-type">${marketLabel}</td>
+                ${themeCellHtml(stock.stk_cd, stock.theme)}
                 <td>
                     ${stock.stk_nm || '-'}
                 </td>
                 <td class="align-right num-cell ${getPriceClass(changeRate)}">
                     ${formatChangeRate(changeRate, 1)}
                 </td>
-                <td class="align-right num-cell">${formatStrength(stock.cntr_str)}</td>
+                <td class="align-right num-cell ${strengthClass(stock.cntr_str)}">${formatStrength(stock.cntr_str)}</td><td class="align-right num-cell ${getPriceClass(stock.prm_netprps_amt)}">${formatProgramNetBuy(stock.prm_netprps_amt)}</td>
                 <td class="align-right num-cell">${stock.concentration_rate != null && Number.isFinite(Number(stock.concentration_rate)) ? `${Number(stock.concentration_rate)}%` : '-'}</td>
                 <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td>
             </tr>
@@ -1194,7 +1220,7 @@ function renderEfriendTable(stocks) {
     if (!Array.isArray(stocks) || stocks.length === 0) {
         efriendTableBody.innerHTML = `
             <tr>
-                <td colspan="5" style="text-align: center; padding: 2rem; color: var(--text-muted);">
+                <td colspan="7" style="text-align: center; padding: 2rem; color: var(--text-muted);">
                     데이터가 없습니다.
                 </td>
             </tr>
@@ -1227,6 +1253,7 @@ function renderEfriendTable(stocks) {
             <tr class="fade-in" ${window.rankChartRowAttributes(stock, true)}>
                 <td class="align-right">${index + 1}</td>
                 <td class="market-type align-center">${marketLabel}</td>
+                ${themeCellHtml(stock.pdno, stock.theme)}
                 <td>${prdtName}</td>
                 <td class="align-right num-cell ${getPriceClass(changeRate)}">
                     ${formatChangeRate(changeRate, 1)}
@@ -1278,7 +1305,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
             console.log("Transaction Items:", items.length);
 
             if (items.length === 0) {
-                transactionBody.innerHTML = `<tr><td colspan="7" class="align-center">데이터가 없습니다.</td></tr>`;
+                transactionBody.innerHTML = `<tr><td colspan="9" class="align-center">데이터가 없습니다.</td></tr>`;
                 if(!refreshMarketCharts && !listOnly)window.refreshConcentrationChart?.();
                 return;
             }
@@ -1296,11 +1323,12 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
                     <tr class="fade-in" ${window.rankChartRowAttributes(stock)}>
                         <td class="align-right">${stock.rank || (index + 1)}</td>
                         <td class="market-type">${marketLabel}</td>
+                        ${themeCellHtml(stock.stk_cd, stock.theme)}
                         <td title="${stock.stk_nm || stock.isu_nm || '-'}">${stock.stk_nm || stock.isu_nm || '-'}</td>
                         <td class="align-right num-cell ${getPriceClass(changeRate)}">
                             ${formatChangeRate(changeRate, 1)}
                         </td>
-                        <td class="align-right num-cell">${formatStrength(stock.cntr_str)}</td>
+                        <td class="align-right num-cell ${strengthClass(stock.cntr_str)}">${formatStrength(stock.cntr_str)}</td><td class="align-right num-cell ${getPriceClass(stock.prm_netprps_amt)}">${formatProgramNetBuy(stock.prm_netprps_amt)}</td>
                         <td class="align-right num-cell">${stock.concentration_rate != null && Number.isFinite(Number(stock.concentration_rate)) ? `${Number(stock.concentration_rate)}%` : '-'}</td>
                         <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td>
                     </tr>
@@ -1324,7 +1352,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
         } else {
             if (document.querySelector('.tab-content.active')?.id === PERM_TAB_ID) {
                 console.error("Trans Rank Error:", result.error);
-                transactionBody.innerHTML = `<tr><td colspan="7" class="align-center error">통신 오류</td></tr>`;
+                transactionBody.innerHTML = `<tr><td colspan="9" class="align-center error">통신 오류</td></tr>`;
             } else {
                 console.warn('[Rank] 거래대금 백그라운드 갱신 실패 (UI 억제됨):', result.error);
             }
@@ -1334,7 +1362,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
         if (reportStatus) updateStatus('error', '거래대금 조회 실패');
         if (document.querySelector('.tab-content.active')?.id === PERM_TAB_ID) {
             console.error("Trans Rank Fetch Fail:", e);
-            transactionBody.innerHTML = `<tr><td colspan="7" class="align-center error">통신 오류</td></tr>`;
+            transactionBody.innerHTML = `<tr><td colspan="9" class="align-center error">통신 오류</td></tr>`;
         } else {
             console.warn('[Rank] 거래대금 백그라운드 갱신 실패 (UI 억제됨):', e.message);
         }
@@ -5931,6 +5959,16 @@ function applyFullStateBackup(data) {
     if ((data.rankInterval || data.rankQueryTp) && refreshIntervalSelect) {
         applyRankRefreshSettings(data);
         startAutoRefresh();
+    }
+    // 4.1 서버가 따로 저장하는 정렬 · 테마도 백업 값으로 바꾼다(백업에 없으면 그대로, 2026-12-22)
+    if (data.tableSort !== undefined || data.stockThemes !== undefined) {
+        fetch('/api/settings/restore-server-keys', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...(data.tableSort !== undefined ? { tableSort: data.tableSort } : {}), ...(data.stockThemes !== undefined ? { stockThemes: data.stockThemes } : {}) }) })
+            .then(response => response.json()).then(result => {
+                if (!result.success) throw new Error(result.error || '복원 실패');
+                if (result.tableSort) window.RankTableSort?.seedAll?.(result.tableSort);
+                if (result.themeCount !== undefined) window.loadTransactionRank?.({ refreshMarketCharts: false });
+            }).catch(error => console.error('[Restore] 정렬 · 테마 복원 실패:', error.message));
     }
     // 5. 메모 복구
     const backupHasMemo = Object.prototype.hasOwnProperty.call(data, 'memoHtml') || Object.prototype.hasOwnProperty.call(data, 'memoDelta');

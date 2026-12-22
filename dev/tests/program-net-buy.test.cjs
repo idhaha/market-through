@@ -1,0 +1,44 @@
+'use strict';
+// 순위표 프로그램 순매수(2026-12-22): ka90008 종목별 호출, 가장 늦은 시각 값, 30초 재사용, 실패 · 지연 처리.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createProgramNetBuyReader, parseSigned, latestNetBuy } = require('../../program-net-buy');
+
+test('부호 표기와 가장 늦은 시각 줄 선택(목록 순서와 무관)', () => {
+    assert.equal(parseSigned('--40'), -40);
+    assert.equal(parseSigned('+1,234'), 1234);
+    assert.equal(parseSigned(''), null);
+    assert.equal(latestNetBuy([{ tm: '101400', prm_netprps_amt: '5' }, { tm: '101500', prm_netprps_amt: '--7' }, { tm: '090000', prm_netprps_amt: '1' }]), -7);
+    assert.equal(latestNetBuy([]), null);
+    assert.equal(latestNetBuy(undefined), null);
+});
+
+test('종목마다 한 번 호출 · 금액(amt_qty_tp 1) · 30초 재사용 · 거래소 꼬리', async () => {
+    let clock = Date.parse('2026-12-22T01:00:00Z'); const calls = [];
+    const http = { post: async (url, body, { headers }) => { calls.push({ url, body, api: headers['api-id'] }); return { data: { stk_tm_prm_trde_trnsn: [{ tm: '090100', prm_netprps_amt: '10' }, { tm: '090200', prm_netprps_amt: '-25' }] } }; } };
+    const reader = createProgramNetBuyReader({ http, now: () => clock });
+    const first = await reader.read(['005930', '000660', '005930'], 'token', '_AL');
+    assert.equal(calls.length, 2, '같은 코드는 한 번');
+    assert.ok(calls.every(call => call.api === 'ka90008' && call.url.endsWith('/api/dostk/mrkcond') && call.body.amt_qty_tp === '1' && /^\d{8}$/.test(call.body.date)));
+    assert.deepEqual(calls.map(call => call.body.stk_cd).sort(), ['000660_AL', '005930_AL']);
+    assert.equal(first.get('005930'), -25);
+    clock += 20000; await reader.read(['005930'], 'token', '_AL'); assert.equal(calls.length, 2, '30초 안에는 다시 부르지 않는다');
+    clock += 20000; await reader.read(['005930'], 'token', '_AL'); assert.equal(calls.length, 3, '30초가 지나면 다시 부른다');
+    await reader.read(['005930'], 'token', '_NX'); assert.equal(calls.at(-1).body.stk_cd, '005930_NX');
+});
+
+test('실패하면 이전 값을 두고 10초 뒤에 다시 · 늦은 응답은 기다리지 않는다', async () => {
+    let clock = 1_000_000, fail = false, hang = false; let calls = 0; const logs = [];
+    const http = { post: async () => { calls++; if (hang) return new Promise(() => {}); if (fail) throw new Error('boom'); return { data: { stk_tm_prm_trde_trnsn: [{ tm: '090000', prm_netprps_amt: '7' }] } }; } };
+    const reader = createProgramNetBuyReader({ http, now: () => clock, log: m => logs.push(m) });
+    assert.equal((await reader.read(['005930'], 't')).get('005930'), 7);
+    clock += 31000; fail = true;
+    assert.equal((await reader.read(['005930'], 't')).get('005930'), 7, '실패해도 이전 값');
+    assert.equal(calls, 2); assert.equal(logs.filter(m => m.includes('조회 실패')).length, 1); assert.ok(logs.some(m => m.includes('표본')), '처음 응답 모양을 기록한다');
+    clock += 5000; await reader.read(['005930'], 't'); assert.equal(calls, 2, '10초 안에는 재시도하지 않는다');
+    clock += 6000; fail = false; await reader.read(['005930'], 't'); assert.equal(calls, 3);
+    hang = true; clock += 40000; const started = Date.now();
+    const late = await reader.read(['005930', '000660'], 't', '_AL', 50);
+    assert.ok(Date.now() - started < 1000, '늦은 응답을 기다리지 않는다');
+    assert.equal(late.get('000660'), null);
+});

@@ -255,6 +255,7 @@
         const chartTitle = document.getElementById('concentrationChartTitle');
         chartHeading.append(chartTitle, chart.querySelector('.concentration-stock-picker'), document.getElementById('concentrationMarket')); chart.prepend(chartHeading);
         collapseControl(chart, chartTitle, [chartBody]);
+        let sortSeeded = false;
         function apply(snapshot) {
             if (!snapshot) return;
             deferredSnapshot = pending.size > 0 || !!supplySettingsPending;
@@ -274,7 +275,7 @@
             const template = document.createElement('template'); template.innerHTML = '<table><tbody>' + snapshot.rows + '</tbody></table>';
             for (const node of [...template.content.querySelectorAll('*')]) {
                 if (!['TABLE', 'TBODY', 'TR', 'TD', 'SPAN'].includes(node.tagName)) { node.remove(); continue; }
-                for (const attr of [...node.attributes]) if (!/^(class|data-chart-(code|name|market)|tabindex|role|aria-label)$/.test(attr.name)) node.removeAttribute(attr.name);
+                for (const attr of [...node.attributes]) if (!/^(class|data-chart-(code|name|market)|data-theme-code|data-theme-full|data-sort-value|title|tabindex|role|aria-label)$/.test(attr.name)) node.removeAttribute(attr.name);
             }
             if (body.dataset.sharedRows !== snapshot.rows) {
                 body.replaceChildren(...template.content.querySelector('tbody').childNodes); body.dataset.sharedRows = snapshot.rows;
@@ -303,6 +304,8 @@
                 if (![...select.options].some(option => option.value === value)) select.add(new Option(value === '0' ? '수동' : `${Number(value) / 1000}초`, value));
                 select.value = value;
             }
+            // 표 정렬(2026-12-22): 창을 열 때 한 번만 메인 화면이 저장한 정렬을 받는다. 이후 이 창에서 바꾼 정렬은 아래에서 메인 화면에 알린다.
+            if (!sortSeeded && snapshot.tableSort !== undefined && window.RankTableSort) { sortSeeded = true; window.RankTableSort?.seed('transactionTable', snapshot.tableSort); }
             // Chart queries, pages and display state belong to this window.
             initialDisplayApplied = true;
         }
@@ -310,6 +313,9 @@
             enqueue({ type: 'refresh' });
             refreshLocalCharts();
         });
+        // 테마(2026-12-22): 독립창은 서버를 직접 부르지 않고 메인 화면에 저장을 맡긴다.
+        document.addEventListener('stock-theme-save', event => { enqueue({ type: 'stock-theme', code: event.detail.code, theme: event.detail.theme }); });
+        document.addEventListener('rank-table-sort-change', event => { if (event.detail.id === 'transactionTable') enqueue({ type: 'table-sort', id: 'transactionTable', state: event.detail.state }); });
         for (const key of ['mrktTp', 'stexTp', 'refreshInterval']) document.getElementById(key).addEventListener('change', event => { enqueue({ type: 'conditions', values: { [key]: event.target.value } }); });
         document.getElementById('rankIncludeEtf')?.addEventListener('change', event => { enqueue({ type: 'conditions', values: { rankIncludeEtf: event.target.checked ? '1' : '0' } }); });
         function formatServerRefreshTime(timestamp) {
@@ -336,14 +342,19 @@
             serverAge = info.data ? Math.max(0, info.serverNow - info.data.at) : 0;
             if (info.data && lastSnapshot) {
                 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+                const themeCell = (code, serverTheme) => {
+                    const text = String(window.StockTheme?.themeFor ? window.StockTheme.themeFor(code, serverTheme) : (serverTheme || '')), main = text.split(/[,，]/)[0].trim();
+                    return `<td class="theme-cell${main ? '' : ' theme-empty'}" data-theme-code="${escape(code)}" data-sort-value="${escape(main)}" data-theme-full="${escape(text)}" title="${escape(main ? text + ' (눌러서 바꾸기)' : '눌러서 테마 입력')}">${main ? escape(main) : '＋'}</td>`;
+                };
                 const rows = (info.data.items || []).slice(0, 20).map((stock, index) => {
                     const code = String(stock.stk_cd || '').replace(/_(AL|NX)$/i, '');
                     const name = stock.stk_nm || stock.isu_nm || code;
                     const rate = Number(stock.fluc_rt || stock.base_comp_chgr || 0);
                     const amount = parseInt(String(stock.trde_amt || stock.acml_tr_pbmn || 0).replace(/[^0-9]/g, '')) || 0;
+                    const program = stock.prm_netprps_amt == null || stock.prm_netprps_amt === '' ? NaN : Number(stock.prm_netprps_amt);
                     const attributes = /^[0-9A-Za-z]{6}$/.test(code) ? `data-chart-code="${code}" data-chart-name="${encodeURIComponent(name)}" data-chart-market="${escape(stock.mkt_type)}" tabindex="0" role="button"` : '';
-                    return `<tr ${attributes}><td class="align-right">${escape(stock.rank || index + 1)}</td><td class="market-type">${escape(stock.etf ? 'E' : stock.mkt_type || '-')}</td><td>${escape(name)}</td><td class="align-right num-cell ${rate > 0 ? 'price-up' : rate < 0 ? 'price-down' : ''}">${Number.isFinite(rate) ? rate.toFixed(1) + '%' : '-'}</td><td class="align-right num-cell">${Number(stock.cntr_str) > 0 ? Math.round(Number(stock.cntr_str)) : '-'}</td><td class="align-right num-cell">${stock.concentration_rate != null && Number.isFinite(Number(stock.concentration_rate)) ? Number(stock.concentration_rate) + '%' : '-'}</td><td class="align-right num-cell">${(amount > 100000000 ? Math.round(amount / 1000000) : amount).toLocaleString()}</td></tr>`;
-                }).join('') || '<tr><td colspan="7">데이터가 없습니다.</td></tr>';
+                    return `<tr ${attributes}><td class="align-right">${escape(stock.rank || index + 1)}</td><td class="market-type">${escape(stock.etf ? 'E' : stock.mkt_type || '-')}</td>${themeCell(code, stock.theme)}<td>${escape(name)}</td><td class="align-right num-cell ${rate > 0 ? 'price-up' : rate < 0 ? 'price-down' : ''}">${Number.isFinite(rate) ? rate.toFixed(1) + '%' : '-'}</td><td class="align-right num-cell ${Math.round(Number(stock.cntr_str)) >= 100 ? 'price-up' : ''}">${Number(stock.cntr_str) > 0 ? Math.round(Number(stock.cntr_str)) : '-'}</td><td class="align-right num-cell ${program > 0 ? 'price-up' : program < 0 ? 'price-down' : ''}">${Number.isFinite(program) ? (program > 0 ? '+' : '') + Math.round(program).toLocaleString('ko-KR') : '-'}</td><td class="align-right num-cell">${stock.concentration_rate != null && Number.isFinite(Number(stock.concentration_rate)) ? Number(stock.concentration_rate) + '%' : '-'}</td><td class="align-right num-cell">${(amount > 100000000 ? Math.round(amount / 1000000) : amount).toLocaleString()}</td></tr>`;
+                }).join('') || '<tr><td colspan="9">데이터가 없습니다.</td></tr>';
                 apply({ ...lastSnapshot, rows, chart: info.data.chart || lastSnapshot.chart,
                     supply: info.data.supply || lastSnapshot.supply,
                     tableConnection: { ok: !info.error, at: Date.now() - serverAge }, chartConnection: { ok: !info.error, at: Date.now() - serverAge },

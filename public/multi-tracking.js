@@ -915,6 +915,12 @@
         return { width: Math.ceil(Math.max(root.scrollWidth, innerWidth)), height: Math.ceil(root.scrollHeight) };
     }
     window.multiTrackingPrepareCapture = prepareCapture;
+    // 매일 저장 스크립트(2026-12-22): 사용자가 고른 추세 설정과 상관없이 추세는 늘 '전체'로 그려 모든 종목을 저장한다.
+    // 서버 설정에 저장하지 않는다(remember를 부르지 않음). 그래야 사용자가 쓰는 화면의 추세 설정이 바뀌지 않는다.
+    // 저장이 끝나면 multiTrackingRestoreTrend로 원래 추세 설정으로 되돌린다(고른 값은 trendBeforeCapture에 둔다).
+    let trendBeforeCapture = null;
+    window.multiTrackingShowAllTrend = () => { if ($('trend').value !== 'all') { trendBeforeCapture = $('trend').value; $('trend').value = 'all'; syncTrend(); hover = null; scrollTo(0, 0); paint(); } return $('trend').value; };
+    window.multiTrackingRestoreTrend = () => { if (trendBeforeCapture != null) { $('trend').value = trendBeforeCapture; trendBeforeCapture = null; syncTrend(); hover = null; scrollTo(0, 0); paint(); } return $('trend').value; };
     $('png').addEventListener('click', () => {
         if (!window.chrome?.webview) { toast('PNG 저장은 멀티 트래킹 창(앱)에서 됩니다.'); return; }
         const size = prepareCapture();

@@ -933,6 +933,24 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         const anyDay = await tileCodes();
         assert.ok(strict.every(code => anyDay.includes(code)) && anyDay.length >= strict.length, '과거 포함은 지금 보이는 종목을 모두 포함한다: ' + strict + ' / ' + anyDay);
         await evening.p.uncheck('#anyDay'); await evening.p.waitForTimeout(700);
+        // 매일 저장 스크립트(2026-12-22): 추세를 켜 둔 화면도 저장 때는 '전체'로 그려 모든 종목이 나오고, 사용자의 서버 설정(추세)은 바뀌지 않는다
+        {
+            const posts = []; const onRequest = request => { if (request.method() === 'POST' && request.url().includes('/api/multi-tracking/settings')) posts.push(request.postData()); };
+            evening.p.on('request', onRequest);
+            await evening.p.selectOption('#trend', 'up'); await evening.p.waitForTimeout(400);
+            const filtered = await tileCodes(); const sentBefore = posts.length;
+            const shown = await evening.p.evaluate(() => window.multiTrackingShowAllTrend()); await evening.p.waitForTimeout(500);
+            const all = await tileCodes();
+            assert.equal(shown, 'all'); assert.equal(await evening.p.inputValue('#trend'), 'all');
+            assert.ok(all.length > filtered.length && filtered.every(code => all.includes(code)), '저장용 전체: 추세로 걸러진 ' + filtered + ' → 전체 ' + all);
+            assert.equal(posts.length, sentBefore, '저장용 전체는 서버 설정을 보내지 않는다: ' + posts.slice(sentBefore));
+            assert.equal(await evening.p.evaluate(() => window.multiTrackingShowAllTrend()), 'all', '이미 전체면 그대로');
+            assert.equal(await evening.p.evaluate(() => window.multiTrackingRestoreTrend()), 'up', '저장 뒤 원래 추세(상승)로 되돌린다'); await evening.p.waitForTimeout(400);
+            assert.deepEqual(await tileCodes(), filtered, '되돌리면 걸러진 종목만 다시 보인다');
+            assert.equal(await evening.p.evaluate(() => window.multiTrackingRestoreTrend()), 'up', '되돌릴 것이 없으면 그대로');
+            evening.p.off('request', onRequest);
+            await evening.p.selectOption('#trend', 'up'); await evening.p.waitForTimeout(400);
+        }
         assert.deepEqual(await tileCodes(), strict, '끄면 원래대로');
         await evening.p.selectOption('#trend', 'all'); await evening.p.waitForTimeout(300);
         assert.equal(await evening.p.isDisabled('#anyDay'), true, '추세를 끄면 과거 체크도 쓰지 않는다');
