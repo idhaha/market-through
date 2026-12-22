@@ -5,16 +5,16 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const read = name => fs.readFileSync(path.join(__dirname, '..', '..', 'public', name), 'utf8').replace(/\r\n/g, '\n');
-const HEAD = ['순위', '시장', '테마', '종목명', '등락률', '체결강도', '프로그램(백만)', '쏠림율', '거래대금(백만)'];
-const item = (rank, rate, strength, amount, concentration, program, theme) => ({ rank, bigd_rank: rank, stk_cd: '00000' + rank, stk_nm: '종목' + rank, mkt_type: 'K',
-    fluc_rt: rate, base_comp_chgr: rate, cntr_str: strength, trde_amt: amount, concentration_rate: concentration, prm_netprps_amt: program, theme });
-const items = [item(1, '-6.96', '87.62', '13585997', 49, -12345, '2차전지, 반도체'), item(2, '+29.98', '1234.50', '1200500', 4, 2500, 'AI'), item(3, '0.00', null, '820000', null, null), item(4, '+1.20', '0.00', '100', 1, 0)];
+const HEAD = ['순위', '시장', '테마', '종목명', '등락률', '체결강도', '프로그램(백만)', '쏠림율', '거래대금(백만)', '시가총액(억)'];
+const item = (rank, rate, strength, amount, concentration, program, theme, cap) => ({ rank, bigd_rank: rank, stk_cd: '00000' + rank, stk_nm: '종목' + rank, mkt_type: 'K',
+    fluc_rt: rate, base_comp_chgr: rate, cntr_str: strength, trde_amt: amount, concentration_rate: concentration, prm_netprps_amt: program, theme, mkt_cap: cap });
+const items = [item(1, '-6.96', '87.62', '13585997', 49, -12345, '2차전지, 반도체', '4012345'), item(2, '+29.98', '1234.50', '1200500', 4, 2500, 'AI', '1234.4'), item(3, '0.00', null, '820000', null, null), item(4, '+1.20', '0.00', '100', 1, 0, '', '0')];
 const cells = html => [...html.matchAll(/<tr[\s\S]*?<\/tr>/g)].map(row => [...row[0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(cell => cell[1].trim()));
 const expected = (zero, amounts) => [
-    ['1', 'K', '2차전지', '종목1', '-7.0%', '88', '-12,345', '49%', amounts[0]],
-    ['2', 'K', 'AI', '종목2', '+30.0%', '1235', '+2,500', '4%', amounts[1]],
-    ['3', 'K', '＋', '종목3', zero, '-', '-', '-', amounts[2]],
-    ['4', 'K', '＋', '종목4', '+1.2%', '-', '0', '1%', amounts[3]]];
+    ['1', 'K', '2차전지', '종목1', '-7.0%', '88', '-12,345', '49%', amounts[0], '4,012,345'],
+    ['2', 'K', 'AI', '종목2', '+30.0%', '1235', '+2,500', '4%', amounts[1], '1,234'],
+    ['3', 'K', '＋', '종목3', zero, '-', '-', '-', amounts[2], '-'],
+    ['4', 'K', '＋', '종목4', '+1.2%', '-', '0', '1%', amounts[3], '-']];
 
 test('머리글: 두 화면의 두 표가 같은 칸 순서', () => {
     for (const [file, ids] of [['index.html', ['transactionTable', 'stockTable']], ['rank-independent.html', ['transactionTable']]]) {

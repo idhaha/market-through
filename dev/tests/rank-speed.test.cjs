@@ -14,7 +14,7 @@ test('거래대금 상위: 시장구분을 모두 아는 두 번째 조회는 �
     let basics = 0; const batches = [], programCalls = [];
     const axios = { post: async (url, body, { headers }) => headers['api-id'] === 'ka10032' ? { data: { return_code: 0, trde_prica_upper: items } }
         // 체결강도 일괄 조회(ka10095): 표의 종목만, 고른 거래소의 코드로 한 번.
-        : headers['api-id'] === 'ka10095' ? (batches.push(body.stk_cd.split('|')), { data: { atn_stk_infr: batches.at(-1).map(code => ({ stk_cd: code, cntr_str: '123.45' })) } })
+        : headers['api-id'] === 'ka10095' ? (batches.push(body.stk_cd.split('|')), { data: { atn_stk_infr: batches.at(-1).map(code => ({ stk_cd: code, cntr_str: '123.45', mac: '5000' })) } })
         : (basics++, { data: { return_code: 0, marketCode: Number(body.stk_cd) % 2 ? '8' : '0' } }) };
     const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'viMonitorService', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'multiTracking', 'programNetBuy', 'stockThemes',
         code + '\nreturn transactionRankHandler;')({ env: { KIWOOM_APPKEY: 'k', KIWOOM_SECRETKEY: 's' } }, async () => 't', axios, () => {}, {},
@@ -30,6 +30,7 @@ test('거래대금 상위: 시장구분을 모두 아는 두 번째 조회는 �
         await run({ stex_tp });
         assert.ok(batches.at(-1).every(code => code === code.slice(0, 6) + suffix), `stex_tp ${stex_tp}`);
         assert.ok(last.every(item => item.cntr_str === '123.45'));
+        assert.ok(last.every(item => item.mkt_cap === '5000'), '시가총액(mac)이 같은 ka10095 응답에서 붙는다');
         assert.ok(last.every(item => item.prm_netprps_amt === 4321) && programCalls.at(-1) === suffix, '프로그램 순매수도 같은 거래소 꼬리로 받는다');
     }
 });
@@ -52,8 +53,9 @@ async function enrich(batchRows) {
 }
 
 test('실시간 조회 순위: 거래대금은 ka10095 한 번 · 빠진 종목만 ka10007', async () => {
-    const all = await enrich(stocks => stocks.map((s, i) => ({ stk_cd: s.stk_cd + '_AL', trde_prica: String(1000 + i), cntr_str: String(100 + i) })));
+    const all = await enrich(stocks => stocks.map((s, i) => ({ stk_cd: s.stk_cd + '_AL', trde_prica: String(1000 + i), cntr_str: String(100 + i), mac: String(7000 + i) })));
     assert.deepEqual(all.calls, ['ka10095']);
+    assert.deepEqual([all.result[0].mkt_cap, all.result[19].mkt_cap], ['7000', '7019'], '실시간 조회 순위에도 시가총액이 붙는다');
     assert.deepEqual([all.result.length, all.result[0].trde_amt, all.result[19].trde_amt], [20, 1000, 1019]);
     assert.deepEqual([all.result[0].cntr_str, all.result[19].cntr_str], ['100', '119']);
     assert.ok(all.ms < 500, `${all.ms}ms`);

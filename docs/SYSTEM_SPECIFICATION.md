@@ -127,6 +127,7 @@ flowchart TD
   6. **프로그램 순매수 (`prm_netprps_amt`)**: 당일 누적 프로그램 순매수 금액, 단위 백만원(2026-12-22). 종목마다 `ka90008`(`POST /api/dostk/mrkcond`, `amt_qty_tp: "1"`, `date`: 오늘 한국 날짜, 코드는 선택 거래소에 맞춰 KRX 그대로 · `_NX` · `_AL`)을 한 번씩 부르고 `program-net-buy.js`가 30초 동안 재사용한다(실패 종목은 10초 뒤 재시도, 표는 최대 3초만 기다리고 늦은 값은 다음 갱신에 쓴다). 응답 중 시각(`tm`)이 가장 늦은 줄의 값을 쓴다. 부호 포함 표시(양수 빨강 · 음수 파랑), 값이 없으면 `-`.
   7. **쏠림율 (`concentration_rate`)**: 종목 거래대금 ÷ 해당 시장 전체 거래대금 × 100. 시장 전체 거래대금은 키움 `ka20001` (`POST https://api.kiwoom.com/api/dostk/sect`) 응답의 `trde_prica`를 사용한다. 요청 헤더는 `Content-Type: application/json`, `Authorization: Bearer <access_token>`, `api-id: ka20001`; 본문은 시장별로 KOSPI `{ mrkt_tp: "0", inds_cd: "001" }`, KOSDAQ `{ mrkt_tp: "1", inds_cd: "101" }`이다. 한 번의 순위 조회에서 결과에 포함된 각 시장을 최대 1회 조회하며 제한 시간은 5초다. 종목별 거래대금(`trde_prica`, 없으면 `trde_amt`)으로 비율을 계산하고 가장 가까운 정수로 반올림해 `%`와 함께 표시한다. 시장 거래대금 조회 실패 또는 유효하지 않은 거래대금이면 `-`를 표시하고 나머지 순위 데이터는 유지한다.
   8. **거래대금 (`trde_amt` / `acml_tr_pbmn`)**: 단위 백만원. 원 단위 수치인 경우 `Math.round(num / 1,000,000)`로 절사 포맷팅.
+  9. **시가총액 (`mkt_cap`)**: 거래대금 오른쪽 칸, 단위 억원(2026-12-23). 체결강도와 같은 `ka10095` 응답의 `mac`을 그대로 쓴다(추가 호출 없음). 값이 없거나 0 이하이면 `-`. 정렬은 숫자 기준이다. 키움 응답의 실제 값은 장중에 확인이 필요하다.
 * **테마 칸 · 정렬 저장 (2026-12-22)**: 위 칸 목록의 '시장'과 '종목명' 사이에 **테마** 칸이 있다(패널 1 · 2 · 3 공통, 독립창의 패널 1 포함). 대표(맨 앞) 테마만 보이고 전체는 마우스를 올리면 나온다. 비어 있으면 `＋`이며, 칸을 누르면 작은 창이 열려 입력하거나 여러 테마 중 대표를 고른다(고른 테마가 맨 앞이 되어 저장, `×`로 삭제, 새 테마는 대표로 추가). 값은 `PUT /api/stock-themes`(`{code, theme}`)로 저장하며 수급 종목 추가 창의 테마와 **같은 저장소**다(사용자 설정 파일의 `stockThemes` 키, `stock-themes.js`). 표 응답(`/api/transaction_rank`, `/api/stock`의 kiwoom · efriend)에는 서버가 `theme`(전체 글자)을 붙이고, 서버가 미리 받아 둔 응답에도 다시 붙인다. 이 화면에서 방금 고친 값은 120초 동안 옛 응답보다 우선한다. 테마로 정렬하면 대표 테마 기준이며, 정렬 중에 테마를 바꾸면 바로 다시 정렬한다. 독립창은 서버를 직접 부르지 않고 메인 화면에 `stock-theme` 명령으로 저장을 맡긴다.
 * **정렬 저장 (2026-12-22)**: 표 3개(패널 1 · 2 · 3)의 정렬은 `PUT /api/table-sort`(`{id, state:{key(머리글 글자), direction}|null}`)로 사용자 설정 파일의 `tableSort` 키에 저장하고 화면을 열 때 `GET /api/table-sort`로 불러온다. 독립창은 열 때 메인 화면이 저장한 정렬을 한 번 받고, 독립창에서 바꾼 정렬은 `table-sort` 명령으로 메인 화면에 알려 저장한다.
 * **열 너비 조절 (2026-12-23)**: 표 3개(패널 1 · 2 · 3, 독립창은 패널 1)의 머리글 오른쪽 경계(`table-col-resize.js`)를 끌면 그 열과 오른쪽 열이 합을 나눠 가져 표 전체 폭은 그대로다(한 열 최소 3%). 경계를 두 번 누르면 그 표의 너비가 기본값으로 돌아온다. 너비는 표 전체에 대한 %의 배열로 `PUT /api/table-widths`(`{id, widths}|null`)가 사용자 설정 파일(`user_settings_autosaved.json`)의 `tableWidths` 키에 저장하고, 화면을 열 때 `GET /api/table-widths`로 복원한다. 열 개수가 달라졌거나 합이 100이 아닌 저장값은 쓰지 않고 기본 너비로 둔다. 설정 파일 `tableWidths`도 서버 저장 백업에 담기고 복원된다. 독립창은 서버를 직접 부르지 않고 메인 화면에 저장을 맡긴다. 테마 칸(머리글 포함)은 가운데 정렬이다.
@@ -151,9 +152,11 @@ flowchart TD
   6. **프로그램 순매수 (`prm_netprps_amt`)**: 거래대금 상위와 같은 방식(`ka90008` 종목별 · 30초 재사용 · 통합 `_AL`), 백만원 단위.
   7. **쏠림율 (`concentration_rate`)**: 거래대금 상위와 동일하게 `ka20001`의 시장 전체 거래대금 대비 종목 누적 거래대금(`trde_amt`) 비율을 정수 %로 표시한다. 계산 불가 시 `-`를 표시한다.
   8. **거래대금 (`trde_amt`)**: 백만원 단위 표시
+  9. **시가총액 (`mkt_cap`)**: 거래대금 상위와 같은 방식(`ka10095` `mac`, 억원). 대주가능 표에는 거래대금 칸이 없어 시가총액도 없다.
 * **출력 제한**: 상위 20개 항목 (`slice(0, 20)`)
 
 #### [패널 3] 대주가능 종목 [한투]
+* **화면 위치 (2026-12-23)**: 트레이딩 탭 맨 아래 줄에서 관심종목 하락률 순위 카드의 오른쪽에 놓인다(위 줄은 거래대금 상위 · 실시간 조회 순위 2열). 칸과 동작은 그대로다.
 * **연동 백엔드 API**: `GET /api/stock?qry_tp={qry_tp}` 응답 객체의 `data.efriend`. 이 데이터 로드는 패널 2의 Rank 요청과 함께 수행된다.
 * **인증 설정**: 서버 환경변수 `EFRIEND_DOMAIN`, `EFRIEND_APPKEY_98`, `EFRIEND_SECRETKEY_98`(기존 계좌, 예전 이름 `EFRIEND_APPKEY` · `EFRIEND_SECRETKEY`도 인정)가 모두 있을 때 호출한다. 종목수급은 전용 계좌 `EFRIEND_APPKEY_46` · `EFRIEND_SECRETKEY_46`을 쓴다(kis-accounts.js). 토큰은 `POST {EFRIEND_DOMAIN}/oauth2/tokenP`에 JSON 본문 `{ grant_type: "client_credentials", appkey, appsecret }`를 보내 발급하며, `Content-Type: application/json; charset=UTF-8`, 제한 시간 5초를 사용한다. 응답의 `access_token`을 사용하고 `expires_in`(없으면 24시간)을 기준으로 만료 5분 전까지 메모리 캐시한다.
 * **연동 원천 API 파이프라인**:

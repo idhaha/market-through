@@ -54,10 +54,10 @@ test('화면: 경계를 끌어 열 너비가 바뀌고(머리글 · 본문 같�
             });
             await page.goto('http://market-page.test/');
             await page.addStyleTag({ content: fs.readFileSync('public/style.css', 'utf8') + '#loginOverlay{display:none!important}#tabContents,#tab_rank{display:block!important}' });
-            await page.evaluate(() => { document.getElementById('transactionTable').tBodies[0].innerHTML = '<tr>' + Array.from({ length: 9 }, (_, i) => `<td>${i}</td>`).join('') + '</tr>'; });
+            await page.evaluate(() => { document.getElementById('transactionTable').tBodies[0].innerHTML = '<tr>' + Array.from({ length: 10 }, (_, i) => `<td>${i}</td>`).join('') + '</tr>'; });
             await page.addScriptTag({ content: fs.readFileSync('public/rank-table-sort.js', 'utf8') });
             await page.addScriptTag({ content: fs.readFileSync('public/table-col-resize.js', 'utf8') });
-            await page.waitForFunction(() => document.querySelectorAll('#transactionTable .col-resize-handle').length === 8);
+            await page.waitForFunction(() => document.querySelectorAll('#transactionTable .col-resize-handle').length === 9);
             return { page, errors };
         };
         const widths = page => page.evaluate(() => ({ th: [...document.querySelectorAll('#transactionTable thead th')].map(x => x.getBoundingClientRect().width), td: [...document.querySelectorAll('#transactionTable tbody td')].map(x => x.getBoundingClientRect().width), total: document.querySelector('#transactionTable thead').getBoundingClientRect().width }));
@@ -71,7 +71,7 @@ test('화면: 경계를 끌어 열 너비가 바뀌고(머리글 · 본문 같�
         assert.ok(after.th[3] - before.th[3] > 20, '끈 열이 넓어진다');
         assert.ok(before.th[4] - after.th[4] > 20, '오른쪽 열이 그만큼 좁아진다');
         assert.ok(Math.abs(after.total - before.total) < 1, '표 전체 폭은 그대로');
-        for (let i = 0; i < 9; i++) assert.ok(Math.abs(after.th[i] - after.td[i]) < 1.5, `머리글과 본문 ${i + 1}열 너비가 같다`);
+        for (let i = 0; i < 10; i++) assert.ok(Math.abs(after.th[i] - after.td[i]) < 1.5, `머리글과 본문 ${i + 1}열 너비가 같다`);
         assert.equal(store.puts.length, 1); assert.equal(store.puts[0].id, 'transactionTable');
         assert.ok(Math.abs(store.puts[0].widths.reduce((a, b) => a + b, 0) - 100) < 0.5);
         // 끌다가 정렬이 눌리지 않았다
@@ -85,14 +85,14 @@ test('화면: 경계를 끌어 열 너비가 바뀌고(머리글 · 본문 같�
         const restored2 = await widths(page);
         assert.ok(Math.abs(restored2.th[3] - after.th[3]) < 1.5 && Math.abs(restored2.th[4] - after.th[4]) < 1.5, `복원된 너비 ${restored2.th[3]} / ${after.th[3]}`);
         // 새 데이터 줄이 들어와도(갱신) 같은 너비
-        await page.evaluate(() => { document.getElementById('transactionTable').tBodies[0].innerHTML = '<tr>' + Array.from({ length: 9 }, (_, i) => `<td>${i}</td>`).join('') + '</tr>'; });
+        await page.evaluate(() => { document.getElementById('transactionTable').tBodies[0].innerHTML = '<tr>' + Array.from({ length: 10 }, (_, i) => `<td>${i}</td>`).join('') + '</tr>'; });
         const refreshed = await widths(page);
         assert.ok(Math.abs(refreshed.td[3] - after.th[3]) < 1.5, '갱신 뒤에도 유지');
         // 안내 줄(colspan)은 영향을 받지 않는다.
-        await page.evaluate(() => { document.getElementById('transactionTable').tBodies[0].innerHTML = '<tr><td colspan="9">데이터가 없습니다.</td></tr>'; });
+        await page.evaluate(() => { document.getElementById('transactionTable').tBodies[0].innerHTML = '<tr><td colspan="10">데이터가 없습니다.</td></tr>'; });
         assert.ok((await widths(page)).td[0] > restored2.total * 0.9, '메시지 줄은 전체 폭');
         // 두 번 누르면 기본 너비
-        await page.evaluate(() => { document.getElementById('transactionTable').tBodies[0].innerHTML = '<tr>' + Array.from({ length: 9 }, (_, i) => `<td>${i}</td>`).join('') + '</tr>'; });
+        await page.evaluate(() => { document.getElementById('transactionTable').tBodies[0].innerHTML = '<tr>' + Array.from({ length: 10 }, (_, i) => `<td>${i}</td>`).join('') + '</tr>'; });
         await page.locator('#transactionTable .col-resize-handle').nth(3).dblclick();
         const reset = await widths(page);
         assert.ok(Math.abs(reset.th[3] - before.th[3]) < 1.5, '기본 너비로 돌아온다');

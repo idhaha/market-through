@@ -59,7 +59,7 @@ const { promisify } = require('node:util');
             const statusText = document.getElementById('statusText');
             const transactionBody = document.getElementById('transactionBody'), lastUpdate = document.getElementById('lastUpdate');
             const formatTime = date => date.toISOString(), formatNumber = value => String(value);
-            const getPriceClass = () => '', formatChangeRate = value => String(value), formatStrength = value => String(value), strengthClass = () => '', formatProgramNetBuy = value => String(value), themeCellHtml = () => '<td></td>';
+            const getPriceClass = () => '', formatChangeRate = value => String(value), formatStrength = value => String(value), strengthClass = () => '', formatMarketCap = String, formatProgramNetBuy = value => String(value), themeCellHtml = () => '<td></td>';
             ${appSource.slice(appSource.indexOf('function updateStatus('), appSource.indexOf('/**', appSource.indexOf('function updateStatus(')))}
             window.marketRefreshes = 0;
             window.refreshRankAdrChart = window.refreshRankTurnoverChart = () => window.marketRefreshes++;

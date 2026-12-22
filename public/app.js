@@ -1137,6 +1137,12 @@ function formatProgramNetBuy(value) {
     return (amount > 0 ? '+' : '') + Math.round(amount).toLocaleString('ko-KR');
 }
 
+// 순위표 시가총액: 키움 ka10095 mac(억원). 값이 없거나 0 이하이면 '-'.
+function formatMarketCap(value) {
+    const amount = Number(String(value ?? '').replace(/[,+\s]/g, ''));
+    return Number.isFinite(amount) && amount > 0 ? Math.round(amount).toLocaleString('ko-KR') : '-';
+}
+
 // 체결강도 100 이상(표시값 기준)은 붉은 글자
 function strengthClass(value) {
     const strength = Number(String(value ?? '').replace(/[,+]/g, ''));
@@ -1161,7 +1167,7 @@ function renderTable(data) {
     if (!Array.isArray(stocks) || stocks.length === 0) {
         tableBody.innerHTML = `
             <tr>
-                <td colspan="9" style="text-align: center; padding: 2rem; color: var(--text-muted);">
+                <td colspan="10" style="text-align: center; padding: 2rem; color: var(--text-muted);">
                     데이터가 없습니다.
                 </td>
             </tr>
@@ -1193,7 +1199,7 @@ function renderTable(data) {
                 </td>
                 <td class="align-right num-cell ${strengthClass(stock.cntr_str)}">${formatStrength(stock.cntr_str)}</td><td class="align-right num-cell ${getPriceClass(stock.prm_netprps_amt)}">${formatProgramNetBuy(stock.prm_netprps_amt)}</td>
                 <td class="align-right num-cell">${stock.concentration_rate != null && Number.isFinite(Number(stock.concentration_rate)) ? `${Number(stock.concentration_rate)}%` : '-'}</td>
-                <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td>
+                <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td><td class="align-right num-cell">${formatMarketCap(stock.mkt_cap)}</td>
             </tr>
         `;
     }).join('');
@@ -1305,7 +1311,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
             console.log("Transaction Items:", items.length);
 
             if (items.length === 0) {
-                transactionBody.innerHTML = `<tr><td colspan="9" class="align-center">데이터가 없습니다.</td></tr>`;
+                transactionBody.innerHTML = `<tr><td colspan="10" class="align-center">데이터가 없습니다.</td></tr>`;
                 if(!refreshMarketCharts && !listOnly)window.refreshConcentrationChart?.();
                 return;
             }
@@ -1330,7 +1336,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
                         </td>
                         <td class="align-right num-cell ${strengthClass(stock.cntr_str)}">${formatStrength(stock.cntr_str)}</td><td class="align-right num-cell ${getPriceClass(stock.prm_netprps_amt)}">${formatProgramNetBuy(stock.prm_netprps_amt)}</td>
                         <td class="align-right num-cell">${stock.concentration_rate != null && Number.isFinite(Number(stock.concentration_rate)) ? `${Number(stock.concentration_rate)}%` : '-'}</td>
-                        <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td>
+                        <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td><td class="align-right num-cell">${formatMarketCap(stock.mkt_cap)}</td>
                     </tr>
                 `;
             }).join('');
@@ -1352,7 +1358,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
         } else {
             if (document.querySelector('.tab-content.active')?.id === PERM_TAB_ID) {
                 console.error("Trans Rank Error:", result.error);
-                transactionBody.innerHTML = `<tr><td colspan="9" class="align-center error">통신 오류</td></tr>`;
+                transactionBody.innerHTML = `<tr><td colspan="10" class="align-center error">통신 오류</td></tr>`;
             } else {
                 console.warn('[Rank] 거래대금 백그라운드 갱신 실패 (UI 억제됨):', result.error);
             }
@@ -1362,7 +1368,7 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
         if (reportStatus) updateStatus('error', '거래대금 조회 실패');
         if (document.querySelector('.tab-content.active')?.id === PERM_TAB_ID) {
             console.error("Trans Rank Fetch Fail:", e);
-            transactionBody.innerHTML = `<tr><td colspan="9" class="align-center error">통신 오류</td></tr>`;
+            transactionBody.innerHTML = `<tr><td colspan="10" class="align-center error">통신 오류</td></tr>`;
         } else {
             console.warn('[Rank] 거래대금 백그라운드 갱신 실패 (UI 억제됨):', e.message);
         }

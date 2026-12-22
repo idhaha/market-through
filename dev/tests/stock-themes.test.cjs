@@ -59,7 +59,7 @@ test('수급 종목 추가 창(supply-store): 테마를 같은 저장소로 읽�
 
 test('서버: 일반 설정 저장이 stockThemes · tableSort를 지우지 않고, 테마 API와 순위 응답 연결', () => {
     const source = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf8');
-    assert.match(source, /for \(const key of \['memoHtml', 'memoDelta', 'memoUpdatedAt', 'multiTracking', 'tableSort', 'stockThemes'\]\)/);
+    assert.match(source, /for \(const key of \['memoHtml', 'memoDelta', 'memoUpdatedAt', 'multiTracking', 'tableSort', 'stockThemes', 'tableWidths'\]\)/);
     assert.match(source, /app\.put\('\/api\/stock-themes'/); assert.match(source, /app\.get\('\/api\/stock-themes'/);
     assert.ok((source.match(/stockThemes\.attach\(/g) || []).length >= 5, '거래대금 상위 · 실시간 조회 · 대주가능 · 미리 받아 둔 응답에 테마를 붙인다');
 });

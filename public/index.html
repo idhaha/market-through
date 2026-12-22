@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=20261223_w">
+    <link rel="stylesheet" href="style.css?v=20261223_cap">
     <script src="background-presence.js?v=20261101_1" defer></script>
     <script src="browser-live-check.js?v=20261121_adr_removed" defer></script>
     <script src="background-settings.js?v=20261101_presence" defer></script>
@@ -41,14 +41,14 @@
     <script src="market-alert-data.js?v=20261221_expiry" defer></script>
     <script src="market-alert-window.js?v=20261221_expiry" defer></script><script src="market-alerts.js?v=20261221_expiry" defer></script>
     <script src="quick-note.js?v=20261117_note_usage" defer></script>
-    <script src="data-collection-info.js?v=20261222_prog" defer></script>
+    <script src="data-collection-info.js?v=20261223_cap" defer></script>
     <script src="vi-monitor-launch.js?v=20261120_launch" defer></script>
     <script src="short-stoploss-launch.js?v=20261129_order" defer></script>
     <script src="multi-tracking-launch.js?v=20261208_2" defer></script>
     <script src="us-links.js?v=20261018_v13" defer></script>
     <script src="memo-image-resize.js?v=20261117_copy" defer></script>
     <script src="economy-signals.js?v=20261129_economy15" defer></script>
-    <script src="app.js?v=20261222_theme2" defer></script>
+    <script src="app.js?v=20261223_cap" defer></script>
     <script src="tab-scroll-layout.js?v=20261018_v26" defer></script>
     <!-- Quill Editor -->
     <link href="https://cdn.quilljs.com/1.3.6/quill.snow.css" rel="stylesheet">
@@ -231,6 +231,7 @@
                                 <dt>등락률</dt><dd>ka10032 응답의 등락률 (소수 1자리)</dd>
                                 <dt>체결강도</dt><dd>당일 누적 체결강도(정수). 표의 종목을 키움 ka10095 한 번으로 받으며, 고른 거래소(KRX · NXT · 통합) 기준입니다. 값이 없거나 0이면 '-'</dd>
                                 <dt>프로그램(백만)</dt><dd>당일 누적 프로그램 순매수 금액(백만원, 부호 포함). 키움 ka90008을 종목마다 한 번씩 불러 30초 동안 재사용합니다. 값이 없으면 '-'</dd>
+                                <dt>시가총액(억)</dt><dd>억원 단위 시가총액입니다. 체결강도와 같은 키움 ka10095 응답(mac)을 쓰므로 호출이 늘지 않습니다. 값이 없으면 '-'입니다.</dd>
                                 <dt>쏠림율</dt><dd>종목 거래대금 ÷ 소속 시장(코스피 001 · 코스닥 101) 업종 거래대금(키움 ka20001) × 100</dd>
                                 <dt>거래대금(백만)</dt><dd>ka10032 응답의 당일 누적 거래대금(백만원)</dd>
                             </dl>
@@ -252,6 +253,7 @@
                                         <th class="align-right">프로그램<br>(백만)</th>
                                         <th class="align-right">쏠림율</th>
                                         <th class="align-right">거래대금<br>(백만)</th>
+                                        <th class="align-right">시가총액<br>(억)</th>
                                     </tr>
                                 </thead>
                                 <tbody id="transactionBody">
@@ -305,6 +307,7 @@
                                             <th class="align-right">프로그램<br>(백만)</th>
                                             <th class="align-right">쏠림율</th>
                                             <th class="align-right">거래대금<br>(백만)</th>
+                                            <th class="align-right">시가총액<br>(억)</th>
                                         </tr>
                                     </thead>
                                     <tbody id="tableBody">
@@ -314,59 +317,6 @@
                             </div>
                         </div>
                     </div>
-
-                    <div class="panel">
-                        <div class="panel-header">
-                            <h2>대주가능 종목 [한투] <small id="efriendStockCount"></small></h2>
-                            <small id="efriendScanStatus" role="status"></small>
-                            <div class="panel-controls">
-                                <label class="lendable-zero-toggle"><input type="checkbox" id="efriendShowZero" checked> 매매수량 없는 종목도 보기</label>
-                                <button type="button" class="chart-info-button rank-table-info-button" aria-label="대주가능 종목 안내" aria-controls="efriendGuide" aria-expanded="false">i</button>
-                            </div>
-                        </div>
-                        <section id="efriendGuide" class="volatility-guide supply-data-guide rank-query-guide" role="region" aria-label="대주가능 종목 안내" hidden>
-                            <h3>대주가능 종목 · 원천과 갱신</h3>
-                            <p class="sentiment-guide-note">한국투자증권이 빌려줄 수 있는(대주) 종목과 지금 빌릴 수 있는 수량입니다. 트레이딩 탭 상단의 자동갱신 주기로 다시 조회합니다.</p>
-                            <h4>대상 종목</h4>
-                            <p>한투 종목 마스터(kospi_code.mst · kosdaq_code.mst)에서 대주 가능으로 표시된 종목을 후보로 삼고, 한투 당사 대주가능 종목(CTSC2702R)으로 종목마다 수량을 확인합니다. 처음에는 한 번에 받는 100종목을 먼저 보여 주고, 종목별 확인(0.2초 간격, 2~3분)이 끝나면 전체로 바꿉니다.</p>
-                            <h4>매매수량 없는 종목도 보기 (기본: 켬)</h4>
-                            <p>대주 후보인데 지금 빌릴 수량이 없는 종목(CTSC2702R이 수량을 주지 않은 종목)을 매매가능수량 0으로 함께 보여 줍니다. 끄면 수량이 있는 종목만 보입니다. 종목별 확인이 끝난 뒤부터 나타납니다.</p>
-                            <h4>칸</h4>
-                            <dl class="supply-source-list">
-                                <dt>시장</dt><dd>키움 ka10100의 시장 코드 (K 코스피 · Q 코스닥)</dd>
-                                <dt>등락률</dt><dd>한투 관심종목 멀티 시세(FHKST11300006, 30종목씩 · KRX+NXT 통합)의 전일 대비율. ETN만 종목마다 주식현재가(inquire-price)로 받습니다. 종목별 확인이 끝난 뒤, 갱신 때 30초가 지났으면 뒤에서 다시 조회하고 그동안은 직전 값을 보여 줍니다</dd>
-                                <dt>매매가능수량</dt><dd>CTSC2702R의 매매가능수량(trad_psbl_qty2, 주)</dd>
-                                <dt>매매가능금액(원)</dt><dd>현재가 × 매매가능수량. 현재가가 없으면 전일 종가를 씁니다</dd>
-                            </dl>
-                            <h4>정렬 · 저장</h4>
-                            <p>등락률이 높은 순입니다. 저장하지 않고 서버 메모리에만 둡니다.</p>
-                        </section>
-                        <div id="efriendDataContainer" style="display: none;">
-                            <div class="efriend-loading-overlay" aria-hidden="true">
-                                <span class="efriend-loading-spinner"></span>
-                                <span>로딩 중…</span>
-                            </div>
-                            <div class="table-wrapper">
-                                <table id="efriendStockTable">
-                                    <thead>
-                                        <tr>
-                                            <th>순위</th>
-                                            <th>시장</th>
-                                            <th class="theme-head">테마</th>
-                                            <th>종목명</th>
-                                            <th>등락률</th>
-                                            <th class="align-right">매매가능수량</th>
-                                            <th class="align-right">매매가능금액(원)</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="efriendTableBody">
-                                        <!-- eFriend 데이터가 동적으로 삽입됩니다 -->
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
-
                 </div>
                 <div class="rank-chart-row">
                 <section class="panel concentration-chart-panel" id="concentrationChartPanel" aria-label="쏠림율 차트">
@@ -444,6 +394,57 @@
                                     </thead>
                                     <tbody id="watchlistBody">
                                         <!-- 관심종목 데이터가 동적으로 삽입됩니다 -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-header">
+                            <h2>대주가능 종목 [한투] <small id="efriendStockCount"></small></h2>
+                            <small id="efriendScanStatus" role="status"></small>
+                            <div class="panel-controls">
+                                <label class="lendable-zero-toggle"><input type="checkbox" id="efriendShowZero" checked> 매매수량 없는 종목도 보기</label>
+                                <button type="button" class="chart-info-button rank-table-info-button" aria-label="대주가능 종목 안내" aria-controls="efriendGuide" aria-expanded="false">i</button>
+                            </div>
+                        </div>
+                        <section id="efriendGuide" class="volatility-guide supply-data-guide rank-query-guide" role="region" aria-label="대주가능 종목 안내" hidden>
+                            <h3>대주가능 종목 · 원천과 갱신</h3>
+                            <p class="sentiment-guide-note">한국투자증권이 빌려줄 수 있는(대주) 종목과 지금 빌릴 수 있는 수량입니다. 트레이딩 탭 상단의 자동갱신 주기로 다시 조회합니다.</p>
+                            <h4>대상 종목</h4>
+                            <p>한투 종목 마스터(kospi_code.mst · kosdaq_code.mst)에서 대주 가능으로 표시된 종목을 후보로 삼고, 한투 당사 대주가능 종목(CTSC2702R)으로 종목마다 수량을 확인합니다. 처음에는 한 번에 받는 100종목을 먼저 보여 주고, 종목별 확인(0.2초 간격, 2~3분)이 끝나면 전체로 바꿉니다.</p>
+                            <h4>매매수량 없는 종목도 보기 (기본: 켬)</h4>
+                            <p>대주 후보인데 지금 빌릴 수량이 없는 종목(CTSC2702R이 수량을 주지 않은 종목)을 매매가능수량 0으로 함께 보여 줍니다. 끄면 수량이 있는 종목만 보입니다. 종목별 확인이 끝난 뒤부터 나타납니다.</p>
+                            <h4>칸</h4>
+                            <dl class="supply-source-list">
+                                <dt>시장</dt><dd>키움 ka10100의 시장 코드 (K 코스피 · Q 코스닥)</dd>
+                                <dt>등락률</dt><dd>한투 관심종목 멀티 시세(FHKST11300006, 30종목씩 · KRX+NXT 통합)의 전일 대비율. ETN만 종목마다 주식현재가(inquire-price)로 받습니다. 종목별 확인이 끝난 뒤, 갱신 때 30초가 지났으면 뒤에서 다시 조회하고 그동안은 직전 값을 보여 줍니다</dd>
+                                <dt>매매가능수량</dt><dd>CTSC2702R의 매매가능수량(trad_psbl_qty2, 주)</dd>
+                                <dt>매매가능금액(원)</dt><dd>현재가 × 매매가능수량. 현재가가 없으면 전일 종가를 씁니다</dd>
+                            </dl>
+                            <h4>정렬 · 저장</h4>
+                            <p>등락률이 높은 순입니다. 저장하지 않고 서버 메모리에만 둡니다.</p>
+                        </section>
+                        <div id="efriendDataContainer" style="display: none;">
+                            <div class="efriend-loading-overlay" aria-hidden="true">
+                                <span class="efriend-loading-spinner"></span>
+                                <span>로딩 중…</span>
+                            </div>
+                            <div class="table-wrapper">
+                                <table id="efriendStockTable">
+                                    <thead>
+                                        <tr>
+                                            <th>순위</th>
+                                            <th>시장</th>
+                                            <th class="theme-head">테마</th>
+                                            <th>종목명</th>
+                                            <th>등락률</th>
+                                            <th class="align-right">매매가능수량</th>
+                                            <th class="align-right">매매가능금액(원)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="efriendTableBody">
+                                        <!-- eFriend 데이터가 동적으로 삽입됩니다 -->
                                     </tbody>
                                 </table>
                             </div>

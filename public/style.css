@@ -304,7 +304,7 @@ body {
 }
 
 #tab_rank .grid-container {
-    grid-template-columns: repeat(3, minmax(0, 1fr)); /* 순위 카드 3개의 가로 크기를 같게(2026-12-22). 아래 차트 3열과도 맞는다 */
+    grid-template-columns: repeat(2, minmax(0, 1fr)); /* 위: 거래대금 상위 · 실시간 조회순위, 맨 아래: 관심종목 · 대주가능. 대주가능을 맨 아래로 옮기며 2열로 키웠다(2026-12-23). 카드 가로 크기는 같게 */
 }
 
 .panel {
@@ -709,19 +709,19 @@ input:checked+.slider:before {
 
 :is(#transactionTable, #stockTable) thead th:nth-child(1),
 :is(#transactionTable, #stockTable) tbody td:nth-child(1) {
-    width: 5%;
+    width: 4%;
     white-space: nowrap;
 }
 
 :is(#transactionTable, #stockTable) thead th:nth-child(2),
 :is(#transactionTable, #stockTable) tbody td:nth-child(2) {
-    width: 5%;
+    width: 4%;
     white-space: nowrap;
 }
 
 :is(#transactionTable, #stockTable) thead th:nth-child(3),
 :is(#transactionTable, #stockTable) tbody td:nth-child(3) {
-    width: 12%;
+    width: 10%;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -729,7 +729,7 @@ input:checked+.slider:before {
 
 :is(#transactionTable, #stockTable) thead th:nth-child(4),
 :is(#transactionTable, #stockTable) tbody td:nth-child(4) {
-    width: 16%;
+    width: 14%;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -737,31 +737,37 @@ input:checked+.slider:before {
 
 :is(#transactionTable, #stockTable) thead th:nth-child(5),
 :is(#transactionTable, #stockTable) tbody td:nth-child(5) {
-    width: 10%;
+    width: 8%;
     white-space: nowrap;
 }
 
 :is(#transactionTable, #stockTable) thead th:nth-child(6),
 :is(#transactionTable, #stockTable) tbody td:nth-child(6) {
-    width: 8%;
+    width: 7%;
     white-space: nowrap;
 }
 
 :is(#transactionTable, #stockTable) thead th:nth-child(7),
 :is(#transactionTable, #stockTable) tbody td:nth-child(7) {
-    width: 12%;
+    width: 11%;
     white-space: nowrap;
 }
 
 :is(#transactionTable, #stockTable) thead th:nth-child(8),
 :is(#transactionTable, #stockTable) tbody td:nth-child(8) {
-    width: 9%;
+    width: 8%;
     white-space: nowrap;
 }
 
 :is(#transactionTable, #stockTable) thead th:nth-child(9),
 :is(#transactionTable, #stockTable) tbody td:nth-child(9) {
-    width: 23%;
+    width: 17%;
+    white-space: nowrap;
+}
+
+:is(#transactionTable, #stockTable) thead th:nth-child(10),
+:is(#transactionTable, #stockTable) tbody td:nth-child(10) {
+    width: 17%;
     white-space: nowrap;
 }
 
@@ -783,7 +789,7 @@ input:checked+.slider:before {
 .theme-option .theme-remove:hover { color: #dc2626; }
 .theme-popover .theme-input { width: 100%; box-sizing: border-box; padding: 5px 7px; border: 1px solid var(--border-color, #cbd5e1); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
 
-/* 9열이라 좁은 창에서도 값이 잘리지 않게 두 순위표만 좌우 여백을 줄인다(2026-12-22). */
+/* 10열이라 좁은 창에서도 값이 잘리지 않게 두 순위표만 좌우 여백을 줄인다(2026-12-22). */
 :is(#transactionTable, #stockTable, #efriendStockTable) :is(th, td):nth-child(n) {
     padding-left: 0.25rem;
     padding-right: 0.25rem;
