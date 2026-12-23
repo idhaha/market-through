@@ -25,11 +25,21 @@ test('화면: 목록의 그룹을 이름으로 보이고, HTS에 없는 저장�
         await page.goto('http://t.test/');
         await page.addScriptTag({ content: `window.fetch=async()=>({json:async()=>({success:true,groups:${JSON.stringify(nofi.map(g => ({ grp_id: g.gcod, grp_nm: g.name })))}})});
             ${slice('let watchlistGroups = [];', 'let watchlistCustom')}
+            window.saveAppData=()=>{window.__saved=(window.__saved||0)+1;};
             ${slice('async function loadWatchlistGroups()', '/**\n * 관심종목 하락률 순위 데이터 로드')}
             window.run=async saved=>{localStorage.setItem('watchlist_selected_group',saved);await loadWatchlistGroups();return {options:[...document.getElementById('watchlistGroupSelect').options].map(o=>o.textContent),value:document.getElementById('watchlistGroupSelect').value,id:currentWatchlistGroupId()};};` });
         let r = await page.evaluate(() => run('074'));
         assert.deepEqual(r.options, ['시장', '대장주', '기타']); assert.equal(r.value, '094'); assert.equal(r.id, '094', 'HTS에 없는 074는 첫 그룹');
         r = await page.evaluate(() => run('038')); assert.equal(r.value, '038'); assert.equal(r.id, '038');
         r = await page.evaluate(() => run('대장주')); assert.equal(r.id, '038', '이름으로 저장돼 있어도 번호로 찾는다');
+        // 서버 설정에서 목록에 없는 옛 값(074)이 복원돼도 '직접입력' 항목이 맨 뒤에 생기거나 선택되지 않는다(드롭다운을 열면 맨 뒤에 포커스가 가던 원인)
+        await page.evaluate(() => { setWatchlistGroupSelection('074'); });
+        r = await page.evaluate(() => ({ options: [...document.getElementById('watchlistGroupSelect').options].map(o => o.textContent), value: document.getElementById('watchlistGroupSelect').value }));
+        assert.deepEqual(r.options, ['시장', '대장주', '기타']); assert.equal(r.value, '038');
+        await page.evaluate(() => { setWatchlistGroupSelection('기타'); });
+        assert.equal(await page.evaluate(() => document.getElementById('watchlistGroupSelect').value), '002', '목록에 있는 그룹은 그대로 복원');
+        // 저장돼 있던 그룹이 목록에 없어 첫 그룹으로 바뀌면 서버 설정에도 반영한다
+        await page.evaluate(() => run('074')); await page.waitForTimeout(50);
+        assert.equal(await page.evaluate(() => window.__saved), 2, '074 → 첫 그룹으로 바뀔 때마다(처음 + 지금) 저장');
     } finally { await browser.close(); }
 });

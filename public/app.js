@@ -987,6 +987,16 @@ function resolveWatchlistGroup(text) {
     const partial = watchlistGroups.filter(group => group.grp_nm.includes(value));
     return partial.length === 1 ? partial[0].grp_id : value;
 }
+// 저장된 그룹을 화면에 맞춘다. 그룹 목록을 받은 뒤 목록에 없는 값은 무시한다('직접입력' 항목을 목록 맨 뒤에 끼워 넣지 않는다).
+function setWatchlistGroupSelection(id) {
+    const value = resolveWatchlistGroup(id);
+    if (!value) return;
+    if (watchlistGroups.length && !watchlistGroups.some(group => group.grp_id === value)) return;
+    localStorage.setItem('watchlist_selected_group', value);
+    const input = document.getElementById('watchlistGroupNameInput'), select = document.getElementById('watchlistGroupSelect');
+    if (input) input.value = value;
+    if (select && Array.from(select.options).some(option => option.value === value)) select.value = value;
+}
 const currentWatchlistGroupId = () => resolveWatchlistGroup(document.getElementById('watchlistGroupNameInput')?.value) || document.getElementById('watchlistGroupSelect')?.value || '074';
 // 전고 돌파 카드의 종목별 사용자 설정(2026-12-23): 숨김(삭제) · 표시(★) · 순서. 설정 스냅샷의 watchlistCustom 키에 저장한다(새 파일 없음).
 let watchlistCustom = { hidden: [], marked: [], order: [] };
@@ -1496,6 +1506,8 @@ async function loadWatchlistGroups() {
         }
         if (input) input.value = selected.grp_id;
         localStorage.setItem('watchlist_selected_group', selected.grp_id);
+        // 저장돼 있던 그룹이 목록에 없어 바뀌었으면 서버 설정에도 반영한다(재시작 뒤에도 같은 그룹)
+        if (selected.grp_id !== resolved) setTimeout(() => saveAppData(), 0);
     } catch (e) {
         console.warn("[Watchlist] Failed to fetch groups:", e.message);
     }
@@ -1883,22 +1895,7 @@ if (watchlistGroupNameInput) {
         const val = watchlistGroupNameInput.value.trim();
         if (val) {
             localStorage.setItem('watchlist_selected_group', val);
-            if (watchlistGroupSelect) {
-                const opt = Array.from(watchlistGroupSelect.options).find(o => o.value === val);
-                if (opt) {
-                    watchlistGroupSelect.value = val;
-                } else {
-                    let customOpt = Array.from(watchlistGroupSelect.options).find(o => o.dataset.custom === 'true');
-                    if (!customOpt) {
-                        customOpt = document.createElement('option');
-                        customOpt.dataset.custom = 'true';
-                        watchlistGroupSelect.appendChild(customOpt);
-                    }
-                    customOpt.value = val;
-                    customOpt.textContent = `${val} (직접입력)`;
-                    watchlistGroupSelect.value = val;
-                }
-            }
+            setWatchlistGroupSelection(val);
             saveAppData();
             loadWatchlistRank();
         }
@@ -2346,28 +2343,7 @@ function applyData(data) {
         applyWatchlistHighDays(data.watchlistHighDays);
         applyWatchlistCustom(data.watchlistCustom, false);
         // Restore Watchlist Group ID
-        if (data.watchlistGroupId) {
-            localStorage.setItem('watchlist_selected_group', data.watchlistGroupId);
-            const input = document.getElementById('watchlistGroupNameInput');
-            const select = document.getElementById('watchlistGroupSelect');
-            if (input) input.value = data.watchlistGroupId;
-            if (select) {
-                const opt = Array.from(select.options).find(o => o.value === data.watchlistGroupId);
-                if (opt) {
-                    select.value = data.watchlistGroupId;
-                } else {
-                    let customOpt = Array.from(select.options).find(o => o.dataset.custom === 'true');
-                    if (!customOpt) {
-                        customOpt = document.createElement('option');
-                        customOpt.dataset.custom = 'true';
-                        select.appendChild(customOpt);
-                    }
-                    customOpt.value = data.watchlistGroupId;
-                    customOpt.textContent = `${data.watchlistGroupId} (직접입력)`;
-                    select.value = data.watchlistGroupId;
-                }
-            }
-        }
+        if (data.watchlistGroupId) setWatchlistGroupSelection(data.watchlistGroupId);
     } finally {
         // Delay unblocking a bit to ensure all internal activateTab calls finished
         setTimeout(() => {
@@ -6112,28 +6088,7 @@ function applyFullStateBackup(data) {
     // 5.1 관심종목 그룹 · 신고가 기간 복구
     applyWatchlistHighDays(data.watchlistHighDays);
     applyWatchlistCustom(data.watchlistCustom, false);
-    if (data.watchlistGroupId) {
-        localStorage.setItem('watchlist_selected_group', data.watchlistGroupId);
-        const input = document.getElementById('watchlistGroupNameInput');
-        const select = document.getElementById('watchlistGroupSelect');
-        if (input) input.value = data.watchlistGroupId;
-        if (select) {
-            const opt = Array.from(select.options).find(o => o.value === data.watchlistGroupId);
-            if (opt) {
-                select.value = data.watchlistGroupId;
-            } else {
-                let customOpt = Array.from(select.options).find(o => o.dataset.custom === 'true');
-                if (!customOpt) {
-                    customOpt = document.createElement('option');
-                    customOpt.dataset.custom = 'true';
-                    select.appendChild(customOpt);
-                }
-                customOpt.value = data.watchlistGroupId;
-                customOpt.textContent = `${data.watchlistGroupId} (직접입력)`;
-                select.value = data.watchlistGroupId;
-            }
-        }
-    }
+    if (data.watchlistGroupId) setWatchlistGroupSelection(data.watchlistGroupId);
 
     // 6. 복원된 활성 탭을 먼저 적용해야 저장 스냅샷에도 백업의 activeTabId가 기록된다.
     const targetTabId = data.activeTabId || PERM_TAB_ID;
