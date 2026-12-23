@@ -3446,7 +3446,7 @@ body.col-resizing { cursor:col-resize; user-select:none; }
 
 /* 관심종목 카드(2026-12-23): 제목 옆 요약은 짧게, 그룹 목록이 길어도 머리글 한 줄에 들어가게 한다. */
 #watchlistRankPanel .panel-header h2 small { font-size: 12px; font-weight: 500; color: var(--text-muted); white-space: nowrap; cursor: help; }
-#watchlistRankPanel #watchlistGroupSelect { max-width: 112px; }
+#watchlistRankPanel #watchlistGroupSelect { max-width: 190px; }
 #watchlistBody .watchlist-rank-cell { cursor: pointer; }
 #watchlistBody tr.watchlist-marked { background: rgba(250, 204, 21, 0.16); }
 #watchlistBody tr.watchlist-marked .watchlist-rank-cell { color: #ca8a04; font-weight: 700; }

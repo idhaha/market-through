@@ -1393,8 +1393,9 @@ app.get('/api/watchlist_groups', async (req, res) => {
         }
 
         const groups = rawGroups.map(g => ({
-            grp_id: g.arn_grp_id || g.grp_id || g.group_id || g.id || '',
-            grp_nm: g.arn_grp_nm || g.grp_nm || g.group_name || g.name || (g.arn_grp_id || g.grp_id || '')
+            // 키움 ka01300 실제 응답은 {rtcd, nofi:[{gcod, name}]} (2026-12-23 서버 기록으로 확인)
+            grp_id: g.gcod || g.arn_grp_id || g.grp_id || g.group_id || g.id || '',
+            grp_nm: g.name || g.arn_grp_nm || g.grp_nm || g.group_name || (g.gcod || g.arn_grp_id || g.grp_id || '')
         })).filter(g => g.grp_id);
 
         res.json({

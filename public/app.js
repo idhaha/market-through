@@ -974,6 +974,20 @@ const WATCHLIST_HIGH_DAYS = ['5', '10', '20', '60', '120', '240'];
 const watchlistHighDays = () => WATCHLIST_HIGH_DAYS.includes(watchlistHighDaysSelect?.value) ? watchlistHighDaysSelect.value : '10';
 const applyWatchlistHighDays = value => { if (watchlistHighDaysSelect && WATCHLIST_HIGH_DAYS.includes(String(value))) watchlistHighDaysSelect.value = String(value); };
 let watchlistRankRequest = 0;
+// 관심그룹 목록(키움 ka01300): 화면에는 HTS의 관심그룹 이름을 보이고 조회에는 그룹 번호(gcod)를 쓴다(2026-12-23).
+let watchlistGroups = [];
+const watchlistGroupLabel = id => watchlistGroups.find(group => String(group.grp_id) === String(id))?.grp_nm || String(id || '');
+function resolveWatchlistGroup(text) {
+    const value = String(text || '').trim();
+    if (!value) return '';
+    const byId = watchlistGroups.find(group => String(group.grp_id) === value);
+    if (byId) return byId.grp_id;
+    const byName = watchlistGroups.filter(group => group.grp_nm === value);
+    if (byName.length === 1) return byName[0].grp_id;
+    const partial = watchlistGroups.filter(group => group.grp_nm.includes(value));
+    return partial.length === 1 ? partial[0].grp_id : value;
+}
+const currentWatchlistGroupId = () => resolveWatchlistGroup(document.getElementById('watchlistGroupNameInput')?.value) || document.getElementById('watchlistGroupSelect')?.value || '074';
 // 전고 돌파 카드의 종목별 사용자 설정(2026-12-23): 숨김(삭제) · 표시(★) · 순서. 설정 스냅샷의 watchlistCustom 키에 저장한다(새 파일 없음).
 let watchlistCustom = { hidden: [], marked: [], order: [] };
 let lastWatchlistItems = [];
@@ -1466,34 +1480,22 @@ async function loadWatchlistGroups() {
         const result = await response.json();
         const select = document.getElementById('watchlistGroupSelect');
         const input = document.getElementById('watchlistGroupNameInput');
+        const groups = (result.groups || []).filter(g => g && g.grp_id).map(g => ({ grp_id: String(g.grp_id), grp_nm: String(g.grp_nm || g.grp_id) }));
+        if (!(result.success && groups.length > 0)) return;
+        watchlistGroups = groups;
 
-        const savedGrp = localStorage.getItem('watchlist_selected_group') || (input ? input.value.trim() : '') || '074';
+        // 저장된 그룹(번호 · 이름 어느 쪽이든)을 찾고, HTS에 없는 그룹이면 목록의 첫 그룹으로 바꾼다.
+        const saved = localStorage.getItem('watchlist_selected_group') || (input ? input.value.trim() : '') || '';
+        const resolved = resolveWatchlistGroup(saved);
+        const selected = groups.find(g => g.grp_id === resolved) || groups[0];
 
-        const groups = result.groups || [];
-        if (result.success && Array.isArray(groups) && groups.length > 0) {
-            const matched = groups.find(g => String(g.grp_id) === String(savedGrp) || String(g.grp_nm) === String(savedGrp));
-            const selectedVal = matched ? matched.grp_id : savedGrp;
-
-            if (select) {
-                select.innerHTML = groups.map(g => `
-                    <option value="${g.grp_id}" ${String(g.grp_id) === String(selectedVal) ? 'selected' : ''}>
-                        ${g.grp_nm ? `${g.grp_nm} (${g.grp_id})` : g.grp_id}
-                    </option>
-                `).join('');
-
-                if (!matched && savedGrp) {
-                    const customOpt = document.createElement('option');
-                    customOpt.value = savedGrp;
-                    customOpt.textContent = `${savedGrp} (직접입력)`;
-                    customOpt.selected = true;
-                    customOpt.dataset.custom = 'true';
-                    select.appendChild(customOpt);
-                }
-            }
-            if (input && savedGrp) {
-                input.value = savedGrp;
-            }
+        if (select) {
+            // HTS의 관심그룹을 모두, 이름으로 보인다(번호는 마우스를 올리면 나온다).
+            select.innerHTML = groups.map(g => `<option value="${g.grp_id}" title="그룹 번호 ${g.grp_id}"${g.grp_id === selected.grp_id ? ' selected' : ''}>${g.grp_nm.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</option>`).join('');
+            select.value = selected.grp_id;
         }
+        if (input) input.value = selected.grp_id;
+        localStorage.setItem('watchlist_selected_group', selected.grp_id);
     } catch (e) {
         console.warn("[Watchlist] Failed to fetch groups:", e.message);
     }
@@ -1510,7 +1512,7 @@ async function loadWatchlistRank() {
     const tbody = document.getElementById('watchlistBody');
     if (!tbody) return;
 
-    let grpId = (input && input.value.trim()) || (select && select.value) || '074';
+    let grpId = currentWatchlistGroupId();
     console.log(`[Watchlist] Fetching Watchlist Rank (grp_id=${grpId})...`);
 
     try {
@@ -2146,7 +2148,7 @@ function getSerializedState(sourceData = null) {
 
     const watchlistInput = document.getElementById('watchlistGroupNameInput');
     const watchlistSelect = document.getElementById('watchlistGroupSelect');
-    const watchlistGroupId = (watchlistInput && watchlistInput.value.trim()) || (watchlistSelect && watchlistSelect.value) || localStorage.getItem('watchlist_selected_group') || '074';
+    const watchlistGroupId = currentWatchlistGroupId() || localStorage.getItem('watchlist_selected_group') || '074';
 
     return {
         activeTabId: activeTabId,
@@ -6222,8 +6224,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     loadData();
     loadTransactionRank();
-    loadWatchlistGroups();
-    loadWatchlistRank();
+    // 그룹 목록을 먼저 받아 저장된 그룹이 HTS에 없으면 목록의 첫 그룹으로 맞춘 뒤 조회한다
+    loadWatchlistGroups().then(() => loadWatchlistRank());
     startAutoRefresh();
     setupBulkSettingsHandlers();
 
