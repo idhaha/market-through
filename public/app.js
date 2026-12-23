@@ -968,6 +968,27 @@ const rankEtfQuery = () => rankEtfBox?.checked ? '&etf=1' : '';
 const watchlistBody = document.getElementById('watchlistBody');
 const watchlistGroupSelect = document.getElementById('watchlistGroupSelect');
 const watchlistGroupNameInput = document.getElementById('watchlistGroupNameInput');
+// 관심종목 '최근 N일 신고가' 기간(2026-12-23): 5 · 10(기본) · 20 · 60 · 120 · 240. 설정 파일 스냅샷의 watchlistHighDays에 저장한다.
+const watchlistHighDaysSelect = document.getElementById('watchlistHighDays');
+const WATCHLIST_HIGH_DAYS = ['5', '10', '20', '60', '120', '240'];
+const watchlistHighDays = () => WATCHLIST_HIGH_DAYS.includes(watchlistHighDaysSelect?.value) ? watchlistHighDaysSelect.value : '10';
+const applyWatchlistHighDays = value => { if (watchlistHighDaysSelect && WATCHLIST_HIGH_DAYS.includes(String(value))) watchlistHighDaysSelect.value = String(value); };
+let watchlistRankRequest = 0;
+// 전고 돌파 카드의 종목별 사용자 설정(2026-12-23): 숨김(삭제) · 표시(★) · 순서. 설정 스냅샷의 watchlistCustom 키에 저장한다(새 파일 없음).
+let watchlistCustom = { hidden: [], marked: [], order: [] };
+let lastWatchlistItems = [];
+const cleanWatchlistCodes = list => Array.isArray(list) ? [...new Set(list.filter(code => /^[0-9A-Za-z]{6}$/.test(code)))].slice(0, 500) : [];
+function applyWatchlistCustom(value, rerender = true) {
+    watchlistCustom = { hidden: cleanWatchlistCodes(value?.hidden), marked: cleanWatchlistCodes(value?.marked), order: cleanWatchlistCodes(value?.order) };
+    updateWatchlistRestoreButton();
+    if (rerender) renderWatchlistTable(lastWatchlistItems);
+}
+function updateWatchlistRestoreButton() {
+    const button = document.getElementById('watchlistRestoreHidden');
+    if (!button) return;
+    button.hidden = watchlistCustom.hidden.length === 0;
+    button.textContent = `숨김 ${watchlistCustom.hidden.length}`;
+}
 
 // --- State Variables ---
 let tabData = {};
@@ -1378,50 +1399,62 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
 }
 
 /**
- * 관심종목 하락률 순위 테이블 렌더링
+ * 관심종목 테이블 렌더링(2026-12-23): 서버가 정배열 · N일 신고가 조건을 통과한 종목만 거래대금 큰 순서로 보낸다. 칸은 거래대금 상위 표와 같다.
  */
 function renderWatchlistTable(stocks) {
     const tbody = document.getElementById('watchlistBody');
     if (!tbody) return;
+    const custom = typeof watchlistCustom !== 'undefined' ? watchlistCustom : { hidden: [], marked: [], order: [] };
+    // 숨긴 종목을 빼고, 직접 정한 순서(order)에 있는 종목을 그 순서로 먼저 두며 나머지는 서버 순서(전고돌파 시각순)를 따른다.
+    const position = code => { const index = custom.order.indexOf(code); return index < 0 ? Infinity : index; };
+    const list = (Array.isArray(stocks) ? stocks : []).map((stock, index) => [stock, index]).filter(([stock]) => !custom.hidden.includes(stock.stk_cd))
+        .sort((a, b) => position(a[0].stk_cd) - position(b[0].stk_cd) || a[1] - b[1]).map(([stock]) => stock);
 
-    if (!Array.isArray(stocks) || stocks.length === 0) {
+    if (list.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="5" style="text-align: center; padding: 2rem; color: var(--text-muted);">
-                    데이터가 없습니다.
+                <td colspan="10" style="text-align: center; padding: 2rem; color: var(--text-muted);">
+                    조건에 맞는 종목이 없습니다.
                 </td>
             </tr>
         `;
         return;
     }
 
-    // 2. 하락등락률이 큰 순서대로 보여줘 (오름차순: 가장 큰 마이너스 등락률부터)
-    const sortedStocks = [...stocks].sort((a, b) => {
-        const rateA = parseFloat(a.fluc_rt || a.flu_rt || a.base_comp_chgr || a.prdy_ctrt || 0);
-        const rateB = parseFloat(b.fluc_rt || b.flu_rt || b.base_comp_chgr || b.prdy_ctrt || 0);
-        return rateA - rateB;
-    });
-
-    tbody.innerHTML = sortedStocks.slice(0, 20).map((stock, index) => {
+    tbody.innerHTML = list.map((stock, index) => {
         const changeRate = stock.fluc_rt || stock.flu_rt || stock.base_comp_chgr || stock.prdy_ctrt || '0';
-        let trdeAmtRaw = stock.trde_amt || stock.trde_prica || stock.acml_tr_pbmn || '0';
-        let trdeAmtNum = parseInt(String(trdeAmtRaw).replace(/[^0-9]/g, '')) || 0;
+        const trdeAmtRaw = stock.trde_amt || stock.trde_prica || stock.acml_tr_pbmn || '0';
+        const trdeAmtNum = parseInt(String(trdeAmtRaw).replace(/[^0-9]/g, '')) || 0;
         const trdeAmtMillion = (trdeAmtNum > 100000000) ? Math.round(trdeAmtNum / 1000000) : trdeAmtNum;
-
         const marketLabel = stock.etf ? 'E' : stock.mkt_type || '-';
+        const name = stock.stk_nm || stock.isu_nm || '-';
+        const marked = custom.marked.includes(stock.stk_cd);
 
         return `
-            <tr class="fade-in">
-                <td class="align-right">${index + 1}</td>
+            <tr class="fade-in${marked ? ' watchlist-marked' : ''}" draggable="true" data-watch-code="${stock.stk_cd}" ${window.rankChartRowAttributes(stock)}>
+                <td class="align-right watchlist-rank-cell" data-code="${stock.stk_cd}" data-name="${encodeURIComponent(name)}" title="눌러서 표시 · 삭제 · 순서 바꾸기">${marked ? '★' : ''}${index + 1}</td>
                 <td class="market-type">${marketLabel}</td>
-                <td>${stock.stk_nm || stock.isu_nm || '-'}</td>
+                ${themeCellHtml(stock.stk_cd, stock.theme)}
+                <td title="${name}">${name}</td>
                 <td class="align-right num-cell ${getPriceClass(changeRate)}">
                     ${formatChangeRate(changeRate, 1)}
                 </td>
-                <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td>
+                <td class="align-right num-cell ${strengthClass(stock.cntr_str)}">${formatStrength(stock.cntr_str)}</td><td class="align-right num-cell ${getPriceClass(stock.prm_netprps_amt)}">${formatProgramNetBuy(stock.prm_netprps_amt)}</td>
+                <td class="align-right num-cell">${stock.concentration_rate != null && Number.isFinite(Number(stock.concentration_rate)) ? `${Number(stock.concentration_rate)}%` : '-'}</td>
+                <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td><td class="align-right num-cell">${formatMarketCap(stock.mkt_cap)}</td>
             </tr>
         `;
     }).join('');
+}
+
+/** 관심종목 카드 제목 옆 요약: "3/12" = 그룹 12종목 중 3종목 통과. 일봉을 아직 못 받은 종목이 있으면 끝에 …(자세한 내용은 마우스를 올리면 나온다). */
+function showWatchlistStatus(meta) {
+    const label = document.getElementById('watchlistScreenStatus');
+    if (!label) return;
+    if (!meta) { label.textContent = ''; label.title = ''; return; }
+    label.textContent = `(${meta.matched}/${meta.group_count}${meta.history_pending > 0 ? '…' : ''})`;
+    label.title = `그룹 ${meta.group_count}종목 중 ${meta.matched}종목이 조건을 만족합니다.` + (meta.history_pending > 0 ? ` 일봉을 아직 받지 못한 ${meta.history_pending}종목은 다음 갱신에 판정합니다.` : '')
+        + (meta.no_live > 0 ? ` 오늘 시세를 받지 못한 ${meta.no_live}종목은 판정하지 못했습니다.` : '');
 }
 
 /**
@@ -1482,7 +1515,9 @@ async function loadWatchlistRank() {
 
     try {
         const etfAtRequest = rankEtfQuery();
-        const response = await fetch(`/api/watchlist_rank?grp_id=${encodeURIComponent(grpId)}${etfAtRequest}`);
+        const daysAtRequest = watchlistHighDays();
+        const request = ++watchlistRankRequest;
+        const response = await fetch(`/api/watchlist_rank?grp_id=${encodeURIComponent(grpId)}&high_days=${daysAtRequest}${etfAtRequest}`);
         
         if (!response.ok) {
             let errorMsg = `HTTP ${response.status}`;
@@ -1491,7 +1526,7 @@ async function loadWatchlistRank() {
                 if (errJson.error) errorMsg = errJson.error;
             } catch (e) {}
             if (document.querySelector('.tab-content.active')?.id === PERM_TAB_ID) {
-                tbody.innerHTML = `<tr><td colspan="5" class="align-center error" style="padding: 2rem; color: #e74c3c;">조회 실패: ${errorMsg}</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="10" class="align-center error" style="padding: 2rem; color: #e74c3c;">조회 실패: ${errorMsg}</td></tr>`;
             } else {
                 console.warn('[Rank] 관심종목 백그라운드 갱신 실패 (UI 억제됨):', errorMsg);
             }
@@ -1499,17 +1534,19 @@ async function loadWatchlistRank() {
         }
 
         const result = await response.json();
-        // 'ETF 포함'을 바꾸기 전에 보낸 늦은 응답은 버린다.
-        if (etfAtRequest !== rankEtfQuery()) return;
+        // 'ETF 포함' · 기간 · 그룹을 바꾸기 전에 보낸 늦은 응답은 버린다.
+        if (etfAtRequest !== rankEtfQuery() || daysAtRequest !== watchlistHighDays() || request !== watchlistRankRequest) return;
 
         if (result.success) {
             const items = result.items || [];
             console.log(`[Watchlist] Items loaded: ${items.length}`);
+            lastWatchlistItems = items;
             renderWatchlistTable(items);
+            showWatchlistStatus(result.meta);
         } else {
             if (document.querySelector('.tab-content.active')?.id === PERM_TAB_ID) {
                 console.error("[Watchlist] API Error:", result.error);
-                tbody.innerHTML = `<tr><td colspan="5" class="align-center error" style="padding: 2rem; color: #e74c3c;">조회 실패: ${result.error || '통신 오류'}</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="10" class="align-center error" style="padding: 2rem; color: #e74c3c;">조회 실패: ${result.error || '통신 오류'}</td></tr>`;
             } else {
                 console.warn('[Rank] 관심종목 백그라운드 갱신 실패 (UI 억제됨):', result.error || '통신 오류');
             }
@@ -1517,7 +1554,7 @@ async function loadWatchlistRank() {
     } catch (e) {
         if (document.querySelector('.tab-content.active')?.id === PERM_TAB_ID) {
             console.error("[Watchlist] Fetch Fail:", e);
-            tbody.innerHTML = `<tr><td colspan="5" class="align-center error" style="padding: 2rem; color: #e74c3c;">통신 오류: ${e.message}</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="10" class="align-center error" style="padding: 2rem; color: #e74c3c;">통신 오류: ${e.message}</td></tr>`;
         } else {
             console.warn('[Rank] 관심종목 백그라운드 갱신 실패 (UI 억제됨):', e.message);
         }
@@ -1749,6 +1786,91 @@ if (watchlistGroupSelect) {
         const val = e.target.value;
         if (watchlistGroupNameInput) watchlistGroupNameInput.value = val;
         localStorage.setItem('watchlist_selected_group', val);
+        saveAppData();
+        loadWatchlistRank();
+    });
+}
+
+// 순위 칸을 누르면 그 종목의 표시(★) · 삭제(숨김) · 순서 이동 메뉴가 열린다. 행을 눌러 차트를 고르는 동작보다 먼저 처리한다.
+{
+    let menu = null;
+    const closeMenu = () => { if (menu) { menu.remove(); menu = null; } };
+    const saveCustom = () => { updateWatchlistRestoreButton(); renderWatchlistTable(lastWatchlistItems); saveAppData(); };
+    const move = (code, delta) => {
+        const codes = [...document.querySelectorAll('#watchlistBody .watchlist-rank-cell')].map(cell => cell.dataset.code);
+        const from = codes.indexOf(code), to = from + delta;
+        if (from < 0 || to < 0 || to >= codes.length) return;
+        [codes[from], codes[to]] = [codes[to], codes[from]];
+        watchlistCustom.order = codes;
+    };
+    watchlistBody?.addEventListener('click', event => {
+        const cell = event.target.closest?.('.watchlist-rank-cell');
+        if (!cell) return;
+        event.stopPropagation();
+        const code = cell.dataset.code;
+        const same = menu && menu.dataset.code === code;
+        closeMenu();
+        if (same) return;
+        menu = document.createElement('div');
+        menu.className = 'theme-popover'; menu.dataset.code = code; menu.setAttribute('role', 'menu');
+        const title = document.createElement('strong'); title.textContent = decodeURIComponent(cell.dataset.name || code); menu.append(title);
+        const marked = watchlistCustom.marked.includes(code);
+        const rows = [
+            [marked ? '★ 표시 해제' : '★ 표시', () => { watchlistCustom.marked = marked ? watchlistCustom.marked.filter(item => item !== code) : [...watchlistCustom.marked, code]; }],
+            ['▲ 위로', () => move(code, -1)], ['▼ 아래로', () => move(code, 1)],
+            ['삭제(숨김)', () => { watchlistCustom.hidden = [...new Set([...watchlistCustom.hidden, code])]; watchlistCustom.marked = watchlistCustom.marked.filter(item => item !== code); watchlistCustom.order = watchlistCustom.order.filter(item => item !== code); }]
+        ];
+        for (const [label, action] of rows) {
+            const line = document.createElement('div'); line.className = 'theme-option';
+            const button = document.createElement('button'); button.type = 'button'; button.className = 'theme-choose'; button.textContent = label;
+            button.addEventListener('click', () => { closeMenu(); const before = JSON.stringify(watchlistCustom); action(); if (JSON.stringify(watchlistCustom) !== before) saveCustom(); });
+            line.append(button); menu.append(line);
+        }
+        document.body.append(menu);
+        const rect = cell.getBoundingClientRect(), width = menu.offsetWidth, height = menu.offsetHeight;
+        menu.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - width - 4)) + 'px';
+        menu.style.top = Math.max(4, rect.bottom + height + 4 > window.innerHeight ? rect.top - height - 2 : rect.bottom + 2) + 'px';
+    });
+    document.addEventListener('click', event => { if (menu && !menu.contains(event.target) && !event.target.closest?.('.watchlist-rank-cell')) closeMenu(); });
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMenu(); });
+    // 끌어서 순서 바꾸기: 끌던 행을 놓은 행의 위(위쪽 절반) 또는 아래(아래쪽 절반)에 끼워 넣는다.
+    {
+        let dragging = null;
+        const clear = () => watchlistBody?.querySelectorAll('.watchlist-drop-before, .watchlist-drop-after, .watchlist-dragging').forEach(row => row.classList.remove('watchlist-drop-before', 'watchlist-drop-after', 'watchlist-dragging'));
+        const side = (row, event) => { const rect = row.getBoundingClientRect(); return event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'; };
+        watchlistBody?.addEventListener('dragstart', event => {
+            const row = event.target.closest?.('tr[data-watch-code]');
+            if (!row) return;
+            closeMenu(); dragging = row.dataset.watchCode;
+            event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', dragging);
+            row.classList.add('watchlist-dragging');
+        });
+        watchlistBody?.addEventListener('dragover', event => {
+            const row = event.target.closest?.('tr[data-watch-code]');
+            if (!dragging || !row) return;
+            event.preventDefault();
+            watchlistBody.querySelectorAll('.watchlist-drop-before, .watchlist-drop-after').forEach(item => item.classList.remove('watchlist-drop-before', 'watchlist-drop-after'));
+            if (row.dataset.watchCode !== dragging) row.classList.add('watchlist-drop-' + side(row, event));
+        });
+        watchlistBody?.addEventListener('drop', event => {
+            const row = event.target.closest?.('tr[data-watch-code]');
+            if (!dragging || !row) return;
+            event.preventDefault();
+            const target = row.dataset.watchCode, place = side(row, event), moved = dragging;
+            dragging = null; clear();
+            if (target === moved) return;
+            const codes = [...watchlistBody.querySelectorAll('tr[data-watch-code]')].map(item => item.dataset.watchCode).filter(code => code !== moved);
+            codes.splice(codes.indexOf(target) + (place === 'after' ? 1 : 0), 0, moved);
+            watchlistCustom.order = codes;
+            saveCustom();
+        });
+        watchlistBody?.addEventListener('dragend', () => { dragging = null; clear(); });
+    }
+    document.getElementById('watchlistRestoreHidden')?.addEventListener('click', () => { watchlistCustom.hidden = []; saveCustom(); });
+}
+
+if (watchlistHighDaysSelect) {
+    watchlistHighDaysSelect.addEventListener('change', () => {
         saveAppData();
         loadWatchlistRank();
     });
@@ -2034,6 +2156,8 @@ function getSerializedState(sourceData = null) {
         rankQueryTp: rankQueryValue(),
         rankSources: { market: mrktTpSelect?.value || '000', exchange: stexTpSelect?.value || '3', etf: !!rankEtfBox?.checked },
         watchlistGroupId: watchlistGroupId,
+        watchlistHighDays: Number(watchlistHighDays()),
+        watchlistCustom: { hidden: [...watchlistCustom.hidden], marked: [...watchlistCustom.marked], order: [...watchlistCustom.order] },
         tabSidebar: { ...tabSidebarState },
         rankChartDisplay: window.getConcentrationDisplaySettings?.() || { debugOpen: false, candleOpen: false, mode: 'day', interval: 1 },
         memoHtml: memoHtml,
@@ -2217,6 +2341,8 @@ function applyData(data) {
 
         applyMemoState(data);
 
+        applyWatchlistHighDays(data.watchlistHighDays);
+        applyWatchlistCustom(data.watchlistCustom, false);
         // Restore Watchlist Group ID
         if (data.watchlistGroupId) {
             localStorage.setItem('watchlist_selected_group', data.watchlistGroupId);
@@ -5981,7 +6107,9 @@ function applyFullStateBackup(data) {
     const backupHasMemo = Object.prototype.hasOwnProperty.call(data, 'memoHtml') || Object.prototype.hasOwnProperty.call(data, 'memoDelta');
     if (backupHasMemo) applyMemoState(data);
 
-    // 5.1 관심종목 그룹 복구
+    // 5.1 관심종목 그룹 · 신고가 기간 복구
+    applyWatchlistHighDays(data.watchlistHighDays);
+    applyWatchlistCustom(data.watchlistCustom, false);
     if (data.watchlistGroupId) {
         localStorage.setItem('watchlist_selected_group', data.watchlistGroupId);
         const input = document.getElementById('watchlistGroupNameInput');

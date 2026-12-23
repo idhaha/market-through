@@ -54,18 +54,31 @@ test('독립창의 서버 갱신 행도 같은 칸', () => {
     assert.deepEqual(cells(rows), expected('0.0%', amounts).map(row => row.map((value, i) => i === 4 ? value.replace('+', '') : value)));
 });
 
-test('대주가능 종목 · 관심종목 표의 등락률도 소수 1자리', () => {
+test('대주가능 종목 표의 등락률도 소수 1자리', () => {
     const source = read('app.js');
     const part = (from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from) + from.length));
-    const bodies = { efriendTableBody: { innerHTML: '' }, watchlistBody: { innerHTML: '' } };
+    const bodies = { efriendTableBody: { innerHTML: '' } };
     const context = vm.createContext({ console: { log() {} }, efriendShowZero: null, lastEfriendStocks: [], window: { rankChartRowAttributes: () => '' },
         document: { getElementById: id => bodies[id] || null } });
-    vm.runInContext(part('function formatNumber(', '/**\n * 테이블 렌더링') + part('function renderEfriendTable(', '/**\n * Transaction Rank')
-        + part('function renderWatchlistTable(', '\n}\n') + '\n}\n', context);
+    vm.runInContext(part('function formatNumber(', '/**\n * 테이블 렌더링') + part('function renderEfriendTable(', '/**\n * Transaction Rank'), context);
     context.renderEfriendTable([{ pdno: '000001', prdt_name: '대주', prdy_ctrt: '29.98' }]);
-    context.renderWatchlistTable([{ stk_cd: '000002', stk_nm: '관심', flu_rt: '-6.96' }]);
     assert.equal(cells(bodies.efriendTableBody.innerHTML)[0][4], '+30.0%');
-    assert.equal(cells(bodies.watchlistBody.innerHTML)[0][3], '-7.0%');
+});
+
+// 관심종목 표(2026-12-23): 거래대금 상위 표와 같은 10칸(순위 · 시장 · 테마 · 종목명 · 등락률 · 체결강도 · 프로그램 · 쏠림율 · 거래대금 · 시가총액)
+test('관심종목 표: 머리글과 칸이 거래대금 상위 표와 같다', () => {
+    const html = read('index.html');
+    const table = html.slice(html.indexOf('<table id="watchlistTable">'));
+    assert.deepEqual([...table.slice(0, table.indexOf('</thead>')).matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map(m => m[1].replace(/<br>/g, '')), HEAD);
+    const source = read('app.js');
+    const part = (from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from) + from.length));
+    const bodies = { watchlistBody: { innerHTML: '' } };
+    const context = vm.createContext({ console: { log() {} }, window: { rankChartRowAttributes: () => '' }, document: { getElementById: id => bodies[id] || null } });
+    vm.runInContext(part('function formatNumber(', '/**\n * 테이블 렌더링') + part('function renderWatchlistTable(', '/** 관심종목 카드 제목 옆 요약'), context);
+    context.renderWatchlistTable(items);
+    assert.deepEqual(cells(bodies.watchlistBody.innerHTML), expected('0.0%', ['13,585,997', '1,200,500', '820,000', '100']));
+    context.renderWatchlistTable([]);
+    assert.match(bodies.watchlistBody.innerHTML, /colspan="10"/);
 });
 
 // 체결강도 100 이상(표시값 기준)은 붉은 글자(price-up)

@@ -3,7 +3,7 @@
 (() => {
     'use strict';
     const independent = document.body?.classList.contains('rank-independent');
-    const TABLES = '#transactionTable, #stockTable, #efriendStockTable';
+    const TABLES = '#transactionTable, #stockTable, #efriendStockTable, #watchlistTable';
     const FRESH_MS = 120000;
     const local = new Map(); // 종목코드 → { text, at } 이 화면에서 방금 고친 값(서버의 미리 받아 둔 옛 응답보다 우선)
     const list = text => [...new Set(String(text || '').split(/[,，]/).map(part => part.trim().replace(/\s+/g, ' ')).filter(Boolean))];

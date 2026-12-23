@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const rankEtf = require('../../rank-etf');
+const { createKiwoomQuotes } = require('../../kiwoom-quotes');
 const source = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf8').replace(/\r\n/g, '\n');
 const quiet = { log() {}, warn() {}, error() {} };
 
@@ -16,11 +17,12 @@ test('거래대금 상위: 시장구분을 모두 아는 두 번째 조회는 �
         // 체결강도 일괄 조회(ka10095): 표의 종목만, 고른 거래소의 코드로 한 번.
         : headers['api-id'] === 'ka10095' ? (batches.push(body.stk_cd.split('|')), { data: { atn_stk_infr: batches.at(-1).map(code => ({ stk_cd: code, cntr_str: '123.45', mac: '5000' })) } })
         : (basics++, { data: { return_code: 0, marketCode: Number(body.stk_cd) % 2 ? '8' : '0' } }) };
-    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'viMonitorService', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'multiTracking', 'programNetBuy', 'stockThemes',
+    const capSamples = [];
+    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'viMonitorService', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'multiTracking', 'programNetBuy', 'stockThemes', 'logMarketCapSample', 'kiwoomQuotes',
         code + '\nreturn transactionRankHandler;')({ env: { KIWOOM_APPKEY: 'k', KIWOOM_SECRETKEY: 's' } }, async () => 't', axios, () => {}, {},
         () => 'K', async list => ({ items: list }), { checkSamsungAmount: async () => {} }, () => {}, rankEtf, quiet, { setRank() {} },
         { read: async (codes, token, suffix) => { programCalls.push(suffix); return new Map(codes.map(code => [code, 4321])); } },
-        { attach: items => items });
+        { attach: items => items }, row => { capSamples.push(row.mac); }, createKiwoomQuotes({ http: axios, ttlMs: 0 }));
     let last; const run = async (query = {}) => { let out; const started = Date.now(); await handler({ query: { etf: '1', ...query } }, { status() { return this; }, json: v => { out = v; } }); last = out.items; return [out.items.length, Date.now() - started]; };
     await run();
     const asked = basics, [count, ms] = await run();
@@ -30,6 +32,7 @@ test('거래대금 상위: 시장구분을 모두 아는 두 번째 조회는 �
         await run({ stex_tp });
         assert.ok(batches.at(-1).every(code => code === code.slice(0, 6) + suffix), `stex_tp ${stex_tp}`);
         assert.ok(last.every(item => item.cntr_str === '123.45'));
+        assert.ok(capSamples.length > 0 && capSamples.every(value => value === '5000'), '시가총액 표본 기록 함수가 ka10095 행마다 불린다');
         assert.ok(last.every(item => item.mkt_cap === '5000'), '시가총액(mac)이 같은 ka10095 응답에서 붙는다');
         assert.ok(last.every(item => item.prm_netprps_amt === 4321) && programCalls.at(-1) === suffix, '프로그램 순매수도 같은 거래소 꼬리로 받는다');
     }
@@ -47,8 +50,8 @@ async function enrich(batchRows) {
     } };
     const marketCache = Object.fromEntries(stocks.map(s => [s.stk_cd, { type: 'K', code: '0' }]));
     const started = Date.now();
-    const result = await new Function('stocks', 'axios', 'accessToken', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'rankEtf', 'includeEtf', 'console',
-        `return (async () => {\n${code}\nreturn enrichedStocks; })();`)(stocks, axios, 't', () => {}, marketCache, () => 'K', rankEtf, false, quiet);
+    const result = await new Function('stocks', 'axios', 'accessToken', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'rankEtf', 'includeEtf', 'console', 'logMarketCapSample', 'kiwoomQuotes',
+        `return (async () => {\n${code}\nreturn enrichedStocks; })();`)(stocks, axios, 't', () => {}, marketCache, () => 'K', rankEtf, false, quiet, () => {}, createKiwoomQuotes({ http: axios, ttlMs: 0 }));
     return { result, calls, ms: Date.now() - started };
 }
 

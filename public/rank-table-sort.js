@@ -5,7 +5,7 @@
     // The app rewrites a tbody on every refresh, so the chosen sort is applied again to the new rows.
     const ARROWS = '<svg viewBox="0 0 10 14"><path class="v" d="M5 2V12"/><path class="u" d="M3.2 3.6L5 1.6L6.8 3.6"/><path class="d" d="M3.2 10.4L5 12.4L6.8 10.4"/></svg>';
     const DOT = '<svg viewBox="0 0 10 14"><circle cx="5" cy="7" r="1.2"/></svg>';
-    const tableIds = ['transactionTable', 'stockTable', 'efriendStockTable'];
+    const tableIds = ['transactionTable', 'stockTable', 'efriendStockTable', 'watchlistTable'];
     // Numbers such as "+2.35%", "-1.20%", "1,234" and "38%" sort as numbers; '-' and empty cells go last.
     function cellValue(row, index) {
         const cell = row.cells[index], text = (cell?.dataset.sortValue ?? cell?.textContent ?? '').trim();

@@ -304,7 +304,7 @@ body {
 }
 
 #tab_rank .grid-container {
-    grid-template-columns: repeat(3, minmax(0, 1fr)); /* 카드 가로 크기는 아래 차트 3열과 같게(2026-12-22). 대주가능을 맨 아래로 옮기며(2026-12-23) 위 줄 · 맨 아래 줄 모두 2장만 놓이고 오른쪽 한 칸은 비는다 */
+    grid-template-columns: repeat(3, minmax(0, 1fr)); /* 카드 가로 크기는 아래 차트 3열과 같게(2026-12-22). 위 줄은 거래대금 상위 · 실시간 조회 순위 · 관심종목 3장(2026-12-23), 맨 아래 줄은 대주가능 1장이 왼쪽에 놓인다 */
 }
 
 .panel {
@@ -702,78 +702,78 @@ input:checked+.slider:before {
     width: 23%;
 }
 
-:is(#transactionTable, #stockTable) {
+:is(#transactionTable, #stockTable, #watchlistTable) {
     width: 100%;
     table-layout: fixed;
 }
 
-:is(#transactionTable, #stockTable) thead th:nth-child(1),
-:is(#transactionTable, #stockTable) tbody td:nth-child(1) {
+:is(#transactionTable, #stockTable, #watchlistTable) thead th:nth-child(1),
+:is(#transactionTable, #stockTable, #watchlistTable) tbody td:nth-child(1) {
     width: 4%;
     white-space: nowrap;
 }
 
-:is(#transactionTable, #stockTable) thead th:nth-child(2),
-:is(#transactionTable, #stockTable) tbody td:nth-child(2) {
+:is(#transactionTable, #stockTable, #watchlistTable) thead th:nth-child(2),
+:is(#transactionTable, #stockTable, #watchlistTable) tbody td:nth-child(2) {
     width: 4%;
     white-space: nowrap;
 }
 
-:is(#transactionTable, #stockTable) thead th:nth-child(3),
-:is(#transactionTable, #stockTable) tbody td:nth-child(3) {
+:is(#transactionTable, #stockTable, #watchlistTable) thead th:nth-child(3),
+:is(#transactionTable, #stockTable, #watchlistTable) tbody td:nth-child(3) {
     width: 10%;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-:is(#transactionTable, #stockTable) thead th:nth-child(4),
-:is(#transactionTable, #stockTable) tbody td:nth-child(4) {
+:is(#transactionTable, #stockTable, #watchlistTable) thead th:nth-child(4),
+:is(#transactionTable, #stockTable, #watchlistTable) tbody td:nth-child(4) {
     width: 14%;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-:is(#transactionTable, #stockTable) thead th:nth-child(5),
-:is(#transactionTable, #stockTable) tbody td:nth-child(5) {
+:is(#transactionTable, #stockTable, #watchlistTable) thead th:nth-child(5),
+:is(#transactionTable, #stockTable, #watchlistTable) tbody td:nth-child(5) {
     width: 8%;
     white-space: nowrap;
 }
 
-:is(#transactionTable, #stockTable) thead th:nth-child(6),
-:is(#transactionTable, #stockTable) tbody td:nth-child(6) {
+:is(#transactionTable, #stockTable, #watchlistTable) thead th:nth-child(6),
+:is(#transactionTable, #stockTable, #watchlistTable) tbody td:nth-child(6) {
     width: 7%;
     white-space: nowrap;
 }
 
-:is(#transactionTable, #stockTable) thead th:nth-child(7),
-:is(#transactionTable, #stockTable) tbody td:nth-child(7) {
+:is(#transactionTable, #stockTable, #watchlistTable) thead th:nth-child(7),
+:is(#transactionTable, #stockTable, #watchlistTable) tbody td:nth-child(7) {
     width: 11%;
     white-space: nowrap;
 }
 
-:is(#transactionTable, #stockTable) thead th:nth-child(8),
-:is(#transactionTable, #stockTable) tbody td:nth-child(8) {
+:is(#transactionTable, #stockTable, #watchlistTable) thead th:nth-child(8),
+:is(#transactionTable, #stockTable, #watchlistTable) tbody td:nth-child(8) {
     width: 8%;
     white-space: nowrap;
 }
 
-:is(#transactionTable, #stockTable) thead th:nth-child(9),
-:is(#transactionTable, #stockTable) tbody td:nth-child(9) {
+:is(#transactionTable, #stockTable, #watchlistTable) thead th:nth-child(9),
+:is(#transactionTable, #stockTable, #watchlistTable) tbody td:nth-child(9) {
     width: 17%;
     white-space: nowrap;
 }
 
-:is(#transactionTable, #stockTable) thead th:nth-child(10),
-:is(#transactionTable, #stockTable) tbody td:nth-child(10) {
+:is(#transactionTable, #stockTable, #watchlistTable) thead th:nth-child(10),
+:is(#transactionTable, #stockTable, #watchlistTable) tbody td:nth-child(10) {
     width: 17%;
     white-space: nowrap;
 }
 
 /* 순위표의 칸이 많아 '(백만)'은 줄을 바꿔 두 줄 머리글로 둔다(2026-12-22). 두 줄이어도 머리글 높이 38px 안에 든다. */
-:is(#transactionTable, #stockTable, #efriendStockTable) thead th { line-height: 1.05; padding-top: 2px; padding-bottom: 2px; }
-:is(#transactionTable, #stockTable) thead th .rank-sort-button { line-height: 1.05; text-align: right; }
+:is(#transactionTable, #stockTable, #efriendStockTable, #watchlistTable) thead th { line-height: 1.05; padding-top: 2px; padding-bottom: 2px; }
+:is(#transactionTable, #stockTable, #watchlistTable) thead th .rank-sort-button { line-height: 1.05; text-align: right; }
 
 /* 테마 칸(2026-12-22): 대표 테마만 말줄임으로 보이고, 누르면 고르는 창이 열린다. */
 .theme-cell { cursor: pointer; white-space: nowrap; text-align: center; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary, inherit); }
@@ -790,7 +790,7 @@ input:checked+.slider:before {
 .theme-popover .theme-input { width: 100%; box-sizing: border-box; padding: 5px 7px; border: 1px solid var(--border-color, #cbd5e1); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
 
 /* 10열이라 좁은 창에서도 값이 잘리지 않게 두 순위표만 좌우 여백을 줄인다(2026-12-22). */
-:is(#transactionTable, #stockTable, #efriendStockTable) :is(th, td):nth-child(n) {
+:is(#transactionTable, #stockTable, #efriendStockTable, #watchlistTable) :is(th, td):nth-child(n) {
     padding-left: 0.25rem;
     padding-right: 0.25rem;
 }
@@ -3311,13 +3311,13 @@ body { height:100dvh; min-height:0; overflow:hidden; display:flex; flex-directio
 .rank-query-panel .rank-query-info-button { position:static; flex:none; cursor:help; }
 .rank-query-panel .rank-query-guide { z-index:30; text-align:left; }
 /* Trading tab table sorting (rank-table-sort.js): same arrows and dot as the VI window. */
-:is(#transactionTable, #stockTable, #efriendStockTable) th .rank-sort-button { display:inline-flex; align-items:center; gap:3px; border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; padding:0; }
-:is(#transactionTable, #stockTable, #efriendStockTable) th .rank-sort-button:hover { color:var(--text-primary); text-decoration:underline; }
-:is(#transactionTable, #stockTable, #efriendStockTable) th .rank-sort-button:focus-visible { outline:2px solid #2563eb; outline-offset:2px; }
-:is(#transactionTable, #stockTable, #efriendStockTable) th .sort-icon { display:inline-flex; font-style:normal; }
-:is(#transactionTable, #stockTable, #efriendStockTable) th .sort-icon svg { width:8px; height:12px; fill:none; stroke:var(--text-muted); stroke-width:1.3; stroke-linecap:round; stroke-linejoin:round; }
-:is(#transactionTable, #stockTable, #efriendStockTable) th .sort-icon circle { fill:var(--text-muted); stroke:none; }
-:is(#transactionTable, #stockTable, #efriendStockTable) th[aria-sort="ascending"] .sort-icon .u, :is(#transactionTable, #stockTable, #efriendStockTable) th[aria-sort="descending"] .sort-icon .d { stroke:var(--text-primary); stroke-width:1.6; }
+:is(#transactionTable, #stockTable, #efriendStockTable, #watchlistTable) th .rank-sort-button { display:inline-flex; align-items:center; gap:3px; border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; padding:0; }
+:is(#transactionTable, #stockTable, #efriendStockTable, #watchlistTable) th .rank-sort-button:hover { color:var(--text-primary); text-decoration:underline; }
+:is(#transactionTable, #stockTable, #efriendStockTable, #watchlistTable) th .rank-sort-button:focus-visible { outline:2px solid #2563eb; outline-offset:2px; }
+:is(#transactionTable, #stockTable, #efriendStockTable, #watchlistTable) th .sort-icon { display:inline-flex; font-style:normal; }
+:is(#transactionTable, #stockTable, #efriendStockTable, #watchlistTable) th .sort-icon svg { width:8px; height:12px; fill:none; stroke:var(--text-muted); stroke-width:1.3; stroke-linecap:round; stroke-linejoin:round; }
+:is(#transactionTable, #stockTable, #efriendStockTable, #watchlistTable) th .sort-icon circle { fill:var(--text-muted); stroke:none; }
+:is(#transactionTable, #stockTable, #efriendStockTable, #watchlistTable) th[aria-sort="ascending"] .sort-icon .u, :is(#transactionTable, #stockTable, #efriendStockTable, #watchlistTable) th[aria-sort="descending"] .sort-icon .d { stroke:var(--text-primary); stroke-width:1.6; }
 /* i guides of the 거래대금 상위 and 대주가능 tables: same placement and look as the 실시간 조회 순위 i. */
 #tab_rank .grid-container > .panel:has(.rank-table-info-button) { position:relative; }
 #tab_rank .grid-container > .panel .panel-controls:has(.rank-table-info-button) { display:flex; align-items:center; gap:8px; }
@@ -3443,3 +3443,15 @@ td, th { font-variant-numeric: tabular-nums; }
 .col-resize-handle:hover { background:rgba(59,130,246,.35); }
 body.col-resizing { cursor:col-resize; user-select:none; }
 .theme-head, .theme-head .rank-sort-button { text-align: center !important; justify-content: center; }
+
+/* 관심종목 카드(2026-12-23): 제목 옆 요약은 짧게, 그룹 목록이 길어도 머리글 한 줄에 들어가게 한다. */
+#watchlistRankPanel .panel-header h2 small { font-size: 12px; font-weight: 500; color: var(--text-muted); white-space: nowrap; cursor: help; }
+#watchlistRankPanel #watchlistGroupSelect { max-width: 112px; }
+#watchlistBody .watchlist-rank-cell { cursor: pointer; }
+#watchlistBody tr.watchlist-marked { background: rgba(250, 204, 21, 0.16); }
+#watchlistBody tr.watchlist-marked .watchlist-rank-cell { color: #ca8a04; font-weight: 700; }
+#watchlistRestoreHidden[hidden] { display: none; }
+#watchlistBody tr[draggable="true"] { cursor: grab; }
+#watchlistBody tr.watchlist-dragging { opacity: .4; }
+#watchlistBody tr.watchlist-drop-before { box-shadow: 0 -2px 0 #2563eb inset; }
+#watchlistBody tr.watchlist-drop-after { box-shadow: 0 2px 0 #2563eb inset; }

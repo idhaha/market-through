@@ -1,8 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const {chromium}=require('playwright');
 // Trading tab tables sort like the VI window (desc → asc → original), keep the sort when the app re-renders,
-// and the watchlist card sits visible at the bottom of the trading tab.
-test('trading tables sort every column but 순위, keep the sort across refreshes, and the watchlist card is at the bottom',async()=>{
+// and the watchlist card sits in the top row, right of the 실시간 조회 순위 card (2026-12-23).
+test('trading tables sort every column but 순위, keep the sort across refreshes, and the watchlist card is right of the 실시간 조회 순위 card',async()=>{
  const browser=await chromium.launch({headless:true,channel:'msedge'});
  try{
   const page=await browser.newPage({viewport:{width:1800,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -35,12 +35,11 @@ test('trading tables sort every column but 순위, keep the sort across refreshe
   // A message row (colspan) is left alone.
   await page.evaluate(()=>{document.getElementById('transactionTable').tBodies[0].innerHTML='<tr><td colspan="10">데이터가 없습니다.</td></tr>';});
   assert.equal(await page.locator('#transactionTable tbody tr').count(),1);
-  for(const id of ['stockTable','efriendStockTable'])assert.ok(await page.locator(`#${id} thead .rank-sort-button`).count()>=4,id);
-  assert.equal(await page.locator('#watchlistTable thead .rank-sort-button').count(),0,'Only the three tables');
-  // Watchlist card: visible, after the chart row, inside the trading tab.
-  const card=await page.evaluate(()=>{const p=document.getElementById('watchlistRankPanel'),charts=document.querySelector('#tab_rank .rank-chart-row');
-   return {visible:getComputedStyle(p).display!=='none'&&p.getBoundingClientRect().height>0,after:!!(charts.compareDocumentPosition(p)&Node.DOCUMENT_POSITION_FOLLOWING),inTab:!!p.closest('#tab_rank'),below:p.getBoundingClientRect().top>=charts.getBoundingClientRect().bottom};});
-  assert.deepEqual(card,{visible:true,after:true,inTab:true,below:true});
+  for(const id of ['stockTable','efriendStockTable','watchlistTable'])assert.ok(await page.locator(`#${id} thead .rank-sort-button`).count()>=4,id);
+  // Watchlist card: visible, in the top grid row, to the right of the 실시간 조회 순위 card and as wide as it.
+  const card=await page.evaluate(()=>{const p=document.getElementById('watchlistRankPanel'),q=document.getElementById('stockTable').closest('.panel'),charts=document.querySelector('#tab_rank .rank-chart-row'),a=p.getBoundingClientRect(),b=q.getBoundingClientRect();
+   return {visible:getComputedStyle(p).display!=='none'&&a.height>0,inTab:!!p.closest('#tab_rank'),sameRow:Math.abs(a.top-b.top)<2,rightOf:a.left>=b.right,sameWidth:Math.abs(a.width-b.width)<2,aboveCharts:a.bottom<=charts.getBoundingClientRect().top};});
+  assert.deepEqual(card,{visible:true,inTab:true,sameRow:true,rightOf:true,sameWidth:true,aboveCharts:true});
   assert.deepEqual(errors,[]);
  }finally{await browser.close();}
 });

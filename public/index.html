@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=20261223_w33">
+    <link rel="stylesheet" href="style.css?v=20261223_wl5">
     <script src="background-presence.js?v=20261101_1" defer></script>
     <script src="browser-live-check.js?v=20261121_adr_removed" defer></script>
     <script src="background-settings.js?v=20261101_presence" defer></script>
@@ -30,9 +30,9 @@
     <script src="rank-volatility-chart.js?v=20261202_prime" defer></script>
     <script src="rank-strength-chart.js?v=20261208_etf" defer></script>
     <script src="rank-table-fold.js?v=20261102_mid_arrow" defer></script>
-    <script src="rank-table-sort.js?v=20261222_theme2" defer></script>
-    <script src="stock-theme.js?v=20261222_theme" defer></script>
-    <script src="table-col-resize.js?v=20261223_w" defer></script>
+    <script src="rank-table-sort.js?v=20261223_wl1" defer></script>
+    <script src="stock-theme.js?v=20261223_wl1" defer></script>
+    <script src="table-col-resize.js?v=20261223_wl1" defer></script>
     <script src="auth-session-status.js?v=20261024_v1" defer></script>
     <script src="server-storage.js?v=20261108_used_percent" defer></script>
     <script src="rank-supply-chart.js?v=20261212_theme2" defer></script>
@@ -41,14 +41,14 @@
     <script src="market-alert-data.js?v=20261221_expiry" defer></script>
     <script src="market-alert-window.js?v=20261221_expiry" defer></script><script src="market-alerts.js?v=20261221_expiry" defer></script>
     <script src="quick-note.js?v=20261117_note_usage" defer></script>
-    <script src="data-collection-info.js?v=20261223_cap" defer></script>
+    <script src="data-collection-info.js?v=20261223_wl1" defer></script>
     <script src="vi-monitor-launch.js?v=20261120_launch" defer></script>
     <script src="short-stoploss-launch.js?v=20261129_order" defer></script>
     <script src="multi-tracking-launch.js?v=20261208_2" defer></script>
     <script src="us-links.js?v=20261018_v13" defer></script>
     <script src="memo-image-resize.js?v=20261117_copy" defer></script>
     <script src="economy-signals.js?v=20261129_economy15" defer></script>
-    <script src="app.js?v=20261223_cap" defer></script>
+    <script src="app.js?v=20261223_wl5" defer></script>
     <script src="tab-scroll-layout.js?v=20261018_v26" defer></script>
     <!-- Quill Editor -->
     <link href="https://cdn.quilljs.com/1.3.6/quill.snow.css" rel="stylesheet">
@@ -317,6 +317,68 @@
                             </div>
                         </div>
                     </div>
+
+                    <!-- 관심종목 카드(2026-12-23): 실시간 조회 순위 오른쪽. 고른 관심그룹 종목 중 5 · 10 · 20일선 정배열이고 최근 N일 신고가인 종목만. 조회는 화면 새로고침 때만(백그라운드 갱신 없음). -->
+                    <div class="panel" id="watchlistRankPanel">
+                        <div class="panel-header">
+                            <h2>전고 돌파 <small id="watchlistScreenStatus" role="status"></small></h2>
+                            <div class="panel-controls">
+                                <button type="button" id="watchlistRestoreHidden" class="interval-select" hidden title="숨긴 종목을 모두 다시 보입니다" style="cursor:pointer">숨김 0</button>
+                                <select id="watchlistHighDays" class="interval-select" aria-label="신고가 기준 기간" title="오늘 고가가 직전 N거래일 최고가를 넘은 종목만 보여 줍니다">
+                                    <option value="5">5일</option>
+                                    <option value="10" selected>10일</option>
+                                    <option value="20">20일</option>
+                                    <option value="60">60일</option>
+                                    <option value="120">120일</option>
+                                    <option value="240">240일</option>
+                                </select>
+                                <select id="watchlistGroupSelect" class="interval-select" aria-label="관심종목 그룹">
+                                    <option value="074" selected>074</option>
+                                </select>
+                                <input type="text" id="watchlistGroupNameInput" class="interval-select" placeholder="그룹명/ID" style="width: 84px;" value="074">
+                                <button type="button" class="chart-info-button rank-table-info-button" aria-label="전고 돌파 안내" aria-controls="watchlistGuide" aria-expanded="false">i</button>
+                            </div>
+                        </div>
+                        <section id="watchlistGuide" class="volatility-guide supply-data-guide rank-query-guide" role="region" aria-label="전고 돌파 안내" hidden>
+                            <h3>전고 돌파 · 조건과 호출</h3>
+                            <p class="sentiment-guide-note">고른 관심그룹(키움 ka01301)의 종목 중 아래 두 조건을 모두 만족하는 종목만 보여 줍니다. 트레이딩 탭 상단의 자동갱신 주기로 다시 조회하고, 'ETF 포함' 선택도 다른 표와 같게 따릅니다.</p>
+                            <h4>조건</h4>
+                            <dl class="supply-source-list">
+                                <dt>정배열</dt><dd>5일선 &gt; 10일선 &gt; 20일선(종가 평균, 현재가 포함). 일봉이 20개 미만인 종목은 뺍니다</dd>
+                                <dt>N일 신고가</dt><dd>오늘 고가가 직전 N거래일의 최고 고가를 넘은 종목(같으면 제외). N은 오른쪽 위 목록(5 · 10 · 20 · 60 · 120 · 240일)에서 고르며 기본 10일입니다. 상장한 지 N일이 안 된 종목은 있는 기간만 비교합니다</dd>
+                                <dt>휴장일 · 장 시작 전</dt><dd>직전 거래일 봉을 오늘 봉으로 봅니다</dd>
+                            </dl>
+                            <h4>칸 · 순위</h4>
+                            <p>거래대금 상위 표와 같은 칸입니다. 순위는 전고돌파를 처음 확인한 시각 순서(먼저 돌파한 종목이 위)이고, 서버 메모리에만 기록해 조회 주기 단위로 알 수 있으며 재시작하면 처음부터 다시 기록합니다. 시가총액 · 체결강도는 조건 판정에 쓰는 ka10095와 같은 응답에서 받으며 쏠림율(ka20001) · 프로그램(ka90008) · 테마는 조건을 통과한 종목에만 붙입니다.</p>
+                            <h4>종목 관리</h4>
+                            <p>순위 칸을 누르면 그 종목을 ★ 표시하거나 삭제(숨김)하고 위아래로 옮길 수 있습니다. 숨긴 종목은 위의 '숨김 N' 단추로 다시 보입니다. 설정은 다른 설정과 함께 저장되며, 직접 옮긴 종목은 새로 돌파한 종목보다 위에 둡니다.</p>
+                            <h4>호출</h4>
+                            <p>일봉(ka10081)은 종목마다 하루 한 번만 키움에서 받아 저장하고, 같은 날 다시 조회하거나 기간(N)을 바꿔도 키움을 다시 부르지 않습니다. 오늘 봉은 이미 받는 ka10095(통합)의 현재가 · 고가로 만듭니다. 처음 받는 날에는 종목 수만큼 시간이 걸려 일부 종목은 다음 갱신에 나타날 수 있습니다.</p>
+                        </section>
+                        <div id="watchlistDataContainer">
+                            <div class="table-wrapper">
+                                <table id="watchlistTable">
+                                    <thead>
+                                        <tr>
+                                            <th>순위</th>
+                                            <th>시장</th>
+                                            <th class="theme-head">테마</th>
+                                            <th>종목명</th>
+                                            <th>등락률</th>
+                                            <th class="align-right">체결강도</th>
+                                            <th class="align-right">프로그램<br>(백만)</th>
+                                            <th class="align-right">쏠림율</th>
+                                            <th class="align-right">거래대금<br>(백만)</th>
+                                            <th class="align-right">시가총액<br>(억)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="watchlistBody">
+                                        <!-- 관심종목 데이터가 동적으로 삽입됩니다 -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
                 </div>
                 <div class="rank-chart-row">
                 <section class="panel concentration-chart-panel" id="concentrationChartPanel" aria-label="쏠림율 차트">
@@ -368,37 +430,8 @@
                     </div>
                 </section>
                 </div>
-                <!-- 관심종목 카드: 트레이딩 탭 맨 아래. 백그라운드 수집은 하지 않고 화면 새로고침 때만 조회한다. -->
+                <!-- 맨 아래 줄: 대주가능 종목 카드. 관심종목 카드는 위 줄 세 번째 칸으로 옮겼다(2026-12-23). -->
                 <div class="grid-container rank-watchlist-row">
-                    <div class="panel" id="watchlistRankPanel">
-                        <div class="panel-header">
-                            <h2>관심종목 하락률 순위</h2>
-                            <div class="panel-controls">
-                                <select id="watchlistGroupSelect" class="interval-select">
-                                    <option value="074" selected>074</option>
-                                </select>
-                                <input type="text" id="watchlistGroupNameInput" class="interval-select" placeholder="그룹명/ID" style="width: 100px;" value="074">
-                            </div>
-                        </div>
-                        <div id="watchlistDataContainer">
-                            <div class="table-wrapper">
-                                <table id="watchlistTable">
-                                    <thead>
-                                        <tr>
-                                            <th>순위</th>
-                                            <th>시장</th>
-                                            <th>종목명</th>
-                                            <th>등락률</th>
-                                            <th class="align-right">거래대금(백만)</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="watchlistBody">
-                                        <!-- 관심종목 데이터가 동적으로 삽입됩니다 -->
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
                     <div class="panel">
                         <div class="panel-header">
                             <h2>대주가능 종목 [한투] <small id="efriendStockCount"></small></h2>

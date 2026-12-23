@@ -3,7 +3,7 @@
     // 순위 표 3개(거래대금 상위 · 실시간 조회 순위 · 대주가능)의 머리글 경계를 끌어 열 너비를 바꾼다(2026-12-23).
     // 너비는 표 전체에 대한 %로 저장한다(서버 설정 파일 user_settings_autosaved.json의 tableWidths 키). 드래그하는 열과 오른쪽 열이 합을 나눠 가져 표 폭은 변하지 않는다.
     // 경계를 두 번 누르면 그 표의 너비를 기본값으로 되돌린다. 독립창은 서버를 직접 부르지 않고 메인 화면에 저장을 맡긴다.
-    const tableIds = ['transactionTable', 'stockTable', 'efriendStockTable'];
+    const tableIds = ['transactionTable', 'stockTable', 'efriendStockTable', 'watchlistTable'];
     const MIN = 3;
     const independent = document.body.classList.contains('rank-independent');
     const tables = new Map();

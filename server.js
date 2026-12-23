@@ -63,8 +63,21 @@ function resolveKiwoomMarketType(basicInfo, fallback = 'Q') {
     return fallback;
 }
 
+// 순위 표 두 개가 같은 종목의 ka10095 시세(체결강도 · 거래대금 · 시가총액)를 나눠 쓴다(2026-12-23). kiwoom-quotes.js 참고.
+const kiwoomQuotes = require('./kiwoom-quotes').createKiwoomQuotes({ http: axios });
+
 // 순위표 프로그램 순매수 금액(백만원, 2026-12-22): 종목별 ka90008 + 30초 재사용. program-net-buy.js 참고.
 const programNetBuy = require('./program-net-buy').createProgramNetBuyReader({ http: axios, log: message => fileLog(message) });
+
+// 시가총액 확인용 표본(2026-12-23): 순위표가 쓰는 ka10095의 mac(억원)을 주식수 × 현재가와 맞춰 보도록 처음 6건만 서버 기록에 남긴다.
+let marketCapSamples = 0;
+function logMarketCapSample(row) {
+    if (marketCapSamples >= 6 || !row || row.mac == null) return;
+    marketCapSamples++;
+    const shares = Number(String(row.stkcnt ?? '').replace(/[^0-9.]/g, '')), price = Math.abs(Number(String(row.cur_prc ?? '').replace(/[^0-9.\-]/g, '')));
+    const computed = shares > 0 && price > 0 ? Math.round(shares * price / 100000000) : null;
+    fileLog(`[시가총액 표본] ${String(row.stk_cd || '').replace(/_(AL|NX)$/i, '')} mac=${row.mac} · 주식수=${row.stkcnt} · 현재가=${row.cur_prc} · 주식수×현재가=${computed ?? '?'}억 · 체결강도=${row.cntr_str}`);
+}
 
 async function addConcentrationRates(items, accessToken, amountField) {
     // 시장 전체 거래대금은 KOSPI/KOSDAQ별 1회씩 조회해 순위 종목에 배분한다.
@@ -320,6 +333,10 @@ const minuteStoreOptions = { minuteStore: kiwoomMinuteStore, keepStock: code => 
 // 지난날 키움 일봉(ka10081 종목 · ka20006 지수) 저장(2026-11-22, kiwoom-daily-store.js): 다 받은 구간은 파일에서 답한다.
 const kiwoomDailyStore = require('./kiwoom-daily-store').createKiwoomDailyStore({ directory: path.join(__dirname, 'data', 'kiwoom-daily'), log: fileLog });
 const kiwoomDailyHttp = kiwoomDailyStore.wrap(indexHttp);
+// 관심종목 카드(2026-12-23): 정배열 + N일 신고가 종목만. 일봉은 위 저장소에서 종목당 하루 한 번만 받는다(watchlist-screen.js).
+// 전고돌파 처음 본 시각(2026-12-23): 날짜|기간|종목 → 시각(ms). 서버 메모리에만 두며 조회 주기 단위로 알 수 있다.
+const watchlistBreakoutSeen = new Map();
+const watchlistScreen = require('./watchlist-screen').createWatchlistScreen({ http: kiwoomDailyHttp, log: message => fileLog(message) });
 const concentrationChartService = createConcentrationChartService({ axios: kiwoomDailyHttp, getAccessToken, marketCache, ...minuteStoreOptions,
     directoryFile: path.join(__dirname, 'data', 'stock-directory.json') });
 // 종목 테마(2026-12-22): 사용자 설정 파일(SETTINGS_FILE)의 stockThemes 한 곳. 순위 표와 수급 종목 추가 창이 함께 쓴다.
@@ -965,13 +982,12 @@ app.get('/api/stock', async (req, res) => {
         const batchCaps = new Map(); // 같은 응답의 시가총액(mac, 억원)
         if (stocks.length) {
             try {
-                const batch = await axios.post("https://api.kiwoom.com/api/dostk/stkinfo", { "stk_cd": stocks.map(stock => `${stock.stk_cd}_AL`).join('|') },
-                    { headers: { "Content-Type": "application/json", "Authorization": `Bearer ${accessToken}`, "api-id": "ka10095" }, timeout: 5000 });
-                for (const row of batch.data?.atn_stk_infr || []) {
+                const quotes = await kiwoomQuotes.read(stocks.map(stock => stock.stk_cd), '_AL', accessToken);
+                for (const [code, row] of quotes) {
                     const amount = parseInt(row.trde_prica, 10);
-                    if (Number.isFinite(amount)) batchAmounts.set(String(row.stk_cd || '').replace(/_AL$/i, ''), amount);
-                    batchStrengths.set(String(row.stk_cd || '').replace(/_AL$/i, ''), row.cntr_str);
-                    batchCaps.set(String(row.stk_cd || '').replace(/_AL$/i, ''), row.mac);
+                    if (Number.isFinite(amount)) batchAmounts.set(code, amount);
+                    batchStrengths.set(code, row.cntr_str);
+                    batchCaps.set(code, row.mac); logMarketCapSample(row);
                 }
             } catch (e) {
                 fileLog(`[Warning] /api/stock ka10095 일괄 조회 실패, 개별 조회로 전환: ${e.message}`);
@@ -1271,9 +1287,8 @@ async function transactionRankHandler(req, res) {
             const strengths = new Map();
             if (!enrichedItems.length) return strengths;
             try {
-                const batch = await axios.post("https://api.kiwoom.com/api/dostk/stkinfo", { "stk_cd": enrichedItems.map(item => bareCode(item.stk_cd) + exchangeSuffix).join('|') },
-                    { headers: { "Content-Type": "application/json", "Authorization": `Bearer ${accessToken}`, "api-id": "ka10095" }, timeout: 5000 });
-                for (const row of batch.data?.atn_stk_infr || []) { strengths.set(bareCode(row.stk_cd), row.cntr_str); marketCaps.set(bareCode(row.stk_cd), row.mac); }
+                const quotes = await kiwoomQuotes.read(enrichedItems.map(item => bareCode(item.stk_cd)), exchangeSuffix, accessToken);
+                for (const [code, row] of quotes) { strengths.set(code, row.cntr_str); marketCaps.set(code, row.mac); logMarketCapSample(row); }
             } catch (e) {
                 fileLog(`[Warning] /api/transaction_rank 체결강도(ka10095) 조회 실패: ${e.message}`);
             }
@@ -1398,15 +1413,17 @@ app.get('/api/watchlist_groups', async (req, res) => {
 });
 
 /**
- * 관심종목 그룹 상세조회(ka01301) 및 하락률 순위 엔드포인트
+ * 관심종목 그룹 상세조회(ka01301) 후 정배열 · N일 신고가 종목만 돌려주는 엔드포인트(2026-12-23, watchlist-screen.js)
+ * high_days: 5 · 10(기본) · 20 · 60 · 120 · 240
  */
-app.get('/api/watchlist_rank', async (req, res) => {
+async function watchlistRankHandler(req, res) {
     console.log("🚀 [API START] /api/watchlist_rank 요청 처리 시작");
 
     const appKey = (process.env.KIWOOM_APPKEY || "").trim();
     const secretKey = (process.env.KIWOOM_SECRETKEY || "").trim();
     const grpId = req.query.grp_id || "074";
     const includeEtf = req.query.etf === '1';
+    const highDays = watchlistScreen.parseDays(req.query.high_days);
 
     try {
         if (!appKey || !secretKey) {
@@ -1484,14 +1501,16 @@ app.get('/api/watchlist_rank', async (req, res) => {
         fileLog(`Step 3: 관심종목 종목별 데이터 보정 시작 (${rawItems.length}개)...`);
         
         // 1. 모든 종목 코드 추출
-        const stockCodes = rawItems.map(item => (item.cod2 || item.stk_cd || item.isu_cd || item.item_cd || item.code || item.pdno || item.iscd || "").replace(/[^0-9a-zA-Z]/g, '').replace(/_AL$/, "")).filter(Boolean);
+        const stockCodes = rawItems.map(item => (item.cod2 || item.stk_cd || item.isu_cd || item.item_cd || item.code || item.pdno || item.iscd || "").replace(/_(AL|NX)$/i, '').replace(/[^0-9a-zA-Z]/g, '')).filter(Boolean);
 
         // 2. ka10095 (관심종목정보요청)를 통한 일괄 시세/거래대금/종목명 조회 (한 번의 요청으로 최대 100개 종목 조회 가능)
         const batchMap = {};
-        if (stockCodes.length > 0) {
+        // ka10095는 한 번에 100종목까지라 100개씩 나눠 부른다(그룹은 보통 100종목 이하라 대개 한 번).
+        for (let from = 0; from < stockCodes.length; from += 100) {
             try {
-                const batchCdString = stockCodes.map(c => `${c}_AL`).join('|');
-                fileLog(`Step 3-A: ka10095 관심종목 일괄 조회 시도 (${stockCodes.length}개 종목)...`);
+                const part = stockCodes.slice(from, from + 100);
+                const batchCdString = part.map(c => `${c}_AL`).join('|');
+                fileLog(`Step 3-A: ka10095 관심종목 일괄 조회 시도 (${part.length}개 종목)...`);
                 const batchResponse = await axios.post(
                     "https://api.kiwoom.com/api/dostk/stkinfo",
                     { "stk_cd": batchCdString },
@@ -1509,12 +1528,19 @@ app.get('/api/watchlist_rank', async (req, res) => {
                 fileLog(`Step 3-A: ka10095 응답 수신 완료 (${batchList.length}개 종목 데이터 수신)`);
 
                 for (const bItem of batchList) {
-                    const bCode = (bItem.stk_cd || "").replace(/[^0-9a-zA-Z]/g, '').replace(/_AL$/, "");
+                    const bCode = (bItem.stk_cd || "").replace(/_(AL|NX)$/i, '').replace(/[^0-9a-zA-Z]/g, '');
                     if (bCode) {
+                        const price = value => Math.abs(Number(String(value ?? '').replace(/[,+\s]/g, ''))) || 0;
                         batchMap[bCode] = {
                             stk_nm: bItem.stk_nm || '',
                             fluc_rt: bItem.flu_rt || bItem.fluc_rt || bItem.base_comp_chgr || '0',
-                            trde_amt: parseInt(bItem.trde_prica || bItem.trde_amt || 0) || 0
+                            trde_amt: parseInt(bItem.trde_prica || bItem.trde_amt || 0) || 0,
+                            // 같은 응답에서 표의 나머지 칸과 오늘 봉(현재가 · 고가 · 거래량)을 만든다. 추가 호출 없음.
+                            cntr_str: bItem.cntr_str ?? null,
+                            mkt_cap: bItem.mac ?? null,
+                            cur: price(bItem.cur_prc),
+                            high: price(bItem.high_pric),
+                            vol: bItem.trde_qty == null ? null : price(bItem.trde_qty)
                         };
                         // 이름 캐싱
                         if (bItem.stk_nm && (!marketCache[bCode] || !marketCache[bCode].name)) {
@@ -1534,7 +1560,7 @@ app.get('/api/watchlist_rank', async (req, res) => {
             const chunk = rawItems.slice(i, i + chunkSize);
             let called = false;
             const chunkPromises = chunk.map(async (item) => {
-                const stockCode = (item.cod2 || item.stk_cd || item.isu_cd || item.item_cd || item.code || item.pdno || item.iscd || item.shcode || item.jong_cd || item.stck_shrn_iscd || item.arn_stk_cd || "").replace(/[^0-9a-zA-Z]/g, '').replace(/_AL$/, "");
+                const stockCode = (item.cod2 || item.stk_cd || item.isu_cd || item.item_cd || item.code || item.pdno || item.iscd || item.shcode || item.jong_cd || item.stck_shrn_iscd || item.arn_stk_cd || "").replace(/_(AL|NX)$/i, '').replace(/[^0-9a-zA-Z]/g, '');
                 if (!stockCode) return null;
 
                 let stockName = item.stk_nm || item.isu_nm || item.prdt_name || item.name || '';
@@ -1653,17 +1679,50 @@ app.get('/api/watchlist_rank', async (req, res) => {
 
         fileLog(`Step 4: 관심종목 최종 보정 완료 (총 ${enrichedItems.length}개 반환)`);
 
-        // API 계약에서도 하락률이 큰 종목부터 반환하도록 정렬한다.
-        enrichedItems.sort((a, b) => {
-            const rateA = Number.parseFloat(a.fluc_rt || a.flu_rt || a.base_comp_chgr || a.prdy_ctrt || 0) || 0;
-            const rateB = Number.parseFloat(b.fluc_rt || b.flu_rt || b.base_comp_chgr || b.prdy_ctrt || 0) || 0;
-            return rateA - rateB;
-        });
+        // 조건 판정(2026-12-23): ETF 걸러내기가 끝난 종목만 저장된 일봉 + 오늘 봉(ka10095)으로 본다. 비싼 호출(프로그램 · 쏠림율)은 통과한 종목에만 한다.
+        // 오늘 봉은 거래일이고 현물 장이 열린 뒤(08:00~)에만 붙인다. 휴장일 · 장 시작 전에는 ka10095가 직전 거래일 값을 주고 저장된 일봉에도 그날이 있어 두 번 세게 된다.
+        const kstNow = new Date(Date.now() + 9 * 3600000);
+        const openToday = tradingSession.openDate(kstNow.toISOString().slice(0, 10)); // true · false · null(달력 모름)
+        const liveSession = openToday === true ? kstNow.getUTCHours() * 60 + kstNow.getUTCMinutes() >= 480 : openToday === false ? false : null;
+        const history = await watchlistScreen.read(enrichedItems.map(item => item.stk_cd), accessToken);
+        const matched = [];
+        let checked = 0, noLive = 0, shortHistory = 0;
+        for (const item of enrichedItems) {
+            const bars = history.bars.get(item.stk_cd);
+            if (!bars) continue;
+            const batch = batchMap[item.stk_cd];
+            const result = watchlistScreen.evaluate({ bars, live: batch ? { close: batch.cur, high: batch.high, vol: batch.vol } : null, days: highDays, liveSession });
+            if (result.reason === 'no-live') { noLive++; continue; }
+            if (result.reason === 'short') shortHistory++;
+            checked++;
+            if (!result.pass) continue;
+            matched.push({ ...item, cntr_str: batch?.cntr_str ?? null, mkt_cap: batch?.mkt_cap ?? null, ma5: result.ma5, ma10: result.ma10, ma20: result.ma20, high_days: highDays, day_high: result.high, prior_high: result.prior_high });
+        }
+        // 순위: 전고돌파를 처음 본 시각 순서(먼저 돌파한 종목이 위). 장중에만 시각을 기록하고, 시각이 없는 종목(휴장일 · 서버 재시작 뒤 첫 조회 등)은 뒤에서 거래대금 큰 순서.
+        const seenDay = kstNow.toISOString().slice(0, 10);
+        for (const key of watchlistBreakoutSeen.keys()) if (!key.startsWith(seenDay)) watchlistBreakoutSeen.delete(key);
+        for (const item of matched) {
+            const key = `${seenDay}|${highDays}|${item.stk_cd}`;
+            if (liveSession === true && !watchlistBreakoutSeen.has(key)) watchlistBreakoutSeen.set(key, Date.now());
+            const at = watchlistBreakoutSeen.get(key);
+            if (at) item.breakout_at = new Date(at).toISOString();
+        }
+        matched.sort((a, b) => (a.breakout_at ? 0 : 1) - (b.breakout_at ? 0 : 1) || (a.breakout_at || '').localeCompare(b.breakout_at || '') || (b.trde_amt || 0) - (a.trde_amt || 0));
+        matched.forEach((item, index) => { item.rank = index + 1; });
+
+        // 거래대금 상위 표와 같은 칸: 쏠림율(ka20001, 시장당 1번) · 프로그램 순매수(ka90008, 30초 재사용) · 테마
+        const { items: withConcentration } = await addConcentrationRates(matched, accessToken, 'trde_amt');
+        const programs = await programNetBuy.read(withConcentration.map(item => item.stk_cd), accessToken, '_AL');
+        const resultItems = stockThemes.attach(withConcentration.map(item => ({ ...item, prm_netprps_amt: programs.get(item.stk_cd) ?? null })), item => item.stk_cd);
+        fileLog(`[관심종목] 그룹 ${grpId}: ${enrichedItems.length}종목 중 판정 ${checked} · 통과 ${resultItems.length} (${highDays}일 신고가 · 일봉 키움 ${history.network} · 저장 ${history.stored} · 대기 ${history.pending})`);
 
         res.json({
             success: true,
             grp_id: grpId,
-            items: enrichedItems,
+            high_days: highDays,
+            items: resultItems,
+            meta: { group_count: enrichedItems.length, checked, matched: resultItems.length, history_pending: history.pending, history_failed: history.failed,
+                history_network: history.network, history_stored: history.stored, no_live: noLive, short_history: shortHistory, live_session: liveSession },
             server_time: new Date().toISOString()
         });
 
@@ -1676,7 +1735,8 @@ app.get('/api/watchlist_rank', async (req, res) => {
             details: error.response?.data || null
         });
     }
-});
+}
+app.get('/api/watchlist_rank', watchlistRankHandler);
 
 /**
  * 관심종목 전체 디버깅용 엔드포인트
@@ -3090,7 +3150,7 @@ function writeJsonAtomically(filePath, value) {
 // 사용자 설정 파일(SETTINGS_FILE)의 tableSort 키에 둔다(AGENTS.md). /api/settings의 일반 저장이 지우지 않게 보호 키 목록에도 넣었다.
 // 설정 파일에 전용 API가 따로 저장하는 키(화면의 일반 저장이 지우지 않고, 전체 설정 백업에는 서버 값을 넣는다).
 const SETTINGS_SERVER_KEYS = ['multiTracking', 'tableSort', 'stockThemes', 'tableWidths'];
-const TABLE_SORT_IDS = ['transactionTable', 'stockTable', 'efriendStockTable'];
+const TABLE_SORT_IDS = ['transactionTable', 'stockTable', 'efriendStockTable', 'watchlistTable'];
 function readSettingsFile() {
     try { const value = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
     catch (error) { if (error.code === 'ENOENT') return {}; throw error; }

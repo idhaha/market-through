@@ -1,0 +1,206 @@
+'use strict';
+// 관심종목 카드(2026-12-23): 5 · 10 · 20일선 정배열 + 최근 N일 신고가 종목만 보여 준다. 판정 · 일봉 호출 수 · 장중/휴장 시계를 확인한다.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path');
+const rankEtf = require('../../rank-etf');
+const { createWatchlistScreen, evaluate, parseDays } = require('../../watchlist-screen');
+const source = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf8').replace(/\r\n/g, '\n');
+const quiet = { log() {}, warn() {}, error() {} };
+
+const bar = (close, high = close + 1, vol = 1000) => ({ close, high, vol });
+const trend = (from, step, count) => Array.from({ length: count }, (_, i) => bar(from + step * i));
+
+test('판정: 정배열은 5 > 10 > 20일선이 모두 엄격히 클 때만', () => {
+    const live = { close: 126, high: 130, vol: 5000 };
+    assert.equal(evaluate({ bars: trend(100, 1, 25), live, days: 10, liveSession: true }).pass, true);
+    assert.equal(evaluate({ bars: trend(125, -1, 25), live: { close: 99, high: 130, vol: 5000 }, days: 10, liveSession: true }).aligned, false, '내리는 추세는 정배열이 아니다');
+    const flat = Array.from({ length: 25 }, () => bar(100, 100));
+    assert.equal(evaluate({ bars: flat, live: { close: 100, high: 101, vol: 1 }, days: 10, liveSession: true }).aligned, false, '선이 모두 같으면 정배열이 아니다');
+});
+
+test('판정: 신고가는 오늘 고가가 직전 N거래일 최고 고가를 넘어야 하고 같으면 제외한다', () => {
+    const bars = trend(100, 1, 25); // 마지막 봉 종가 124 · 고가 125
+    assert.equal(evaluate({ bars, live: { close: 125, high: 125, vol: 1 }, days: 10, liveSession: true }).newHigh, false, '같은 값은 갱신이 아니다');
+    assert.equal(evaluate({ bars, live: { close: 125, high: 126, vol: 1 }, days: 10, liveSession: true }).newHigh, true);
+    // 직전 N일 밖의 높은 고가는 N을 키워야 보인다
+    const spike = trend(100, 1, 25); spike[2] = bar(102, 140);
+    const live = { close: 126, high: 130, vol: 1 };
+    assert.equal(evaluate({ bars: spike, live, days: 10, liveSession: true }).newHigh, true, '10일 안에서는 신고가');
+    assert.equal(evaluate({ bars: spike, live, days: 20, liveSession: true }).newHigh, true, '20일 앞(인덱스 2)은 직전 20일 밖');
+    assert.equal(evaluate({ bars: spike, live, days: 24, liveSession: true }).newHigh, false, '직전 24일에는 140이 들어온다');
+    assert.equal(evaluate({ bars: spike, live, days: 240, liveSession: true }).newHigh, false, '상장 후 25봉뿐이면 있는 기간만 비교한다');
+});
+
+test('판정: 일봉이 20개 미만이면 뺀다', () => {
+    const result = evaluate({ bars: trend(100, 1, 18), live: { close: 126, high: 130, vol: 1 }, days: 10, liveSession: true });
+    assert.equal(result.pass, false); assert.equal(result.reason, 'short');
+});
+
+test('시계: 장중에는 오늘 봉을 붙이고, 휴장 · 장 시작 전에는 붙이지 않는다(저장된 마지막 날이 가장 최근 봉)', () => {
+    const bars = trend(100, 1, 25); // 마지막 봉 종가 124 · 고가 125 · 거래량 1000
+    const today = { close: 126, high: 130, vol: 5000 };
+    assert.equal(evaluate({ bars, live: today, days: 10, liveSession: true }).high, 130, '장중: 오늘 고가를 쓴다');
+    const closed = evaluate({ bars, live: today, days: 10, liveSession: false });
+    assert.equal(closed.high, 125, '휴장: 오늘 시세를 무시하고 마지막 저장 봉이 현재 봉');
+    assert.equal(closed.bars, 25);
+    assert.equal(closed.newHigh, true, '마지막 저장 봉 고가(125)가 직전 10일 최고 고가(124)보다 높다');
+});
+
+test('시계: 휴장일에는 마지막 저장 봉 자체의 신고가를 본다', () => {
+    const bars = trend(100, 1, 25);
+    const result = evaluate({ bars, live: { close: 124, high: 125, vol: 1000 }, days: 10, liveSession: false });
+    assert.equal(result.newHigh, true, '마지막 봉 고가 125 > 직전 10일 최고 고가 124');
+    assert.equal(result.bars, 25, '같은 날이 두 번 들어가지 않는다');
+});
+
+test('시계: 달력을 모르면(null) 저장된 마지막 날과 종가 · 거래량이 같을 때만 같은 날로 본다', () => {
+    const bars = trend(100, 1, 25);
+    assert.equal(evaluate({ bars, live: { close: 124, high: 125, vol: 1000 }, days: 10, liveSession: null }).bars, 25);
+    assert.equal(evaluate({ bars, live: { close: 126, high: 130, vol: 5000 }, days: 10, liveSession: null }).bars, 26);
+});
+
+test('시계: 장중인데 오늘 시세를 못 받았으면 판정하지 않는다(어제 값으로 잘못 통과시키지 않는다)', () => {
+    assert.equal(evaluate({ bars: trend(100, 1, 25), live: null, days: 10, liveSession: true }).reason, 'no-live');
+    assert.equal(evaluate({ bars: trend(100, 1, 25), live: { close: 124, high: 125, vol: 0 }, days: 10, liveSession: true }).bars, 25, '거래 전(거래량 0) 시세는 오늘 봉으로 붙이지 않는다');
+});
+
+test('기간 선택은 5 · 10 · 20 · 60 · 120 · 240만 받고 나머지는 기본 10', () => {
+    for (const days of [5, 10, 20, 60, 120, 240]) assert.equal(parseDays(String(days)), days);
+    for (const bad of [undefined, '', '7', '1000', 'abc', '-10']) assert.equal(parseDays(bad), 10);
+});
+
+function dailyRows(closes, endDt = '20261221') {
+    // 거래일 달력은 중요하지 않다: 끝 날짜부터 하루씩 거슬러 올라가는 최신순 행
+    const rows = [], end = Date.parse(`${endDt.slice(0, 4)}-${endDt.slice(4, 6)}-${endDt.slice(6)}T00:00:00Z`);
+    closes.slice().reverse().forEach((close, i) => {
+        const dt = new Date(end - i * 86400000).toISOString().slice(0, 10).replaceAll('-', '');
+        rows.push({ dt, cur_prc: String(close), high_pric: String(close + 1), open_pric: String(close), trde_qty: '1000' });
+    });
+    return rows;
+}
+
+test('일봉 읽기: 종목당 하루 한 번만 부르고, 같은 날 다시 읽거나 기간을 바꿔도 키움을 부르지 않는다', async () => {
+    let clock = Date.parse('2026-12-22T10:00:00+09:00');
+    const calls = [];
+    const http = { post: async (url, body, { headers }) => { calls.push({ api: headers['api-id'], body }); return { data: { return_code: 0, stk_dt_pole_chart_qry: dailyRows(Array.from({ length: 300 }, (_, i) => 100 + i)) }, headers: {} }; } };
+    const screen = createWatchlistScreen({ http, now: () => clock, gapMs: 0 });
+    const first = await screen.read(['000001', '000002', '000001'], 'token');
+    assert.equal(calls.length, 2); assert.equal(first.network, 2); assert.equal(first.pending, 0);
+    assert.ok(calls.every(call => call.api === 'ka10081' && call.body.stk_cd.endsWith('_AL') && call.body.upd_stkpc_tp === '1' && call.body.base_dt === '20261221'), '다른 화면과 같은 키 · 어제까지');
+    const second = await screen.read(['000001', '000002'], 'token');
+    assert.equal(calls.length, 2, '같은 날 두 번째는 호출 0'); assert.equal(second.network, 0);
+    assert.equal(first.bars.get('000001').length, 300, '240일 신고가와 20일선에 필요한 봉이 한 번에 온다');
+    clock = Date.parse('2026-12-23T10:00:00+09:00');
+    await screen.read(['000001'], 'token');
+    assert.equal(calls.length, 3, '다음 날에는 다시 한 번');
+    assert.equal(calls.at(-1).body.base_dt, '20261222');
+});
+
+test('일봉 읽기: 실패한 종목은 1분 동안 다시 부르지 않고, 성공한 종목은 그대로 돌려준다', async () => {
+    let clock = Date.parse('2026-12-22T10:00:00+09:00'), calls = 0;
+    const http = { post: async (url, body) => { calls++; if (body.stk_cd.startsWith('000002')) throw new Error('timeout'); return { data: { return_code: 0, stk_dt_pole_chart_qry: dailyRows([100, 101]) }, headers: {} }; } };
+    const screen = createWatchlistScreen({ http, now: () => clock, gapMs: 0, log: () => {} });
+    const first = await screen.read(['000001', '000002'], 't');
+    assert.equal(first.bars.size, 1); assert.equal(first.pending, 1); assert.equal(first.failed, 1);
+    await screen.read(['000001', '000002'], 't'); assert.equal(calls, 2, '1분 안에는 재시도 없음');
+    clock += 61000; await screen.read(['000002'], 't'); assert.equal(calls, 3, '1분 뒤 재시도');
+});
+
+// ---- 서버 핸들러(소스를 잘라 시험, rank-speed.test.cjs와 같은 방식) ----
+function buildHandler({ nowText, openDate, closes }) {
+    const from = source.indexOf('async function watchlistRankHandler');
+    const code = source.slice(from, source.indexOf("app.get('/api/watchlist_rank'", from));
+    const fixed = Date.parse(nowText);
+    class FixedDate extends Date { static now() { return fixed; } }
+    const calls = { ka10081: [], ka10095: [], ka10100: [], ka01301: 0 };
+    const group = ['000001', '000002', '000003', '000004', '000005'];
+    const names = { '000001': '정배열신고', '000002': '정배열눌림', '000003': '하락추세', '000004': 'KODEX 반도체', '000005': '신규상장' };
+    const lives = { // 현재가 · 고가
+        '000001': { cur: 126, high: 130 }, '000002': { cur: 125, high: 125 }, '000003': { cur: 99, high: 130 }, '000004': { cur: 126, high: 130 }, '000005': { cur: 126, high: 130 } };
+    const axios = { post: async (url, body, { headers }) => {
+        const api = headers['api-id'];
+        if (api === 'ka01301') { calls.ka01301++; return { data: { return_code: 0, nofj: group.map(code => ({ stk_cd: code + '_AL' })) } }; }
+        if (api === 'ka10095') { calls.ka10095.push(body.stk_cd.split('|')); return { data: { atn_stk_infr: body.stk_cd.split('|').map(code => ({ stk_cd: code, stk_nm: names[code.slice(0, 6)], cur_prc: '+' + lives[code.slice(0, 6)].cur, high_pric: '+' + lives[code.slice(0, 6)].high, trde_qty: '5000', trde_prica: String(1000 + Number(code.slice(5, 6))), flu_rt: '+1.5', cntr_str: '120.5', mac: '3456' })) } }; }
+        if (api === 'ka10100') { calls.ka10100.push(body.stk_cd); return { data: { return_code: 0, marketCode: '0', name: names[body.stk_cd] } }; }
+        throw new Error('예상하지 못한 호출 ' + api);
+    } };
+    const dailyHttp = { post: async (url, body) => { const code = body.stk_cd.slice(0, 6); calls.ka10081.push(code); return { data: { return_code: 0, stk_dt_pole_chart_qry: dailyRows(closes[code]) }, headers: {} }; } };
+    const watchlistScreen = createWatchlistScreen({ http: dailyHttp, now: () => fixed, gapMs: 0 });
+    const programCalls = [], marketCache = {};
+    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'programNetBuy', 'stockThemes', 'tradingSession', 'watchlistScreen', 'watchlistBreakoutSeen', 'Date',
+        code + '\nreturn watchlistRankHandler;')({ env: { KIWOOM_APPKEY: 'k', KIWOOM_SECRETKEY: 's' } }, async () => 't', axios, () => {}, marketCache, () => 'K',
+        async items => ({ items: items.map(item => ({ ...item, concentration_rate: 7 })) }), () => {}, rankEtf, quiet,
+        { read: async (codes, token, suffix) => { programCalls.push({ codes, suffix }); return new Map(codes.map(code => [code, 4321])); } },
+        { attach: items => items.map(item => ({ ...item, theme: '반도체' })) }, { openDate }, watchlistScreen, new Map(), FixedDate);
+    const run = async (query = {}) => { let out, status = 200; await handler({ query: { grp_id: '074', etf: '0', ...query } }, { status(code) { status = code; return this; }, json: value => { out = value; } }); assert.equal(status, 200, JSON.stringify(out)); return out; };
+    return { run, calls, programCalls, lives };
+}
+const closesFor = () => ({ '000001': Array.from({ length: 30 }, (_, i) => 90 + i), '000002': Array.from({ length: 30 }, (_, i) => 90 + i), '000003': Array.from({ length: 30 }, (_, i) => 130 - i),
+    '000004': Array.from({ length: 30 }, (_, i) => 90 + i), '000005': Array.from({ length: 10 }, (_, i) => 100 + i) });
+
+test('핸들러(장중): 조건을 통과한 종목만, 거래대금 상위 표와 같은 칸으로 · 일봉은 종목당 한 번', async () => {
+    // 일봉은 90 … 119로 오르고(마지막 고가 120). 오늘 고가: 신고가종목 130 · 눌림종목 125(둘 다 120보다 높음) · 하락추세 종목은 이평이 역배열
+    const closes = closesFor();
+    const { run, calls, programCalls } = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes });
+    const result = await run({ high_days: '10' });
+    assert.equal(result.success, true);
+    assert.deepEqual(result.items.map(item => item.stk_cd).sort(), ['000001', '000002'], '하락추세 · ETF · 신규상장(일봉 20개 미만)은 빠진다');
+    assert.deepEqual(calls.ka10081.slice().sort(), ['000001', '000002', '000003', '000005'], 'ETF는 일봉을 부르기 전에 걸러진다');
+    const first = result.items[0];
+    for (const field of ['rank', 'mkt_type', 'stk_nm', 'fluc_rt', 'cntr_str', 'prm_netprps_amt', 'concentration_rate', 'trde_amt', 'mkt_cap', 'theme']) assert.ok(first[field] !== undefined && first[field] !== null, `${field} 칸`);
+    assert.deepEqual(result.items.map(item => item.rank), [1, 2]);
+    assert.ok(result.items[0].trde_amt >= result.items[1].trde_amt, '같은 조회에서 처음 본 종목은 거래대금 큰 순서');
+    assert.deepEqual(programCalls.map(call => call.codes.slice().sort()), [['000001', '000002']], '프로그램(ka90008)은 통과 종목에만');
+    assert.equal(programCalls[0].suffix, '_AL');
+    assert.equal(result.meta.group_count, 4); assert.equal(result.meta.matched, 2); assert.equal(result.meta.live_session, true);
+    assert.equal(calls.ka10095.length, 1, '시세는 그룹 전체를 ka10095 한 번으로');
+
+    const before = calls.ka10081.length;
+    for (const high_days of ['5', '20', '60', '120', '240', '10']) await run({ high_days });
+    assert.equal(calls.ka10081.length, before, '기간(N)을 바꾸거나 다시 조회해도 일봉 호출은 늘지 않는다');
+    assert.equal(calls.ka10095.length, 7, '그룹 시세 조회만 조회 횟수만큼');
+    assert.equal(calls.ka10100.length, 5, '시장구분은 처음 한 번만');
+});
+
+test('핸들러(장중): N을 키우면 더 긴 고점을 넘어야 해서 종목이 줄 수 있다', async () => {
+    const closes = closesFor();
+    closes['000001'][5] = 140; // 25봉 전쯤 높은 종가 → 10일에서는 통과, 240일에서는 탈락
+    const { run } = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes });
+    assert.ok((await run({ high_days: '10' })).items.some(item => item.stk_cd === '000001'));
+    assert.ok(!(await run({ high_days: '240' })).items.some(item => item.stk_cd === '000001'));
+});
+
+test('핸들러(휴장일 시계): 오늘 시세를 붙이지 않아 같은 날이 두 번 들어가지 않는다', async () => {
+    // 토요일. 저장된 일봉 마지막 날이 가장 최근 봉이다. 일봉 마지막 봉 고가 120 > 직전 10일 고가(119)이므로 신고가, 이평도 정배열.
+    const closes = closesFor();
+    const { run, calls } = buildHandler({ nowText: '2026-12-26T11:00:00+09:00', openDate: () => false, closes });
+    const result = await run({ high_days: '10' });
+    assert.equal(result.meta.live_session, false);
+    assert.deepEqual(result.items.map(item => item.stk_cd).sort(), ['000001', '000002'], '시세의 고가(130)가 아니라 마지막 일봉으로 판정');
+    assert.equal(calls.ka10081.length, 4);
+});
+
+test('핸들러(장 시작 전 시계): 거래일 07:30에는 어제 봉이 현재 봉이고 ka10095를 오늘 봉으로 쓰지 않는다', async () => {
+    const { run } = buildHandler({ nowText: '2026-12-22T07:30:00+09:00', openDate: () => true, closes: closesFor() });
+    assert.equal((await run()).meta.live_session, false);
+});
+
+test('핸들러: 일봉을 다 받지 못한 종목은 대기로 알린다', async () => {
+    const closes = closesFor(); delete closes['000002'];
+    const { run } = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes });
+    const result = await run();
+    assert.equal(result.meta.history_pending, 1);
+    assert.deepEqual(result.items.map(item => item.stk_cd), ['000001']);
+});
+
+test('핸들러: 순위는 전고돌파를 처음 본 순서이고, 뒤에 돌파한 종목이 다시 조회돼도 앞으로 가지 않는다', async () => {
+    let t = Date.parse('2026-12-22T10:00:00+09:00');
+    const { run, lives } = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes: closesFor() });
+    lives['000001'].high = 120; lives['000001'].cur = 119; // 아직 돌파 전(직전 10일 최고 고가 120과 같음)
+    assert.deepEqual((await run()).items.map(item => item.stk_cd), ['000002']);
+    lives['000001'].high = 130; lives['000001'].cur = 126; // 나중에 돌파
+    const second = await run();
+    assert.deepEqual(second.items.map(item => item.stk_cd), ['000002', '000001'], '먼저 돌파한 종목이 위(거래대금은 000001이 더 작아도 무관)');
+    assert.ok(second.items.every(item => item.breakout_at));
+});
