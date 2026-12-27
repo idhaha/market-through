@@ -135,6 +135,8 @@ const tracking = createMultiTracking({
         const menuBox = await page.locator('#addPinMenu').boundingBox(), inputBox = await page.locator('#addPin').boundingBox();
         assert.ok(menuBox.y >= inputBox.y + inputBox.height - 1 && menuBox.x >= inputBox.x - 1, '상자는 입력칸 바로 아래에 겹쳐 뜬다');
         assert.deepEqual(await page.evaluate(() => window.__msgs), [], '창 크기를 바꾸라는 요청이 없다');
+        // 달력은 그림 자체가 버튼이다: 테두리 · 배경이 없고, 날짜 입력칸은 눈에 보이지 않는다
+        assert.deepEqual(await page.evaluate(() => { const style = getComputedStyle(document.getElementById('chartDateBtn')), input = document.getElementById('chartDate').getBoundingClientRect(); return [style.borderTopWidth, style.backgroundColor, input.width <= 1]; }), ['0px', 'rgba(0, 0, 0, 0)', true]);
         if (process.env.MT_SHOT) await page.screenshot({ path: path.join(process.env.MT_SHOT, 'multi-chart-add-menu.png'), clip: { x: 0, y: 0, width: 1500, height: 260 } });
         // 한글을 치는 중인 글자(조합 중인 자모)는 검색어에서 뺀다: 상자가 비지 않고 그 글자로 서버를 부르지도 않는다(종목 추가와 같은 동작)
         const searchesBefore = requests.filter(r => r.path === '/multi-tracking/stock-search').length;

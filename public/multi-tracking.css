@@ -101,7 +101,11 @@ body:not([data-mode="chart"]) #addPinMenu{left:auto;right:0}
 .legend .txt{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 /* 멀티 차트(2026-12-27): 달력 · 숨김 */
 .chartdate { display: inline-flex; align-items: center; gap: 4px; }
-.chartdate input[type=date] { font: inherit; padding: 2px 4px; }
+.chartdate { position: relative; }
+/* 달력(2026-12-28): 그림 자체가 버튼이다(테두리 · 배경 없음). 날짜 입력칸은 달력 창을 이 그림 아래에 띄우는 용도라 보이지 않게 둔다 */
+.chartdate #chartDateBtn { border: 0; background: none; padding: 0 2px; font: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
+.chartdate #chartDateBtn .on { margin-left: 3px; font-size: 12px; font-weight: 600; color: #1d4ed8; }
+.chartdate input[type=date] { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .chartdate .note { font-size: 11px; color: #64748b; }
 .th .hide { margin-left: auto; padding: 0 6px; font-size: 11px; line-height: 18px; border: 1px solid #cbd5e1; border-radius: 4px; background: transparent; color: #64748b; cursor: pointer; }
 .th .hide:hover { color: #dc2626; border-color: #dc2626; }

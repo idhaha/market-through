@@ -974,6 +974,9 @@
         const chart = overview?.chart, input = $('chartDate');
         if (!chart || !input) return;
         chartRev = chart.rev; input.value = chart.date || ''; input.max = overview.today;
+        const button = $('chartDateBtn'); // 그림 옆에 고른 날짜를 붙인다(고르지 않았으면 그림만)
+        button.replaceChildren('📅', ...(chart.date ? [element('span', 'on', chart.date.slice(5).replace('-', '/'))] : []));
+        button.title = chart.date ? chart.date + '의 전고 돌파 종목을 보는 중입니다. 눌러서 다른 날짜를 고릅니다.' : '날짜를 골라 그날의 전고 돌파 종목을 봅니다(전고 돌파 표와 같은 날짜)';
         $('chartDateReset').hidden = !chart.date;
         $('chartSource').textContent = chart.date ? (chart.source === 'snapshot' ? '· 그날 저장된 표' : '· 저장된 일봉으로 다시 계산한 표(체결강도 · 프로그램 없음)') : '';
     }
