@@ -36,37 +36,50 @@
     }
     function say(text) { if (statusBox) statusBox.textContent = text; }
 
+    // 한 줄에 쉼표로 적는다(2026-12-27): 맨 앞이 대표 테마. 순서를 바꾸려면 글자 순서를 바꾸면 된다.
     function editor(item) {
-        const box = el('div', 'theme-mgr-edit'), themes = list(item.theme);
-        themes.forEach((theme, index) => {
-            const line = el('div', 'theme-option');
-            const choose = el('button', 'theme-choose', (index === 0 ? '★ ' : '') + theme); choose.type = 'button'; choose.title = index === 0 ? '대표 테마' : '대표 테마로 선택';
-            choose.addEventListener('click', () => { if (index) void save(item, join([theme, ...themes.filter(other => other !== theme)])); });
-            const remove = el('button', 'theme-remove', '×'); remove.type = 'button'; remove.title = '이 테마 지우기'; remove.setAttribute('aria-label', theme + ' 지우기');
-            remove.addEventListener('click', () => void save(item, join(themes.filter(other => other !== theme))));
-            line.append(choose, remove); box.append(line);
-        });
-        const field = el('input', 'theme-input'); field.type = 'text'; field.maxLength = 60; field.autocomplete = 'off';
-        field.placeholder = themes.length ? '새 테마(대표로 추가) 입력 후 Enter' : '테마 입력 후 Enter'; field.setAttribute('aria-label', '새 테마');
+        const box = el('div', 'theme-mgr-edit');
+        const field = window.ThemeInput ? window.ThemeInput.create({ value: item.theme, placeholder: '테마를 쉼표(,)로 구분해 입력 · 맨 앞이 대표', maxLength: 60, label: '테마(쉼표로 구분, 맨 앞이 대표)', className: 'theme-input' }) : el('input', 'theme-input');
+        if (!window.ThemeInput) { field.type = 'text'; field.maxLength = 60; field.autocomplete = 'off'; field.value = item.theme; field.placeholder = '테마를 쉼표(,)로 구분해 입력 · 맨 앞이 대표'; }
         field.addEventListener('keydown', event => {
-            if (event.isComposing || event.key !== 'Enter') return;
-            event.preventDefault(); const value = field.value.trim();
-            if (value) void save(item, join([value, ...themes.filter(other => other !== value)]));
+            if (event.isComposing) return;
+            if (event.key === 'Enter') { event.preventDefault(); const next = join(list(field.value)); openCode = ''; if (next !== item.theme) void save(item, next); else paint(); }
+            else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); openCode = ''; paint(); }
         });
-        box.append(field); setTimeout(() => field.focus(), 0);
+        box.append(field, el('div', 'theme-mgr-hint', '쉼표(,)로 여러 테마 · 맨 앞(굵은 글씨)이 대표 · Enter로 저장 · 비우면 테마 삭제'));
+        setTimeout(() => { field.focus(); if (field.select) field.select(); else getSelection().selectAllChildren(field); }, 0);
         return box;
     }
 
+    // 끌어서 옮기기(2026-12-27): 종목을 다른 테마 묶음에 놓으면 그 테마가 대표(맨 앞)가 되고, 옛 대표는 빠진다. 나머지 테마는 그대로 둔다.
+    let dragging = null;
+    function moveTo(item, theme) {
+        const themes = list(item.theme), old = themes[0] || '';
+        if (old === theme) return;
+        void save(item, join([theme, ...themes.filter(other => other !== old && other !== theme)]));
+    }
+
     function row(item) {
-        const wrap = el('div', 'theme-mgr-row' + (openCode === item.code ? ' open' : ''));
+        const wrap = el('div', 'theme-mgr-row' + (openCode === item.code ? ' open' : '')); wrap.draggable = openCode !== item.code;
+        wrap.addEventListener('dragstart', event => { dragging = item; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', item.code); wrap.classList.add('dragging'); });
+        wrap.addEventListener('dragend', () => { dragging = null; wrap.classList.remove('dragging'); listBox.querySelectorAll('.drop-over').forEach(node => node.classList.remove('drop-over')); });
         const head = el('button', 'theme-mgr-head'); head.type = 'button';
         head.append(el('span', 'theme-mgr-theme' + (item.theme ? '' : ' empty'), mainOf(item.theme) || '＋ 테마 없음'), el('span', 'theme-mgr-name', label(item)));
         if (list(item.theme).length > 1) head.append(el('span', 'theme-mgr-more', '+' + (list(item.theme).length - 1)));
-        head.title = item.theme || '눌러서 테마 입력';
+        head.title = (item.theme ? item.theme + ' · ' : '') + '눌러서 고치기 · 끌어서 다른 테마로 옮기기';
         head.addEventListener('click', () => { openCode = openCode === item.code ? '' : item.code; paint(); });
         wrap.append(head);
         if (openCode === item.code) wrap.append(editor(item));
         return wrap;
+    }
+
+    function groupBox(theme) {
+        const box = el('div', 'theme-mgr-groupbox'); box.dataset.theme = theme;
+        box.addEventListener('dragover', event => { if (!dragging) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; box.classList.add('drop-over'); });
+        box.addEventListener('dragleave', event => { if (!box.contains(event.relatedTarget)) box.classList.remove('drop-over'); });
+        box.addEventListener('drop', event => { event.preventDefault(); box.classList.remove('drop-over'); const item = dragging; dragging = null; if (item) moveTo(item, theme); });
+        box.append(el('div', 'theme-mgr-group', theme));
+        return box;
     }
 
     function paint() {
@@ -76,16 +89,16 @@
         const saved = [...items.values()].filter(match).sort((a, b) => (mainOf(a.theme) || '힣').localeCompare(mainOf(b.theme) || '힣', 'ko') || (a.name || a.code).localeCompare(b.name || b.code, 'ko'));
         const extra = found.filter(stock => !items.has(stock.code)).map(stock => ({ code: stock.code, name: stock.name, theme: '' }));
         const nodes = [];
-        nodes.push(el('div', 'theme-mgr-section', '테마가 있는 종목 ' + saved.length + (word ? ' / 전체 ' + items.size : '') + '개'));
+        nodes.push(el('div', 'theme-mgr-section', '테마가 있는 종목 ' + saved.length + (word ? ' / 전체 ' + items.size : '') + '개 · 끌어서 다른 테마로 옮길 수 있습니다'));
         if (!saved.length) nodes.push(el('div', 'theme-mgr-empty', word ? '일치하는 저장 종목이 없습니다.' : '저장된 테마가 없습니다.'));
-        let lastTheme = null;
+        let box = null;
         for (const item of saved) {
             const theme = mainOf(item.theme);
-            if (theme !== lastTheme) { nodes.push(el('div', 'theme-mgr-group', theme || '테마 없음')); lastTheme = theme; }
-            nodes.push(row(item));
+            if (!box || box.dataset.theme !== theme) { box = groupBox(theme); nodes.push(box); }
+            box.append(row(item));
         }
         if (word) {
-            nodes.push(el('div', 'theme-mgr-section', '다른 종목(테마 지정하려면 눌러서 입력)'));
+            nodes.push(el('div', 'theme-mgr-section', '다른 종목(눌러서 테마 입력 · 위 테마 묶음으로 끌어놓아도 됩니다)'));
             if (!extra.length) nodes.push(el('div', 'theme-mgr-empty', '검색 결과가 없습니다.'));
             for (const item of extra) nodes.push(row(item));
         }

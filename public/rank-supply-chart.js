@@ -840,9 +840,10 @@
                 handle.addEventListener('dragend', () => { dragCode = ''; clearDropMarks(); paintArchive(); });
                 const number = document.createElement('span'); number.className = 'supply-picker-number'; number.textContent = String(index + 1);
                 const order = document.createElement('div'); order.className = 'supply-picker-order'; order.append(handle, number); cell('num', order);
-                const theme = document.createElement('input');
-                theme.type = 'text'; theme.className = 'supply-picker-theme'; theme.maxLength = 60; theme.value = stock.theme || ''; theme.placeholder = '테마 입력';
-                theme.autocomplete = 'off'; theme.disabled = saving; theme.setAttribute('aria-label', stock.name + ' 테마');
+                // 쉼표로 여러 테마를 적고 맨 앞(굵게 보임)이 대표다(2026-12-27, theme-input.js). 그 파일이 없으면 보통 input.
+                const theme = window.ThemeInput ? window.ThemeInput.create({ value: stock.theme || '', placeholder: '테마 입력(쉼표로 여러 개 · 맨 앞이 대표)', maxLength: 60, label: stock.name + ' 테마', className: 'supply-picker-theme' }) : document.createElement('input');
+                if (!window.ThemeInput) { theme.type = 'text'; theme.className = 'supply-picker-theme'; theme.maxLength = 60; theme.value = stock.theme || ''; theme.placeholder = '테마 입력'; theme.autocomplete = 'off'; theme.setAttribute('aria-label', stock.name + ' 테마'); }
+                theme.disabled = saving;
                 theme.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); theme.blur(); } });
                 const themeCell = cell('theme', theme); themeCell.dataset.sortValue = theme.value;
                 theme.addEventListener('change', () => { themeCell.dataset.sortValue = theme.value.trim(); saveTheme(stock.code, stock.name, theme.value.trim()); });

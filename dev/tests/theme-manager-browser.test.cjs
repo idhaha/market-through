@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require('playwright');
 
-test('테마 창: 저장 종목 목록 · 테마 추가/대표 변경 · 다른 종목 검색해 지정 · 표 칸 갱신 알림', async () => {
+test('테마 창: 저장 종목 목록 · 테마 추가/한 줄 입력 · 끌어서 이동 · 다른 종목 검색해 지정 · 표 칸 갱신 알림', async () => {
     const browser = await chromium.launch({ headless: true, channel: 'msedge' });
     try {
         const page = await browser.newPage({ viewport: { width: 1400, height: 900 } }), puts = [], errors = [];
@@ -24,28 +24,45 @@ test('테마 창: 저장 종목 목록 · 테마 추가/대표 변경 · 다른 
         });
         await page.goto('http://market-page.test/');
         await page.evaluate(() => { window.__changed = []; document.addEventListener('stock-theme-changed', e => window.__changed.push(e.detail)); });
+        await page.addScriptTag({ content: fs.readFileSync('public/theme-input.js', 'utf8') });
         await page.addScriptTag({ content: fs.readFileSync('public/theme-manager.js', 'utf8') });
         await page.click('#themeManageBtn');
         await page.waitForSelector('.theme-mgr-row');
         const rows = page.locator('.theme-mgr-row');
         assert.equal(await rows.count(), 2, '표에 없어도 저장된 종목이 모두 보인다');
-        // 대표 바꾸기
+        // 한 줄 입력: 현재 값이 그대로 들어 있고, 쉼표로 고치면 맨 앞이 대표
         await rows.filter({ hasText: '라마바' }).locator('.theme-mgr-head').click();
-        await page.locator('.theme-choose', { hasText: '2차전지' }).click();
-        assert.deepEqual(puts.at(-1), { code: '000002', theme: '2차전지, 반도체' });
-        // 테마 추가(대표로)
-        await rows.filter({ hasText: '가나다' }).locator('.theme-mgr-head').click();
-        await page.locator('.theme-input').fill('로봇'); await page.keyboard.press('Enter');
+        const field = page.locator('.theme-input'), boldText = () => field.locator('b').allTextContents();
+        assert.equal(await field.evaluate(node => node.value), '반도체, 2차전지');
+        assert.deepEqual(await boldText(), ['반도체'], '맨 앞 테마만 굵게');
+        // 맨 앞 테마를 지우면 두 번째 테마가 바로 굵어진다(글자 지우는 도중에도)
+        await page.keyboard.press('Home'); for (let i = 0; i < 3; i++) await page.keyboard.press('Delete');
+        assert.equal(await field.evaluate(node => node.value), ', 2차전지');
+        assert.deepEqual(await boldText(), ['2차전지'], '대표가 바뀌면 굵기도 따라 바뀐다');
+        // 입력 중 커서가 흔들리지 않는다: 맨 앞에 새 테마를 치면 새 테마가 굵어지고 이어서 입력된다
+        await page.keyboard.press('Home'); await page.keyboard.type('AB');
+        assert.equal(await field.evaluate(node => node.value), 'AB, 2차전지');
+        assert.deepEqual(await boldText(), ['AB'], '앞에서 입력한 글자가 이어 붙고 굵게 보인다');
+        await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace'); // 다음 단계가 새로 입력하도록 비운다
+        await page.locator('.theme-input').fill('2차전지, 반도체, 로봇'); await page.keyboard.press('Enter');
+        assert.deepEqual(puts.at(-1), { code: '000002', theme: '2차전지, 반도체, 로봇' });
+        await page.locator('.theme-mgr-row', { hasText: '가나다' }).locator('.theme-mgr-head').click();
+        await page.locator('.theme-input').fill('로봇, AI'); await page.keyboard.press('Enter');
         assert.deepEqual(puts.at(-1), { code: '000001', theme: '로봇, AI' });
+        // 끌어서 옮기기: 가나다(로봇, AI)를 '2차전지' 묶음으로 → 2차전지가 대표, 옛 대표(로봇)는 빠지고 AI는 남음
+        await page.locator('.theme-mgr-row', { hasText: '가나다' }).dragTo(page.locator('.theme-mgr-groupbox[data-theme="2차전지"]'));
+        await page.waitForFunction(() => window.__changed.length === 3);
+        assert.deepEqual(puts.at(-1), { code: '000001', theme: '2차전지, AI' });
+        assert.equal(await page.locator('.theme-mgr-groupbox[data-theme="2차전지"] .theme-mgr-row').count(), 2, '묶음 안으로 옮겨졌다');
         // 검색으로 목록에 없는 종목에 새로 지정
         await page.locator('.theme-mgr-modal input[type=search]').fill('가나');
         await page.waitForSelector('.theme-mgr-section:has-text("다른 종목")');
         await page.locator('.theme-mgr-row', { hasText: '가나라' }).locator('.theme-mgr-head').click();
-        await page.locator('.theme-input').fill('방산'); await page.keyboard.press('Enter');
-        assert.deepEqual(puts.at(-1), { code: '000003', theme: '방산' });
-        await page.waitForFunction(() => window.__changed.length === 3);
+        await page.locator('.theme-input').fill('방산, 로봇'); await page.keyboard.press('Enter');
+        assert.deepEqual(puts.at(-1), { code: '000003', theme: '방산, 로봇' });
+        await page.waitForFunction(() => window.__changed.length === 4);
         const changed = await page.evaluate(() => window.__changed);
-        assert.deepEqual(changed.map(c => c.code), ['000002', '000001', '000003'], '표 칸을 갱신하는 알림이 저장마다 나간다');
+        assert.deepEqual(changed.map(c => c.code), ['000002', '000001', '000001', '000003'], '표 칸을 갱신하는 알림이 저장마다 나간다');
         assert.deepEqual(errors, []);
     } finally { await browser.close(); }
 });
