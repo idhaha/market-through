@@ -27,7 +27,7 @@ function kstDate(now) {
     return `${parts.year}${parts.month}${parts.day}`;
 }
 
-function createProgramNetBuyReader({ http, ttlMs = 30000, retryMs = 10000, concurrency = 4, now = Date.now, log = () => {} } = {}) {
+function createProgramNetBuyReader({ http, ttlMs = 30000, retryMs = 10000, concurrency = 4, now = Date.now, log = () => {}, onRows = null } = {}) {
     const cache = new Map(); // 키(종목코드+거래소 꼬리) → { value, at, retryAt }
     const running = new Map();
     let samples = 0;
@@ -48,6 +48,8 @@ function createProgramNetBuyReader({ http, ttlMs = 30000, retryMs = 10000, concu
                     const response = await http.post('https://api.kiwoom.com/api/dostk/mrkcond', { amt_qty_tp: '1', stk_cd: key, date: kstDate(now()) },
                         { headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}`, 'api-id': 'ka90008' }, timeout: 5000 });
                     const value = latestNetBuy(response.data?.stk_tm_prm_trde_trnsn);
+                    // 응답 줄을 그대로 넘겨 멀티 차트의 프로그램 선으로 남긴다(2026-12-28, 새 호출 없음). 실패해도 표 값에는 영향이 없다.
+                    try { onRows?.(key, response.data?.stk_tm_prm_trde_trnsn); } catch (error) { log(`[Warning] 프로그램 순매수 분 기록 실패 ${key}: ${error.message}`); }
                     cache.set(key, { value, at: now(), retryAt: 0 });
                     // 처음 몇 건은 응답 모양을 기록한다(실제 값이 당일 누적인지 장중에 로그로 확인하려고, 2026-12-22).
                     if (samples < 6) { samples++; const rows = response.data?.stk_tm_prm_trde_trnsn || []; log(`[프로그램 순매수 표본] ${key} 줄 ${rows.length} · 첫줄 ${rows[0]?.tm}=${rows[0]?.prm_netprps_amt} · 끝줄 ${rows.at(-1)?.tm}=${rows.at(-1)?.prm_netprps_amt} · 채택 ${value}`); }

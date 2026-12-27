@@ -127,16 +127,17 @@ function buildHandler({ nowText, openDate, closes }) {
     } };
     const dailyHttp = { post: async (url, body) => { const code = body.stk_cd.slice(0, 6); calls.ka10081.push(code); return { data: { return_code: 0, stk_dt_pole_chart_qry: dailyRows(closes[code]) }, headers: {} }; } };
     const watchlistScreen = createWatchlistScreen({ http: dailyHttp, now: () => fixed, gapMs: 0 });
-    const programCalls = [], marketCache = {}, snapshots = [], pastCalls = [], breakoutState = { date: '', rev: 0, params: {}, live: new Map(), members: new Map(), manual: [], manualDay: '' };
-    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'programNetBuy', 'stockThemes', 'tradingSession', 'watchlistScreen', 'watchlistBreakoutSeen', 'Date', 'breakoutState', 'watchlistPastDay', 'watchlistPastResult', 'watchlistSnapshots', 'watchlistSnapshotKey',
+    const programCalls = [], ticks = [], hidden = [], marketCache = {}, snapshots = [], pastCalls = [], breakoutState = { date: '', rev: 0, params: {}, live: new Map(), members: new Map(), manual: [], manualDay: '' };
+    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'programNetBuy', 'stockThemes', 'tradingSession', 'watchlistScreen', 'watchlistBreakoutSeen', 'Date', 'breakoutState', 'watchlistPastDay', 'watchlistPastResult', 'watchlistSnapshots', 'watchlistSnapshotKey', 'watchlistMinutes', 'readSettingsFile',
         code + '\nreturn watchlistRankHandler;')({ env: { KIWOOM_APPKEY: 'k', KIWOOM_SECRETKEY: 's' } }, async () => 't', axios, () => {}, marketCache, () => 'K',
         async items => ({ items: items.map(item => ({ ...item, concentration_rate: 7 })) }), () => {}, rankEtf, quiet,
         { read: async (codes, token, suffix) => { programCalls.push({ codes, suffix }); return new Map(codes.map(code => [code, 4321])); } },
         { attach: items => items.map(item => ({ ...item, theme: '반도체' })) }, { openDate }, watchlistScreen, new Map(), FixedDate,
         breakoutState, value => (/^\d{8}$/.test(String(value || '').replaceAll('-', '')) && String(value).replaceAll('-', '') < '20261201' ? String(value).replaceAll('-', '') : ''), async args => { pastCalls.push(args); return { success: true, items: [] }; },
-        { save: (day, key, payload) => { snapshots.push({ day, key, payload }); return true; } }, (grp, days, etf) => `${grp}|${days}|${etf ? 1 : 0}`);
+        { save: (day, key, payload) => { snapshots.push({ day, key, payload }); return true; } }, (grp, days, etf) => `${grp}|${days}|${etf ? 1 : 0}`,
+        { recordTicks: (day, minute, items) => { ticks.push({ day, minute, items }); return items.length; } }, () => ({ watchlistCustom: { hidden } }));
     const run = async (query = {}) => { let out, status = 200; await handler({ query: { grp_id: '074', etf: '0', ...query } }, { status(code) { status = code; return this; }, json: value => { out = value; } }); assert.equal(status, 200, JSON.stringify(out)); return out; };
-    return { run, calls, programCalls, lives, snapshots, pastCalls, breakoutState };
+    return { run, calls, programCalls, lives, snapshots, pastCalls, breakoutState, ticks, hidden };
 }
 const closesFor = () => ({ '000001': Array.from({ length: 30 }, (_, i) => 90 + i), '000002': Array.from({ length: 30 }, (_, i) => 90 + i), '000003': Array.from({ length: 30 }, (_, i) => 130 - i),
     '000004': Array.from({ length: 30 }, (_, i) => 90 + i), '000005': Array.from({ length: 10 }, (_, i) => 100 + i) });
@@ -240,4 +241,30 @@ test('핸들러(과거 날짜): 시세 조회 없이 그날 표를 돌려주고,
     assert.equal(breakoutState.params.days, 20);
     await run({ high_days: '20', date: '2026-12-30' }); // 오늘보다 뒤 날짜는 오늘 표로
     assert.equal(calls.ka10095.length, 1);
+});
+
+test('멀티 차트 분 기록: 장 중 표를 조회하면 같은 ka10095 응답을 남기고, 숨긴 종목 · 장 시작 전 · 휴장일에는 남기지 않는다', async () => {
+    const closes = closesFor();
+    // 장 중: 표의 종목 5개 중 숨긴 1개를 뺀 4개를 남기고, 직접 넣은 종목도 같은 ka10095 호출에 실어 받는다(100개 이하)
+    const live = buildHandler({ nowText: '2026-12-22T10:03:30+09:00', openDate: () => true, closes });
+    live.hidden.push('000005'); live.breakoutState.manual.push({ code: '000009', name: '직접' }); live.lives['000009'] = { cur: 50, high: 55 };
+    await live.run();
+    assert.equal(live.calls.ka10095.length, 1, '호출은 한 번');
+    assert.ok(live.calls.ka10095[0].includes('000009_AL'), '직접 넣은 종목도 같은 호출에 실린다');
+    assert.equal(live.ticks.length, 1);
+    assert.equal(live.ticks[0].day, '20261222'); assert.equal(live.ticks[0].minute, 10 * 60 + 3);
+    const codes = live.ticks[0].items.map(item => item.code).sort();
+    assert.deepEqual(codes, ['000001', '000002', '000003', '000004', '000009'], '숨긴 000005는 남기지 않는다');
+    const first = live.ticks[0].items.find(item => item.code === '000001');
+    assert.equal(first.price, 126); assert.equal(first.high, 130); assert.equal(first.qty, 5000); assert.equal(first.strength, 120.5);
+    assert.equal(first.amount, 1001, '거래대금은 ka10095 trde_prica 그대로(백만원)');
+    // 장 시작 전(07:30), 휴장일: 직전 거래일 값이 올 수 있어 남기지 않는다
+    const before = buildHandler({ nowText: '2026-12-22T07:30:00+09:00', openDate: () => true, closes });
+    await before.run(); assert.equal(before.ticks.length, 0, '장 시작 전');
+    const closed = buildHandler({ nowText: '2026-12-26T11:00:00+09:00', openDate: () => false, closes });
+    await closed.run(); assert.equal(closed.ticks.length, 0, '휴장일');
+    // 100개를 넘으면 직접 넣은 종목은 싣지 않는다
+    const many = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes });
+    for (let k = 0; k < 100; k++) many.breakoutState.manual.push({ code: String(300000 + k), name: 'x' });
+    await many.run(); assert.ok(many.calls.ka10095.every(list => list.length <= 5), '표의 종목만 호출');
 });

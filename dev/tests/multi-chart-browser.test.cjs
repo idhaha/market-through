@@ -8,6 +8,7 @@ const { createStrengthService } = require('../../strength-service');
 const { createKiwoomMinuteStore } = require('../../kiwoom-minute-store');
 const { createSupplyService } = require('../../supply-service');
 const { createBrokerStockSupply } = require('../../broker-stock-supply');
+const { createWatchlistMinutes } = require('../../watchlist-minutes');
 
 const publicDir = path.join(__dirname, '..', '..', 'public');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-tracking-ui-'));
@@ -72,12 +73,16 @@ const breakout = {
     addManual: code => { calls.push(['manual', code]); if (!state.manual.includes(code)) state.manual.push(code); state.rev++; return breakout.view(); },
     removeManual: code => { calls.push(['unmanual', code]); state.manual = state.manual.filter(item => item !== code); state.rev++; return breakout.view(); }
 };
+// 전고 돌파 표를 조회하며 남긴 분 기록(2026-12-28): 저장 자료가 없는 100008에 오늘 08:00~14:30 기록을 미리 넣어 둔다.
+const minutes = createWatchlistMinutes({ directory: path.join(root, 'watchlist-minutes') });
+for (let m = 540; m <= 870; m++) minutes.recordTicks('20261208', m, [{ code: '100008', price: 30000 + Math.round(300 * wave(m, 5)), high: 30500, low: 29500, qty: (m - 539) * 1000, amount: (m - 539) * 30, strength: 100 + Math.round(20 * wave(m, 6)) }]);
+minutes.recordProgram('20261208', '100008', [{ tm: '143000', prm_netprps_amt: '+500' }, { tm: '120000', prm_netprps_amt: '-300' }], 870);
 const userSettings = path.join(root, 'user_settings_autosaved.json');
 fs.writeFileSync(userSettings, JSON.stringify({ tabs: [], contents: {} }));
 const tracking = createMultiTracking({
     supply: { get store() { return supply.store; }, configure: (...args) => supply.configure(...args) },
     supplyMinute: query => kis.query(query), supplyDays: code => kis.store.dates(code),
-    strength, minuteStore, openDate, session, now, settingsFile: () => userSettings, marketsOf: () => ({}), breakout,
+    strength, minuteStore, openDate, session, now, settingsFile: () => userSettings, marketsOf: () => ({}), breakout, minutes,
     searchStocks: async query => [{ code: '100006', name: '시험종목6' }, { code: '100007', name: '시험종목7' }].filter(stock => stock.name.includes(query))
 });
 
@@ -134,6 +139,36 @@ const tracking = createMultiTracking({
         breakout.setDate('');
         await page.waitForFunction(() => document.getElementById('chartDate').value === '' && document.querySelectorAll('.tile').length >= 3, null, { timeout: 8000 });
         assert.equal(await page.isVisible('#chartDateReset'), false);
+        // 6. 분봉 크기(2026-12-28): 기본 3분, 바꾸면 기억하고 자료는 chart=1로 받는다
+        assert.equal(await page.inputValue('#candle'), '3');
+        assert.equal(requests.filter(r => r.path === '/multi-tracking/data').every(r => r.query.chart === '1'), true, '멀티 차트는 chart=1로 받는다');
+        // 7. 저장 자료가 없는 종목도 전고 돌파 표 조회로 남긴 분 기록(가격 · 대금 · 체결강도 · 프로그램)이 나온다
+        breakout.addManual('100008');
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100008"]'));
+        await page.locator('.tile[data-code="100008"]').scrollIntoViewIfNeeded();
+        const hoverInfo = async (fraction, code = '100008') => {
+            const box = await page.locator(`.tile[data-code="${code}"] canvas`).boundingBox();
+            await page.mouse.move(box.x + (box.width - 36) * fraction, box.y + box.height / 2);
+            await page.waitForFunction(selector => /\d{2}-\d{2} \d{2}:\d{2}/.test(document.querySelector(selector)?.textContent || ''), `.tile[data-code="${code}"] .info`);
+            return page.locator(`.tile[data-code="${code}"] .info`).textContent();
+        };
+        // 가로축 450분 중 12:00(= 08:00 + 240분)의 묶음 칸(프로그램 기록이 있는 분)
+        const early = await hoverInfo(.5344);
+        assert.match(early, /대금/, '거래대금이 보인다: ' + early);
+        assert.match(early, /강도/, '체결강도가 보인다: ' + early);
+        assert.match(early, /프 /, '프로그램이 보인다: ' + early);
+        // 3분봉 → 5분봉: 같은 칸이 다시 그려지고 설정이 남는다. 1분 막대 하나(30백만원)가 묶음 합계(5분 = 150백만원)로 바뀐다.
+        const amountOf = text => /대금 ([0-9.]+)(억|천만|백만|천|만|십만)?/.exec(text)?.[0];
+        const three = amountOf(early);
+        await page.selectOption('#candle', '5');
+        await page.waitForFunction(() => localStorage.getItem('multi-tracking-candle') === '5');
+        const five = amountOf(await hoverInfo(.5344));
+        // 등록 종목은 외국인 · 기관 · 프로그램을 모두 그린다(순서 프 · 외 · 기)
+        await page.locator('.tile[data-code="100001"]').scrollIntoViewIfNeeded();
+        const registered = await hoverInfo(.5344, '100001');
+        assert.match(registered, /프 .*외 .*기 /, '등록 종목은 외국인 · 기관도 보인다: ' + registered);
+        assert.match(registered, /대금/, '등록 종목도 거래대금이 보인다: ' + registered);
+        assert.notEqual(five, three, '분봉 크기를 바꾸면 거래대금 묶음이 달라진다: ' + three + ' / ' + five);
         assert.equal(brokerCalls.length, 0, '증권사를 부르지 않는다: ' + JSON.stringify(brokerCalls));
         assert.deepEqual(errors, []);
     } finally { await browser.close(); server.close(); }

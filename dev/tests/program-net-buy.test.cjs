@@ -42,3 +42,12 @@ test('실패하면 이전 값을 두고 10초 뒤에 다시 · 늦은 응답은 
     assert.ok(Date.now() - started < 1000, '늦은 응답을 기다리지 않는다');
     assert.equal(late.get('000660'), null);
 });
+
+test('응답 줄을 onRows로 넘긴다(멀티 차트 프로그램 선, 2026-12-28). onRows가 던져도 표 값은 그대로다', async () => {
+    const seen = [];
+    const http = { post: async () => ({ data: { stk_tm_prm_trde_trnsn: [{ tm: '090100', prm_netprps_amt: '10' }, { tm: '090200', prm_netprps_amt: '--4' }] } }) };
+    const reader = createProgramNetBuyReader({ http, now: () => Date.parse('2026-12-28T01:00:00Z'), onRows: (key, rows) => { seen.push({ key, rows }); throw new Error('기록 실패'); }, log: () => {} });
+    const values = await reader.read(['005930'], 'token', '_AL');
+    assert.equal(seen.length, 1); assert.equal(seen[0].key, '005930_AL'); assert.equal(seen[0].rows.length, 2);
+    assert.equal(values.get('005930'), -4);
+});

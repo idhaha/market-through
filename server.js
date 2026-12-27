@@ -67,7 +67,13 @@ function resolveKiwoomMarketType(basicInfo, fallback = 'Q') {
 const kiwoomQuotes = require('./kiwoom-quotes').createKiwoomQuotes({ http: axios });
 
 // 순위표 프로그램 순매수 금액(백만원, 2026-12-22): 종목별 ka90008 + 30초 재사용. program-net-buy.js 참고.
-const programNetBuy = require('./program-net-buy').createProgramNetBuyReader({ http: axios, log: message => fileLog(message) });
+const programNetBuy = require('./program-net-buy').createProgramNetBuyReader({ http: axios, log: message => fileLog(message),
+    // 응답의 시간별 줄을 멀티 차트의 프로그램 선으로 남긴다(2026-12-28). 거래일 장 중에 전고 돌파 표가 기록한 종목만 남긴다.
+    onRows: (key, rows) => {
+        const now = new Date(Date.now() + 9 * 3600000), minute = now.getUTCHours() * 60 + now.getUTCMinutes();
+        if (tradingSession.openDate(now.toISOString().slice(0, 10)) !== true) return;
+        watchlistMinutes.recordProgram(now.toISOString().slice(0, 10).replaceAll('-', ''), String(key).replace(/_(AL|NX)$/i, ''), rows, minute);
+    } });
 
 // 시가총액 확인용 표본(2026-12-23): 순위표가 쓰는 ka10095의 mac(억원)을 주식수 × 현재가와 맞춰 보도록 처음 6건만 서버 기록에 남긴다.
 let marketCapSamples = 0;
@@ -184,6 +190,8 @@ const viWindowAccess = require('./vi-monitor-routes').createViWindowAccess({ ses
 // 대주 StopLoss 독립창(2026-11-20): 데스크톱 앱 안의 대주창은 메인 화면이 받은 토큰(X-SS-Token)으로 대주 API를 쓴다.
 const shortStopLossWindow = require('./short-stoploss-window').createShortStopLossWindowAccess({ session: req => getSessionFromRequest(req), allowed: req => req.authUser?.email === AUTH_ADMIN_EMAIL });
 // 멀티 트래킹 독립창(2026-12-08, docs/MULTI_TRACKING_POLICY.md): 저장 파일만 읽는다. 서비스들은 아래에서 만들어지므로 늦게 가져다 쓴다.
+// 전고 돌파 표를 조회할 때 받는 ka10095 · ka90008 응답의 분 기록(2026-12-28, 최근 7일). 멀티 차트가 등록되지 않은 종목의 분봉 · 거래대금 · 체결강도 · 프로그램을 그린다.
+const watchlistMinutes = require('./watchlist-minutes').createWatchlistMinutes({ directory: path.join(__dirname, 'data', 'watchlist-minutes'), log: message => fileLog(message) });
 const multiTracking = require('./multi-tracking').createMultiTracking({
     supply: { get store() { return supplyService.store; }, configure: (...args) => supplyService.configure(...args) },
     supplyMinute: query => kisStockSupplyService.query(query), supplyDays: code => kisStockSupplyService.store.dates(code),
@@ -195,7 +203,7 @@ const multiTracking = require('./multi-tracking').createMultiTracking({
     marketsOf: codes => concentrationChartService.marketsOf(codes),
     // 멀티 차트 창(2026-12-27): 전고 돌파 표의 날짜 · 종목과 같은 상태를 읽고 바꾼다(아래 breakoutChart).
     breakout: { view: () => breakoutChart.view(), setDate: date => breakoutChart.setDate(date), list: () => breakoutChart.list(), hide: code => breakoutChart.hide(code), addManual: (code, name) => breakoutChart.addManual(code, name), removeManual: code => breakoutChart.removeManual(code) },
-    searchStocks: query => concentrationChartService.searchStocksReady(query)
+    searchStocks: query => concentrationChartService.searchStocksReady(query), minutes: watchlistMinutes
 });
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
@@ -1642,9 +1650,12 @@ async function watchlistRankHandler(req, res) {
         // 2. ka10095 (관심종목정보요청)를 통한 일괄 시세/거래대금/종목명 조회 (한 번의 요청으로 최대 100개 종목 조회 가능)
         const batchMap = {};
         // ka10095는 한 번에 100종목까지라 100개씩 나눠 부른다(그룹은 보통 100종목 이하라 대개 한 번).
-        for (let from = 0; from < stockCodes.length; from += 100) {
+        // 멀티 차트에 직접 넣은 종목도 같은 응답으로 받는다(합쳐서 100종목 이하일 때만, 넘으면 표의 종목만).
+        const manualCodes = breakoutState.manual.map(item => item.code).filter(code => code && !stockCodes.includes(code));
+        const batchCodes = stockCodes.length + manualCodes.length <= 100 ? [...stockCodes, ...manualCodes] : stockCodes;
+        for (let from = 0; from < batchCodes.length; from += 100) {
             try {
-                const part = stockCodes.slice(from, from + 100);
+                const part = batchCodes.slice(from, from + 100);
                 const batchCdString = part.map(c => `${c}_AL`).join('|');
                 fileLog(`Step 3-A: ka10095 관심종목 일괄 조회 시도 (${part.length}개 종목)...`);
                 const batchResponse = await axios.post(
@@ -1676,7 +1687,11 @@ async function watchlistRankHandler(req, res) {
                             mkt_cap: bItem.mac ?? null,
                             cur: price(bItem.cur_prc),
                             high: price(bItem.high_pric),
-                            vol: bItem.trde_qty == null ? null : price(bItem.trde_qty)
+                            vol: bItem.trde_qty == null ? null : price(bItem.trde_qty),
+                            // 멀티 차트 분 기록용(같은 응답)
+                            low: price(bItem.low_pric), dt: String(bItem.dt || ''),
+                            amount: bItem.trde_prica == null ? null : price(bItem.trde_prica),
+                            power: bItem.cntr_str == null || bItem.cntr_str === '' ? null : Number(String(bItem.cntr_str).replace(/[+,\s]/g, ''))
                         };
                         // 이름 캐싱
                         if (bItem.stk_nm && (!marketCache[bCode] || !marketCache[bCode].name)) {
@@ -1820,6 +1835,17 @@ async function watchlistRankHandler(req, res) {
         const kstNow = new Date(Date.now() + 9 * 3600000);
         const openToday = tradingSession.openDate(kstNow.toISOString().slice(0, 10)); // true · false · null(달력 모름)
         const liveSession = openToday === true ? kstNow.getUTCHours() * 60 + kstNow.getUTCMinutes() >= 480 : openToday === false ? false : null;
+        // 멀티 차트용 분 기록(2026-12-28): 거래일 장 중(08:00~20:00)에 오늘 값이 온 종목만, 숨긴 종목은 빼고 남긴다. 새 호출은 없다.
+        if (liveSession === true) {
+            try {
+                const hiddenCodes = new Set(Array.isArray(readSettingsFile()?.watchlistCustom?.hidden) ? readSettingsFile().watchlistCustom.hidden : []);
+                const todayCompact = kstNow.toISOString().slice(0, 10).replaceAll('-', '');
+                const minuteNow = kstNow.getUTCHours() * 60 + kstNow.getUTCMinutes();
+                const ticks = Object.entries(batchMap).filter(([code, row]) => !hiddenCodes.has(code) && row.cur > 0 && (!row.dt || row.dt === todayCompact))
+                    .map(([code, row]) => ({ code, price: row.cur, high: row.high || null, low: row.low || null, qty: row.vol, amount: row.amount, strength: Number.isFinite(row.power) ? row.power : null }));
+                watchlistMinutes.recordTicks(todayCompact, minuteNow, ticks);
+            } catch (error) { fileLog(`[Warning] 멀티 차트 분 기록 실패: ${error.message}`); }
+        }
         const history = await watchlistScreen.read(enrichedItems.map(item => item.stk_cd), accessToken);
         const matched = [];
         let checked = 0, noLive = 0, shortHistory = 0;

@@ -13,7 +13,7 @@ const LAUNCH_MS = 5 * 60000, GRANT_MS = 86400000;
 const RANK_ROWS = 20, MAX_CODES = 20, OPEN = 480, CLOSE = 1200;
 const CODE = /^[0-9A-Za-z]{6}$/, DAY = /^\d{4}-\d{2}-\d{2}$/;
 // 화면 설정(2026-12-09): 메인 화면 설정 파일(user_settings)의 multiTracking 칸에 저장해 어느 PC에서 열어도 같다. 아래 이름과 값만 받는다.
-const SETTINGS = { tab: /^(rank|reg)$/, rankview: /^(all|turnover|views)$/, cols: /^[0-9]{1,2}$/, height: /^[0-9]{3}$/, range: /^(30|50|100|auto)$/,
+const SETTINGS = { candle: /^(1|2|3|5|10)$/, tab: /^(rank|reg)$/, rankview: /^(all|turnover|views)$/, cols: /^[0-9]{1,2}$/, height: /^[0-9]{3}$/, range: /^(30|50|100|auto)$/,
     strong: /^((ge|le)[0-9]{2,3})?$/, trend: /^(all|up|down)$/, step: /^([1-9]|[12][0-9]|30)$/, method: /^(A|B|C)$/, gap: /^([1-9]|[1-5][0-9]|60)$/, rates: /^(0|0\.[0-9]{1,2}|[1-4](\.[0-9]{1,2})?)$/, ratep: /^(0|0\.[0-9]{1,2}|[1-4](\.[0-9]{1,2})?)$/, angles: /^(0|[1-5]?5|[1-6]0)$/, anglep: /^(0|[1-5]?5|[1-6]0)$/, mas: /^([2-9]|1[0-9]|20)$/, map: /^([2-9]|1[0-9]|20)$/, bars: /^([1-9]|[1-4][0-9]|50)$/, hits: /^([1-9]|[1-4][0-9]|50)$/, unit: /^(qty|amt)$/, pins: /^([0-9A-Za-z]{6}(,[0-9A-Za-z]{6}){0,99})?$/, topmost: /^(true|false)$/, anyday: /^(true|false)$/, 'theme-colors': /^[{][^]{0,4000}[}]$/ };
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
 const kstDay = t => new Date(t + 9 * 3600000).toISOString().slice(0, 10);
@@ -24,7 +24,7 @@ const price = value => { const n = Math.abs(Number(String(value ?? '').replace(/
 const rankCode = value => { const text = String(value || '').replace(/_(AL|NX)$/i, '').replace(/[^0-9A-Za-z]/g, ''); return text.length === 7 && text.startsWith('A') ? text.slice(1) : text; };
 
 function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minuteStore, openDate = () => null, openDelays = () => ({}), marketsOf = () => ({}),
-    session, settingsFile = null, daily = null, breakout = null, searchStocks = null, now = Date.now, log = () => {} }) {
+    session, settingsFile = null, daily = null, breakout = null, searchStocks = null, minutes = null, now = Date.now, log = () => {} }) {
     // ---- 화면 설정 저장: 메인 화면 설정 파일의 한 칸(모든 계정 공통, 메인 화면 설정과 같은 방식)
     function readSettings() {
         try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); }
@@ -220,7 +220,29 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         values.sort((a, b) => a - b);
         return values[values.length >> 1] || values.reduce((a, b) => a + b, 0) / values.length || null;
     }
-    async function stockDay(code, day, since) {
+    // 멀티 차트(2026-12-28): 거래대금 막대용 분별 거래대금(백만원). 저장된 분 거래량 × 종가의 근사값이다(등록 종목).
+    // 지난 날은 1분봉의 거래량, 오늘은 체결강도 파일의 누적 거래량에서 바로 앞 기록과 2분 안일 때만 차이를 구한다.
+    function approxAmount(code, day, today) {
+        const out = [];
+        if (day < today) {
+            let file = null;
+            try { file = minuteStore.read(`${code}_AL`, day.replaceAll('-', '')); } catch {}
+            for (const row of file?.rows || []) {
+                const minute = clockMinute(String(row.cntr_tm)), qty = price(row.trde_qty), close = price(row.cur_prc);
+                if (inSession(minute) && qty != null && close != null) out.push([minute, qty * close / 1000000]);
+            }
+            if (out.length) return out.sort((a, b) => a[0] - b[0]);
+        }
+        let before = null;
+        for (const point of safe(() => strength.stored(code, day)).slice().sort((a, b) => String(a.time).localeCompare(String(b.time)))) {
+            const minute = clockMinute(String(point.time)), volume = Number(point.volume), cost = price(point.price);
+            if (!inSession(minute) || !Number.isFinite(volume) || cost == null) continue;
+            if (before && minute - before.minute <= 2 && volume >= before.volume) out.push([minute, (volume - before.volume) * cost / 1000000]);
+            before = { minute, volume };
+        }
+        return out;
+    }
+    async function stockDay(code, day, since, chart = false) {
         const today = kstDay(now()), from = row => row[0] >= since;
         const strong = strengthRows(code, day);
         const candles = day < today ? candleRows(code, day) : [];
@@ -237,22 +259,33 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         // 전일 종가(2026-12-18, 같은 날 고침): 가격 오른쪽 등락률(%)의 기준은 HTS와 같도록 **정규장 공식 종가(그 날 바로 앞 거래일 15:30 가격)**다.
         // 일봉 종가(cur_prc)는 NXT 애프터 마감(20:00) 값이라 쓰지 않는다. 저장된 1분봉(최근 7거래일)에서 읽고, 없으면 null(화면이 % 표시를 생략한다).
         const regular = candleRows(code, previousOpenDay(day)).filter(row => row[0] <= 15 * 60 + 30).at(-1);
-        return {
+        const result = {
             base: regular ? regular[4] : null,
             cell, axis,
             price: candles.length ? { type: 'candle', rows: candles.filter(from) } : { type: 'line', rows: line.filter(from) },
             strength: strong.filter(point => Number.isFinite(point.value)).map(point => [point.minute, point.value]).filter(from),
             supply: supplied.filter(from)
         };
+        if (!chart) return result;
+        // 멀티 차트: 전고 돌파 표를 조회하며 남긴 분 기록(오늘 하루)이 더 촘촘하면 그것을 쓴다. 등록 종목의 저장 자료는 그대로 우선한다.
+        const rec = minutes ? minutes.read(code, day.replaceAll('-', '')) : { candles: [], strength: [], amount: [], program: [] };
+        if (result.price.type === 'line' && rec.candles.length > result.price.rows.length) result.price = { type: 'candle', rows: rec.candles.filter(from) };
+        if (rec.strength.length > result.strength.length) result.strength = rec.strength.filter(from);
+        const programRows = supplied.filter(row => row[3] != null && row[3] !== 0).length;
+        result.supplyKind = 'shares';
+        if (rec.program.length > programRows) { result.supply = rec.program.map(([minute, value]) => [minute, null, null, value]).filter(from); result.supplyKind = 'amount'; }
+        const approx = approxAmount(code, day, today);
+        result.amount = (rec.amount.length > approx.length ? rec.amount : approx).filter(from);
+        return result;
     }
     async function data(input = {}) {
         const day = String(input.date || ''), since = Number(input.since || 0);
         const codes = [...new Set(String(input.codes || '').split(',').filter(Boolean))];
         if (!DAY.test(day) || day > kstDay(now()) || !codes.length || codes.length > MAX_CODES || codes.some(code => !CODE.test(code)) || !Number.isFinite(since))
             throw failure('잘못된 멀티 트래킹 조회 조건입니다.');
-        const stocks = {};
+        const stocks = {}, chart = input.chart === '1';
         for (const code of codes) {
-            stocks[code] = await stockDay(code, day, since);
+            stocks[code] = await stockDay(code, day, since, chart);
             await new Promise(resolve => setImmediate(resolve)); // 파일 읽기가 이어져도 다른 요청 · 주문 감시가 밀리지 않게
         }
         // 오늘을 볼 때만 장중 축 성장 곡선이 필요하다(지난 날은 그날 마감 축을 그대로 쓴다)

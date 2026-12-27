@@ -39,7 +39,7 @@
     const timeOf = (day, minute) => Date.parse(day + 'T' + hhmm(minute) + ':00+09:00');
 
     // ---- 설정 기억(2026-12-09): 서버의 설정 파일에 저장해 어느 PC에서 열어도 같다. 이 PC의 localStorage는 서버를 읽기 전의 임시값이다.
-    const PREFS = ['tab', 'rankview', 'cols', 'height', 'range', 'strong', 'trend', 'method', 'mas', 'map', 'gap', 'angles', 'anglep', 'rates', 'ratep', 'step', 'bars', 'hits', 'unit', 'pins', 'anyday', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
+    const PREFS = ['candle', 'tab', 'rankview', 'cols', 'height', 'range', 'strong', 'trend', 'method', 'mas', 'map', 'gap', 'angles', 'anglep', 'rates', 'ratep', 'step', 'bars', 'hits', 'unit', 'pins', 'anyday', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
     let unsent = null;
     // 핀(2026-12-09): 핀을 누른 종목은 체결강도 범위 · 추세 필터에 걸려도 늘 보인다. 찾기는 핀 종목에도 적용한다. 코드를 쉼표로 이어 저장한다.
     let pins = new Set();
@@ -115,7 +115,8 @@
     const amounts = new WeakMap();
     function flowRows(part) {
         if (!part) return [];
-        if ($('unit').value !== 'amt') return part.supply;
+        if (CHART && part.supplyKind === 'amount') return part.supply; // 전고 돌파 표에서 남긴 프로그램 순매수는 이미 금액(원)이다
+        if (!CHART && $('unit').value !== 'amt') return part.supply;
         const hit = amounts.get(part.supply);
         if (hit && hit.prices === part.price.rows) return hit.rows;
         const prices = part.price.rows, before = [0, 0, 0], total = [0, 0, 0];
@@ -181,13 +182,14 @@
         const join = (before, after) => [...(before || []).filter(row => row[0] < since), ...after];
         cache.get(day).set(code, old ? {
             price: old.price.type === part.price.type ? { type: part.price.type, rows: join(old.price.rows, part.price.rows) } : part.price,
-            strength: join(old.strength, part.strength), supply: join(old.supply, part.supply), cell: part.cell, axis: part.axis, base: part.base
+            strength: join(old.strength, part.strength), supply: join(old.supply, part.supply), cell: part.cell, axis: part.axis, base: part.base,
+            amount: part.amount ? join(old.amount, part.amount) : undefined, supplyKind: part.supplyKind
         } : part);
     }
     async function fetchCodes(day, codes, since) {
         for (let i = 0; i < codes.length; i += BATCH) {
             const part = codes.slice(i, i + BATCH);
-            const body = await request('/api/multi-tracking/data?' + new URLSearchParams({ date: day, codes: part.join(','), since: String(since) }));
+            const body = await request('/api/multi-tracking/data?' + new URLSearchParams({ date: day, codes: part.join(','), since: String(since), ...(CHART ? { chart: '1' } : {}) }));
             for (const [code, value] of Object.entries(body.stocks)) merge(code, day, value, since);
             if (body.curve) curve = body.curve;
         }
@@ -232,21 +234,44 @@
     }
 
     // ---- 그리기
+    // 멀티 차트(2026-12-28): 분봉 크기(1 · 2 · 3 · 5 · 10분, 기본 3). 1분 자료를 08:00부터 크기 단위로 묶는다.
+    // 가격은 시 · 고 · 저 · 종, 체결강도 · 프로그램은 묶음의 마지막 값, 거래대금은 합. 묶음의 시각은 시작 분이다.
+    const barSize = () => CHART ? Number($('candle')?.value) || 3 : 1;
+    const bucketOf = minute => { const n = barSize(); return n === 1 ? minute : OPEN + Math.floor((minute - OPEN) / n) * n; };
+    const barMemo = new WeakMap();
+    function barred(part) {
+        if (!CHART || !part) return part;
+        const n = barSize(), hit = barMemo.get(part);
+        if (hit && hit.n === n) return hit.value;
+        const pack = (rows, fold) => {
+            const groups = new Map();
+            for (const row of rows || []) { const key = bucketOf(row[0]); groups.set(key, groups.has(key) ? fold(groups.get(key), row, key) : fold(null, row, key)); }
+            return [...groups.values()];
+        };
+        const last = (before, row, key) => [key, ...row.slice(1)];
+        const candle = (before, row, key) => before ? [key, before[1], Math.max(before[2], row[2]), Math.min(before[3], row[3]), row[4]] : [key, row[1], row[2], row[3], row[4]];
+        const price = part.price.type === 'candle' ? { type: 'candle', rows: pack(part.price.rows, candle) } : { type: 'line', rows: pack(part.price.rows, last) };
+        const value = { ...part, price, strength: pack(part.strength, last), supply: pack(part.supply, last), amount: pack(part.amount, (before, row, key) => [key, (before?.[1] || 0) + row[1]]) };
+        barMemo.set(part, { n, value });
+        return value;
+    }
     const rowAt = (rows, minute) => rows?.find(row => row[0] === minute) || null;
     function draw(tile) {
         const { code, canvas } = tile, w = canvas.clientWidth, h = canvas.clientHeight, ratio = devicePixelRatio || 1;
         if (!w || !overview) return;
         canvas.width = w * ratio; canvas.height = h * ratio;
         const c = canvas.getContext('2d'); c.scale(ratio, ratio); c.clearRect(0, 0, w, h);
-        const pw = w - AXIS, plot = h - 12, third = plot / 3;
+        const parts = CHART ? 4 : 3, pw = w - AXIS, plot = h - 12, third = plot / parts, bar = barSize();
         const [from, to] = viewRange(), perMinute = pw / (to - from), dw = SPAN * perMinute;
-        const areas = { price: [3, third - 6], strength: [third + 6, third - 11], supply: [third * 2 + 3, third - 6] };
+        const areas = CHART
+            ? { price: [3, third - 6], amount: [third + 3, third - 6], strength: [third * 2 + 6, third - 11], supply: [third * 3 + 3, third - 6] }
+            : { price: [3, third - 6], strength: [third + 6, third - 11], supply: [third * 2 + 3, third - 6] };
         const starts = days.map((day, i) => dayStart(i));
         const x = (i, m) => (starts[i] + m - OPEN - from) * perMinute;
         const seen = (i, m) => { const u = starts[i] + m - OPEN; return u >= from && u <= to; };
         // 확대하면 밖의 점을 잇는 선이 옆 축 · 옆 영역으로 넘치지 않게 영역마다 자른다
         const clipped = ([top, height], paint) => { c.save(); c.beginPath(); c.rect(0, top - 2, pw, height + 4); c.clip(); paint(); c.restore(); };
-        const data = days.map(day => dataOf(code, day));
+        const data = days.map(day => barred(dataOf(code, day)));
         // 추세 조건을 만족한 시점의 점(마지막 날만): 선 위에 흰 테두리의 검은 점
         // 점은 보이는 모든 날에 찍는다(더 불러온 지난날 포함, 2026-12-12)
         const trends = $('trend').value === 'all' ? [] : days.map(day => trendHits(code, true, day));
@@ -270,7 +295,7 @@
         const baseline = py => { c.save(); c.strokeStyle = '#64748b'; c.lineWidth = 1; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(0, Math.round(py) + .5); c.lineTo(pw, Math.round(py) + .5); c.stroke(); c.restore(); };
         const empty = area => { c.fillStyle = '#94a3b8'; c.textAlign = 'center'; c.fillText('저장 자료 없음', pw / 2, area[0] + area[1] / 2 + 3); c.textAlign = 'left'; };
         c.font = '10px sans-serif'; c.lineWidth = 1; c.strokeStyle = '#e2e8f0';
-        for (const y of [third, third * 2, plot]) { c.beginPath(); c.moveTo(0, y); c.lineTo(pw, y); c.stroke(); }
+        for (const y of CHART ? [third, third * 2, third * 3, plot] : [third, third * 2, plot]) { c.beginPath(); c.moveTo(0, y); c.lineTo(pw, y); c.stroke(); }
         const inside = px => px >= 0 && px <= pw;
         days.forEach((day, i) => {
             const start = x(i, OPEN);
@@ -317,7 +342,7 @@
                     return;
                 }
                 // 폭이 좁으면 몇 분씩 묶어 그린다(약 2px마다 한 봉)
-                const size = Math.max(1, Math.ceil(2 / perMinute)), groups = new Map();
+                const size = CHART ? Math.max(bar, Math.ceil(Math.ceil(2 / perMinute) / bar) * bar) : Math.max(1, Math.ceil(2 / perMinute)), groups = new Map();
                 const width = Math.max(1.5, Math.min(9, size * perMinute * .7));
                 for (const row of rows) { const key = Math.floor((row[0] - OPEN) / size); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(row); }
                 for (const group of groups.values()) {
@@ -340,6 +365,25 @@
                 put(now, ny, true);
             }
         } else empty(areas.price);
+        // 거래대금(멀티 차트만, 2026-12-28): 분봉 크기별 합계 막대. 캔들이면 종가가 시가 이상일 때 빨강, 아니면 파랑. 세로축은 보이는 구간의 최대값.
+        if (CHART) {
+            const volumes = data.flatMap((part, i) => (part?.amount || []).filter(row => seen(i, row[0])).map(row => row[1]));
+            if (volumes.length) {
+                const top = Math.max(...volumes) || 1, [areaTop, areaHeight] = areas.amount, floor = areaTop + areaHeight;
+                const y = value => floor - value / top * areaHeight, width = Math.max(1.5, Math.min(9, bar * perMinute * .7));
+                clipped(areas.amount, () => data.forEach((part, i) => {
+                    for (const row of part?.amount || []) {
+                        const candle = part.price.type === 'candle' ? rowAt(part.price.rows, row[0]) : null;
+                        c.fillStyle = candle ? (candle[4] >= candle[1] ? 'rgba(220,38,38,.75)' : 'rgba(37,99,235,.75)') : 'rgba(100,116,139,.75)';
+                        c.fillRect(x(i, row[0]), y(row[1]), width, Math.max(1, floor - y(row[1])));
+                    }
+                }));
+                c.fillStyle = '#475569'; c.font = '10px sans-serif';
+                let size = 10, text = money(top * 1000000);
+                while (size > 7 && c.measureText(text).width > AXIS - 4) { size--; c.font = size + 'px sans-serif'; }
+                c.fillText(text, pw + 3, areaTop + 8); c.font = '10px sans-serif';
+            } else empty(areas.amount);
+        }
         // 체결강도: 100%가 늘 영역 가운데. 강도 축 선택이 숫자면 모든 종목이 같은 범위이고 넘는 부분은 그리지 않는다(영역에서 잘림. 세로선 값은 실제 값).
         // '자동'이면 종목마다 자료가 다 들어오게 연다.
         const strong = data.flatMap(part => part ? part.strength.map(row => row[1]) : []);
@@ -369,7 +413,8 @@
             dotsAt(t => t.s, i => data[i]?.strength, 1, y, areas.strength);
         } else empty(areas.strength);
         // 종목수급: 0은 그리지 않고 선을 끊는다(종목 수급 카드와 같은 정책)
-        const flowData = data.map(flowRows), amount = $('unit').value === 'amt';
+        const flowData = data.map(flowRows), amount = CHART || $('unit').value === 'amt';
+        // 멀티 차트는 금액으로 그린다(전고 돌파 표 기록만 있는 종목은 프로그램만 있다).
         const hasFlow = flowData.some(rows => rows.some(row => row[1] != null || row[2] != null || row[3] != null));
         const flows = data.flatMap((part, i) => part ? flowData[i].filter(row => seen(i, row[0])).flatMap(row => [row[1], row[2], row[3]]).filter(v => v != null) : []);
         if (hasFlow) {
@@ -403,6 +448,7 @@
     }
     function idleText(stock) {
         const has = days.some(day => { const part = dataOf(stock.code, day); return part && (part.price.rows.length || part.strength.length || part.supply.length); });
+        if (CHART) return has ? '' : '아직 기록 없음(전고 돌파 표를 조회하면 쌓입니다)';
         if (stock.registered) return has ? '' : '저장 자료 없음';
         return has ? '미등록 · 다른 카드에서 본 일부 자료' : '미등록 · 저장 자료 없음';
     }
@@ -435,12 +481,14 @@
             const { i, m } = pointAt(positionAt(hover.f)), [from, to] = viewRange();
             tile.cross.style.display = 'block';
             tile.cross.style.left = at(Math.max(0, Math.min(1, (dayStart(i) + m - OPEN - from) / (to - from))));
-            const part = dataOf(tile.code, days[i]), time = days[i].slice(5) + ' ' + hhmm(m);
-            const priceRow = rowAt(part?.price.rows, m), strengthRow = rowAt(part?.strength, m), supplyRow = rowAt(flowRows(part), m), amount = $('unit').value === 'amt';
+            const part = barred(dataOf(tile.code, days[i])), time = days[i].slice(5) + ' ' + hhmm(m), key = CHART ? bucketOf(m) : m;
+            const priceRow = rowAt(part?.price.rows, key), strengthRow = rowAt(part?.strength, key), supplyRow = rowAt(flowRows(part), key), amount = CHART || $('unit').value === 'amt';
+            const amountRow = CHART ? rowAt(part?.amount, key) : null;
             // 체결강도 글자는 100 이상 빨강 · 미만 파랑, 수급 글자는 투자자별 색, 순서는 프 · 외 · 기
             const colored = (text, color) => { const node = element('span', '', text); node.style.color = color; return node; };
             const parts = [
                 priceRow ? [won(priceRow.at(-1))] : null,
+                amountRow ? ['대금 ' + money(amountRow[1] * 1000000)] : null,
                 strengthRow ? [colored('강도 ' + strengthRow[1].toFixed(1), strengthRow[1] >= 100 ? '#dc2626' : '#2563eb')] : null,
                 supplyRow ? [2, 0, 1].flatMap((k, order) => [order ? ' ' : '', colored(FLOWS[k][0] + ' ' + (amount ? (supplyRow[k + 1] == null ? '—' : money(supplyRow[k + 1])) : qty(supplyRow[k + 1])), FLOWS[k][1])]) : null
             ].filter(Boolean);
@@ -983,6 +1031,7 @@
     const applyHeight = () => main.style.setProperty('--plot', $('height').value + 'px');
     for (const [id, apply] of [['cols', () => layout()], ['height', applyHeight], ['range', () => {}]])
         $(id).addEventListener('change', () => { remember(id, $(id).value); apply(); redraw(); });
+    if (CHART) $('candle').addEventListener('change', () => { remember('candle', $('candle').value); hover = null; redraw(); });
     $('filter').addEventListener('input', paint);
     $('strong').addEventListener('change', () => { strongChoice = $('strong').value; remember('strong', strongChoice); hover = null; scrollTo(0, 0); paint(); });
     $('trend').addEventListener('change', () => { remember('trend', $('trend').value); syncTrend(); hover = null; scrollTo(0, 0); paint(); });
@@ -1026,10 +1075,11 @@
         const saved = key => localStorage.getItem(PREF + key);
         tab = saved('tab') === 'rank' ? 'rank' : 'reg'; markTab();
         rankView = RANKS[saved('rankview')] ? saved('rankview') : 'all'; markView();
-        for (const [id, fallback] of [['height', '312'], ['range', '50'], ['strong', ''], ['trend', 'all'], ['method', 'B'], ['maS', '5'], ['maP', '5'], ['gap', '20'], ['angleS', '15'], ['angleP', '15'], ['rateS', '0.25'], ['rateP', '0.4'], ['step', '1'], ['bars', '3'], ['hits', '2'], ['unit', 'qty']]) {
+        for (const [id, fallback] of [['height', CHART ? '420' : '312'], ['range', '50'], ['strong', ''], ['trend', 'all'], ['method', 'B'], ['maS', '5'], ['maP', '5'], ['gap', '20'], ['angleS', '15'], ['angleP', '15'], ['rateS', '0.25'], ['rateP', '0.4'], ['step', '1'], ['bars', '3'], ['hits', '2'], ['unit', 'qty']]) {
             const key = id.toLowerCase().replace('mas', 'mas').replace('map', 'map');
             $(id).value = [...$(id).options].some(option => option.value === saved(key)) ? saved(key) : fallback;
         }
+        if (CHART) $('candle').value = ['1', '2', '3', '5', '10'].includes(saved('candle')) ? saved('candle') : '3';
         $('anyDay').checked = saved('anyday') === 'true';
         strongChoice = $('strong').value; loadPins(saved('pins')); limitHits(); syncTrend();
         applyHeight(); fitCols();
