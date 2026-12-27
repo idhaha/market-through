@@ -37,6 +37,14 @@
     function say(text) { if (statusBox) statusBox.textContent = text; }
 
     // 한 줄에 쉼표로 적는다(2026-12-27): 맨 앞이 대표 테마. 순서를 바꾸려면 글자 순서를 바꾸면 된다.
+    let activeEdit = null; // 열려 있는 입력칸 { item, field }
+    // 빈 곳을 누르면 입력칸이 닫힌다(2026-12-27). 고친 글자가 있으면 저장하고 닫는다(Esc는 저장 없이 닫기).
+    function closeEditor() {
+        if (!openCode) return;
+        const edit = activeEdit; openCode = ''; activeEdit = null;
+        const next = edit ? join(list(edit.field.value)) : '';
+        if (edit && next !== edit.item.theme) void save(edit.item, next); else paint();
+    }
     function editor(item) {
         const box = el('div', 'theme-mgr-edit');
         const field = window.ThemeInput ? window.ThemeInput.create({ value: item.theme, placeholder: '테마를 쉼표(,)로 구분해 입력 · 맨 앞이 대표', maxLength: 60, label: '테마(쉼표로 구분, 맨 앞이 대표)', className: 'theme-input' }) : el('input', 'theme-input');
@@ -46,6 +54,7 @@
             if (event.key === 'Enter') { event.preventDefault(); const next = join(list(field.value)); openCode = ''; if (next !== item.theme) void save(item, next); else paint(); }
             else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); openCode = ''; paint(); }
         });
+        activeEdit = { item, field };
         box.append(field, el('div', 'theme-mgr-hint', '쉼표(,)로 여러 테마 · 맨 앞(굵은 글씨)이 대표 · Enter로 저장 · 비우면 테마 삭제'));
         setTimeout(() => { field.focus(); if (field.select) field.select(); else getSelection().selectAllChildren(field); }, 0);
         return box;
@@ -144,7 +153,11 @@
         listBox = el('div', 'theme-mgr-list');
         body.append(input, statusBox, listBox); content.append(header, body); modal.append(content);
         modal.addEventListener('mousedown', event => { if (event.target === modal) close(); });
-        document.addEventListener('keydown', event => { if (event.key === 'Escape' && modal.style.display !== 'none') { event.stopPropagation(); close(); } }, true);
+        content.addEventListener('click', event => { // 종목 줄 · 입력칸 · 단추를 뺀 빈 곳(제목 · 묶음 이름 · 여백)을 누르면 입력칸을 닫는다
+            if (!openCode || !(event.target instanceof Element) || event.target.closest('.theme-mgr-row, input, button, .theme-edit')) return;
+            closeEditor();
+        });
+        document.addEventListener('keydown', event => { if (event.key === 'Escape' && modal.style.display !== 'none') { event.stopPropagation(); if (openCode) { openCode = ''; activeEdit = null; paint(); } else close(); } }, true); // 입력칸이 열려 있으면 Esc는 그 칸만 닫는다
         document.body.append(modal);
     }
 

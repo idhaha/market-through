@@ -32,7 +32,8 @@
     <script src="rank-table-fold.js?v=20261102_mid_arrow" defer></script>
     <script src="rank-table-sort.js?v=20261223_wl1" defer></script>
     <script src="stock-theme.js?v=20261223_wl1" defer></script>
-    <script src="theme-manager.js?v=20261227_ti1" defer></script>
+    <script src="watchlist-date.js?v=20261227_wd1" defer></script>
+    <script src="theme-manager.js?v=20261227_ti2" defer></script>
     <script src="table-col-resize.js?v=20261223_wl1" defer></script>
     <script src="auth-session-status.js?v=20261024_v1" defer></script>
     <script src="server-storage.js?v=20261108_used_percent" defer></script>
@@ -50,7 +51,7 @@
     <script src="us-links.js?v=20261018_v13" defer></script>
     <script src="memo-image-resize.js?v=20261117_copy" defer></script>
     <script src="economy-signals.js?v=20261129_economy15" defer></script>
-    <script src="app.js?v=20261224_wl7" defer></script>
+    <script src="app.js?v=20261227_wd1" defer></script>
     <script src="tab-scroll-layout.js?v=20261018_v26" defer></script>
     <!-- Quill Editor -->
     <link href="https://cdn.quilljs.com/1.3.6/quill.snow.css" rel="stylesheet">
@@ -327,6 +328,8 @@
                             <h2>전고 돌파 <small id="watchlistScreenStatus" role="status"></small></h2>
                             <div class="panel-controls">
                                 <button type="button" id="watchlistRestoreHidden" class="interval-select" hidden title="숨긴 종목을 모두 다시 보입니다" style="cursor:pointer">숨김 0</button>
+                                <button type="button" id="watchlistCalendarBtn" class="interval-select" style="cursor:pointer" title="날짜를 골라 그날의 전고 돌파 표를 봅니다.">달력</button><input type="date" id="watchlistDate" class="interval-select" aria-label="전고 돌파 날짜" tabindex="-1" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"><button type="button" id="watchlistDateReset" class="interval-select" hidden style="cursor:pointer" title="오늘 표로 돌아갑니다">오늘</button>
+                                <button type="button" id="watchlistMultiChart" class="interval-select" style="cursor:pointer" title="이 표의 종목들을 멀티 트래킹과 같은 차트로 봅니다(독립창)">멀티 차트</button><span id="watchlistChartStatus" role="status"></span>
                                 <select id="watchlistHighDays" class="interval-select" aria-label="신고가 기준 기간" title="오늘 고가가 직전 N거래일 최고가를 넘은 종목만 보여 줍니다">
                                     <option value="5">5일</option>
                                     <option value="10" selected>10일</option>

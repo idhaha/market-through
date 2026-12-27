@@ -1531,7 +1531,8 @@ async function loadWatchlistRank() {
         const etfAtRequest = rankEtfQuery();
         const daysAtRequest = watchlistHighDays();
         const request = ++watchlistRankRequest;
-        const response = await fetch(`/api/watchlist_rank?grp_id=${encodeURIComponent(grpId)}&high_days=${daysAtRequest}${etfAtRequest}`);
+        const dateAtRequest = window.WatchlistDate?.get?.() || ''; // 달력으로 고른 과거 날짜(2026-12-27)
+        const response = await fetch(`/api/watchlist_rank?grp_id=${encodeURIComponent(grpId)}&high_days=${daysAtRequest}${etfAtRequest}${dateAtRequest ? `&date=${dateAtRequest}` : ''}`);
         
         if (!response.ok) {
             let errorMsg = `HTTP ${response.status}`;
@@ -1549,7 +1550,7 @@ async function loadWatchlistRank() {
 
         const result = await response.json();
         // 'ETF 포함' · 기간 · 그룹을 바꾸기 전에 보낸 늦은 응답은 버린다.
-        if (etfAtRequest !== rankEtfQuery() || daysAtRequest !== watchlistHighDays() || request !== watchlistRankRequest) return;
+        if (etfAtRequest !== rankEtfQuery() || daysAtRequest !== watchlistHighDays() || request !== watchlistRankRequest || dateAtRequest !== (window.WatchlistDate?.get?.() || '')) return;
 
         if (result.success) {
             const items = result.items || [];
@@ -1557,6 +1558,7 @@ async function loadWatchlistRank() {
             lastWatchlistItems = items;
             renderWatchlistTable(items);
             showWatchlistStatus(result.meta);
+            window.WatchlistDate?.mark?.(result);
         } else {
             if (document.querySelector('.tab-content.active')?.id === PERM_TAB_ID) {
                 console.error("[Watchlist] API Error:", result.error);

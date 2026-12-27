@@ -127,14 +127,16 @@ function buildHandler({ nowText, openDate, closes }) {
     } };
     const dailyHttp = { post: async (url, body) => { const code = body.stk_cd.slice(0, 6); calls.ka10081.push(code); return { data: { return_code: 0, stk_dt_pole_chart_qry: dailyRows(closes[code]) }, headers: {} }; } };
     const watchlistScreen = createWatchlistScreen({ http: dailyHttp, now: () => fixed, gapMs: 0 });
-    const programCalls = [], marketCache = {};
-    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'programNetBuy', 'stockThemes', 'tradingSession', 'watchlistScreen', 'watchlistBreakoutSeen', 'Date',
+    const programCalls = [], marketCache = {}, snapshots = [], pastCalls = [], breakoutState = { date: '', rev: 0, params: {}, live: new Map(), members: new Map(), manual: [], manualDay: '' };
+    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'programNetBuy', 'stockThemes', 'tradingSession', 'watchlistScreen', 'watchlistBreakoutSeen', 'Date', 'breakoutState', 'watchlistPastDay', 'watchlistPastResult', 'watchlistSnapshots', 'watchlistSnapshotKey',
         code + '\nreturn watchlistRankHandler;')({ env: { KIWOOM_APPKEY: 'k', KIWOOM_SECRETKEY: 's' } }, async () => 't', axios, () => {}, marketCache, () => 'K',
         async items => ({ items: items.map(item => ({ ...item, concentration_rate: 7 })) }), () => {}, rankEtf, quiet,
         { read: async (codes, token, suffix) => { programCalls.push({ codes, suffix }); return new Map(codes.map(code => [code, 4321])); } },
-        { attach: items => items.map(item => ({ ...item, theme: '반도체' })) }, { openDate }, watchlistScreen, new Map(), FixedDate);
+        { attach: items => items.map(item => ({ ...item, theme: '반도체' })) }, { openDate }, watchlistScreen, new Map(), FixedDate,
+        breakoutState, value => (/^\d{8}$/.test(String(value || '').replaceAll('-', '')) && String(value).replaceAll('-', '') < '20261201' ? String(value).replaceAll('-', '') : ''), async args => { pastCalls.push(args); return { success: true, items: [] }; },
+        { save: (day, key, payload) => { snapshots.push({ day, key, payload }); return true; } }, (grp, days, etf) => `${grp}|${days}|${etf ? 1 : 0}`);
     const run = async (query = {}) => { let out, status = 200; await handler({ query: { grp_id: '074', etf: '0', ...query } }, { status(code) { status = code; return this; }, json: value => { out = value; } }); assert.equal(status, 200, JSON.stringify(out)); return out; };
-    return { run, calls, programCalls, lives };
+    return { run, calls, programCalls, lives, snapshots, pastCalls, breakoutState };
 }
 const closesFor = () => ({ '000001': Array.from({ length: 30 }, (_, i) => 90 + i), '000002': Array.from({ length: 30 }, (_, i) => 90 + i), '000003': Array.from({ length: 30 }, (_, i) => 130 - i),
     '000004': Array.from({ length: 30 }, (_, i) => 90 + i), '000005': Array.from({ length: 10 }, (_, i) => 100 + i) });
@@ -203,4 +205,39 @@ test('핸들러: 순위는 전고돌파를 처음 본 순서이고, 뒤에 돌�
     const second = await run();
     assert.deepEqual(second.items.map(item => item.stk_cd), ['000002', '000001'], '먼저 돌파한 종목이 위(거래대금은 000001이 더 작아도 무관)');
     assert.ok(second.items.every(item => item.breakout_at));
+});
+
+test('핸들러(장중 · 장 종료 뒤): 조회한 표는 그날 저장본으로 남고 멀티 차트용 상태에도 들어간다. 휴장일 · 장 시작 전에는 저장하지 않는다', async () => {
+    const closes = closesFor();
+    for (const [nowText, day] of [['2026-12-22T10:00:00+09:00', '20261222'], ['2026-12-22T20:30:00+09:00', '20261222']]) {
+        const { run, snapshots, breakoutState } = buildHandler({ nowText, openDate: () => true, closes });
+        const result = await run({ high_days: '10' });
+        assert.equal(snapshots.length, 1, nowText);
+        assert.deepEqual([snapshots[0].day, snapshots[0].key], [day, '074|10|0']);
+        assert.deepEqual(snapshots[0].payload.items.map(item => item.stk_cd), result.items.map(item => item.stk_cd));
+        assert.deepEqual(breakoutState.live.get('074|10|0').items.map(item => item.stk_cd), result.items.map(item => item.stk_cd), '멀티 차트가 읽는 마지막 표');
+        assert.deepEqual(breakoutState.params, { grp: '074', days: 10, etf: false });
+        assert.ok(breakoutState.members.get('074').length > 0, '과거 날짜용 그룹 구성');
+    }
+    for (const [nowText, open] of [['2026-12-26T10:00:00+09:00', false], ['2026-12-22T07:30:00+09:00', true]]) {
+        const { run, snapshots } = buildHandler({ nowText, openDate: () => open, closes });
+        await run({ high_days: '10' });
+        assert.equal(snapshots.length, 0, `${nowText}: 장이 열리지 않은 때의 표는 그날 저장본으로 남기지 않는다`);
+    }
+});
+
+test('핸들러(과거 날짜): 시세 조회 없이 그날 표를 돌려주고, 그룹 구성을 이미 받았으면 키움 관심종목 조회도 다시 하지 않는다', async () => {
+    const closes = closesFor();
+    const { run, calls, pastCalls, breakoutState } = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes });
+    const first = await run({ high_days: '20', date: '2026-11-20' });
+    assert.equal(first.success, true);
+    assert.equal(calls.ka01301, 1, '그룹 구성을 처음 받을 때 한 번');
+    assert.equal(calls.ka10095.length, 0, '과거 날짜는 오늘 시세를 부르지 않는다');
+    assert.deepEqual([pastCalls[0].day, pastCalls[0].highDays, pastCalls[0].grpId], ['20261120', 20, '074']);
+    await run({ high_days: '20', date: '2026-11-20' });
+    assert.equal(calls.ka01301, 1, '이미 받은 그룹 구성이 있으면 다시 부르지 않는다');
+    assert.equal(pastCalls.length, 2);
+    assert.equal(breakoutState.params.days, 20);
+    await run({ high_days: '20', date: '2026-12-30' }); // 오늘보다 뒤 날짜는 오늘 표로
+    assert.equal(calls.ka10095.length, 1);
 });

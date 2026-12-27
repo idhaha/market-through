@@ -54,6 +54,17 @@ test('테마 창: 저장 종목 목록 · 테마 추가/한 줄 입력 · 끌어
         await page.waitForFunction(() => window.__changed.length === 3);
         assert.deepEqual(puts.at(-1), { code: '000001', theme: '2차전지, AI' });
         assert.equal(await page.locator('.theme-mgr-groupbox[data-theme="2차전지"] .theme-mgr-row').count(), 2, '묶음 안으로 옮겨졌다');
+        // 빈 곳을 누르면 입력칸이 닫힌다: 안 고쳤으면 저장 없이, 고쳤으면 저장하고
+        const before = puts.length;
+        await page.locator('.theme-mgr-row', { hasText: '라마바' }).locator('.theme-mgr-head').click();
+        assert.equal(await page.locator('.theme-input').count(), 1);
+        await page.locator('.theme-mgr-section').first().click();
+        assert.equal(await page.locator('.theme-input').count(), 0, '빈 곳을 누르면 입력칸이 없어진다');
+        assert.equal(puts.length, before, '고치지 않았으면 저장하지 않는다');
+        await page.locator('.theme-mgr-row', { hasText: '라마바' }).locator('.theme-mgr-head').click();
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('.theme-input').count(), 0, 'Esc는 입력칸만 닫는다');
+        assert.equal(await page.locator('.theme-mgr-modal').isVisible(), true, '창은 그대로 열려 있다');
         // 검색으로 목록에 없는 종목에 새로 지정
         await page.locator('.theme-mgr-modal input[type=search]').fill('가나');
         await page.waitForSelector('.theme-mgr-section:has-text("다른 종목")');
@@ -63,6 +74,12 @@ test('테마 창: 저장 종목 목록 · 테마 추가/한 줄 입력 · 끌어
         await page.waitForFunction(() => window.__changed.length === 4);
         const changed = await page.evaluate(() => window.__changed);
         assert.deepEqual(changed.map(c => c.code), ['000002', '000001', '000001', '000003'], '표 칸을 갱신하는 알림이 저장마다 나간다');
+        // 고친 글자가 있는 채로 빈 곳을 누르면 저장하고 닫는다
+        await page.locator('.theme-mgr-modal input[type=search]').fill('');
+        await page.locator('.theme-mgr-row', { hasText: '라마바' }).locator('.theme-mgr-head').click();
+        await page.locator('.theme-input').fill('수소, 2차전지'); await page.locator('.theme-mgr-section').first().click();
+        await page.waitForFunction(() => window.__changed.length === 5);
+        assert.deepEqual(puts.at(-1), { code: '000002', theme: '수소, 2차전지' });
         assert.deepEqual(errors, []);
     } finally { await browser.close(); }
 });

@@ -38,6 +38,12 @@ function evaluate({ bars, live, days, liveSession }) {
     return { pass: aligned && newHigh, aligned, newHigh, ma5, ma10, ma20, high: current.high, prior_high: priorHigh, bars: list.length };
 }
 
+// 과거 날짜(2026-12-27): 그날 봉(day, YYYYMMDD)과 그 앞 봉들을 나눈다. 그날 봉이 없으면 null(휴장일 · 상장 전 · 저장된 일봉이 모자람).
+function atDay(bars, day) {
+    const list = Array.isArray(bars) ? bars : [], index = list.findIndex(bar => bar.dt === day);
+    return index < 0 ? null : { before: list.slice(0, index), bar: list[index], prev: index > 0 ? list[index - 1] : null };
+}
+
 // 종목 일봉(어제까지)을 종목당 하루 한 번만 받아 메모리에 둔다. 그날의 두 번째 조회부터는 호출이 없다.
 function createWatchlistScreen({ http, now = Date.now, log = () => {}, concurrency = 3, gapMs = 60, waitMs = 10000, retryMs = 60000 } = {}) {
     const cache = new Map();   // 종목코드 → { day, bars } | { day, failedAt }
@@ -60,7 +66,7 @@ function createWatchlistScreen({ http, now = Date.now, log = () => {}, concurren
                     if (Number(response?.data?.return_code ?? 0) !== 0) throw new Error(response?.data?.return_msg || '일봉 조회 실패');
                     const list = response?.data?.stk_dt_pole_chart_qry;
                     if (!Array.isArray(list)) throw new Error('일봉 응답 형식 오류');
-                    const bars = list.map(row => ({ dt: String(row.dt || ''), close: number(row.cur_prc), high: number(row.high_pric), vol: number(row.trde_qty) }))
+                    const bars = list.map(row => ({ dt: String(row.dt || ''), close: number(row.cur_prc), high: number(row.high_pric), vol: number(row.trde_qty), amt: number(row.trde_prica) }))
                         .filter(bar => /^\d{8}$/.test(bar.dt) && bar.dt < today && bar.close > 0)
                         .map(bar => ({ ...bar, high: bar.high > 0 ? Math.max(bar.high, bar.close) : bar.close }))
                         .sort((a, b) => a.dt.localeCompare(b.dt)).slice(-KEEP_BARS);
@@ -101,7 +107,7 @@ function createWatchlistScreen({ http, now = Date.now, log = () => {}, concurren
         for (const code of wanted) { const entry = cache.get(code); if (entry?.day === today && entry.bars) bars.set(code, entry.bars); }
         return { bars, pending: wanted.length - bars.size, network: stats.network - before.network, stored: stats.stored - before.stored, failed: stats.failed - before.failed };
     }
-    return { read, evaluate, parseDays };
+    return { read, evaluate, parseDays, atDay };
 }
 
-module.exports = { createWatchlistScreen, evaluate, parseDays, DAY_OPTIONS, DEFAULT_DAYS };
+module.exports = { createWatchlistScreen, evaluate, parseDays, atDay, DAY_OPTIONS, DEFAULT_DAYS };

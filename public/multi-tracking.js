@@ -4,6 +4,9 @@
     const OPEN = 480, CLOSE = 1200, SPAN = CLOSE - OPEN, AXIS = 36, BATCH = 20, FULL_EVERY = 10 * 60000;
     const PALETTE = ['#7c3aed', '#0891b2', '#d97706', '#15803d', '#db2777', '#4f46e5', '#a16207', '#0f766e', '#9f1239', '#475569'];
     const $ = id => document.getElementById(id);
+    // 멀티 차트 모드(2026-12-27, multi-chart.html): 같은 화면을 전고 돌파 표의 종목으로 보여 준다. 순위 · 추세 · 테마 이동은 없다.
+    const CHART = document.body.dataset.mode === 'chart';
+    let chartRev = null;
     // 수급 색은 종목 수급 카드(rank-supply-chart.js)의 선 · 글자색과 같다
     const FLOWS = [['외', '#e11d48'], ['기', '#16a34a'], ['프', '#8b5cf6']];
     const main = $('main');
@@ -210,9 +213,10 @@
         if (busy) { again = again === 'full' ? again : kind; return; }
         busy = true;
         try {
-            const next = await request('/api/multi-tracking/overview');
+            const next = await request(CHART ? '/api/multi-tracking/chart-overview' : '/api/multi-tracking/overview');
             if (overview && (overview.today !== next.today || overview.sessionDay !== next.sessionDay)) { cache.clear(); received.clear(); days = []; zoom = null; }
             overview = next;
+            if (CHART) syncChartDate();
             if (!days.length) days = [overview.sessionDay];
             const full = kind === 'full' || Date.now() - fullAt >= FULL_EVERY;
             if (kind === 'full') cache.clear();
@@ -621,11 +625,17 @@
         const el = element('div', 'tile'), head = element('div', 'th'), info = element('div', 'info'), plot = element('div', 'plot');
         const canvas = element('canvas'), cross = element('div', 'cross'), selection = element('div', 'selection'), price = element('span', 'price');
         el.dataset.code = stock.code;
-        if (tab === 'reg') head.append(Object.assign(element('span', 'grip', '⠿'), { title: '끌어서 이동' }));
+        if (CHART) { /* 멀티 차트: 끌어서 옮기는 손잡이 · 순번 없음 */ }
+        else if (tab === 'reg') head.append(Object.assign(element('span', 'grip', '⠿'), { title: '끌어서 이동' }));
         else head.append(Object.assign(element('span', 'no', stock.no), { title: '순번' }));
         if (stock.market === 'K' || stock.market === 'Q') head.append(Object.assign(element('span', 'mk ' + stock.market.toLowerCase(), stock.market), { title: stock.market === 'K' ? '코스피' : '코스닥' }));
         head.append(element('span', 'name', stock.name || stock.code), price);
-        if (tab === 'reg') {
+        if (CHART) {
+            if (stock.manual) head.append(Object.assign(element('span', 'keep', '직접'), { title: '직접 넣은 종목' }));
+            const hide = Object.assign(element('button', 'hide', '숨김'), { type: 'button', title: stock.manual ? '이 종목을 목록에서 뺍니다' : '숨깁니다(전고 돌파 표에서도 숨겨집니다)' });
+            hide.addEventListener('click', event => { event.stopPropagation(); void hideStock(stock); });
+            head.append(hide);
+        } else if (tab === 'reg') {
             if (stock.keep) head.append(element('span', 'keep', '계속'));
             const select = element('select'); select.title = '테마 선택';
             // 고르는 값은 테마 '단어'다(2026-12-12). 고른 단어를 그 종목 테마의 맨 앞으로 옮기고 나머지 단어는 그대로 둔다. 칸에 보이는 값은 이 종목이 묶인 묶음 이름.
@@ -686,7 +696,7 @@
         plot.addEventListener('pointercancel', cancel);
         plot.addEventListener('lostpointercapture', cancel);
         plot.addEventListener('dblclick', () => setZoom(null));
-        if (tab === 'reg' && !filtering()) {
+        if (tab === 'reg' && !filtering() && !CHART) {
             const grip = head.querySelector('.grip');
             grip.addEventListener('mousedown', () => { el.draggable = true; });
             grip.addEventListener('mouseup', () => { el.draggable = false; });
@@ -811,7 +821,7 @@
     function build(stocks) {
         const y = scrollY;
         observer.disconnect(); tiles.clear(); main.textContent = ''; zoomDrag = null;
-        if (!stocks.length) main.append(element('div', 'empty', $('trend').value !== 'all' ? '추세 조건에 맞는 종목이 없습니다.' : $('strong').value ? '체결강도 조건에 맞는 종목이 없습니다.' : filterWord() ? '찾은 종목이 없습니다.' : tab === 'rank' ? '메인 화면이 받은 순위가 아직 없습니다. 메인 화면의 트레이딩 탭에서 순위를 조회하세요.' : '종목추가에 등록한 종목이 없습니다.'));
+        if (!stocks.length) main.append(element('div', 'empty', CHART && overview?.chart?.message ? overview.chart.message : $('trend').value !== 'all' ? '추세 조건에 맞는 종목이 없습니다.' : $('strong').value ? '체결강도 조건에 맞는 종목이 없습니다.' : filterWord() ? '찾은 종목이 없습니다.' : tab === 'rank' ? '메인 화면이 받은 순위가 아직 없습니다. 메인 화면의 트레이딩 탭에서 순위를 조회하세요.' : '종목추가에 등록한 종목이 없습니다.'));
         else if (tab === 'rank') {
             const box = element('div', 'groups');
             for (const kind of rankKinds()) {
@@ -833,7 +843,7 @@
                 title.append(element('span', '', theme || '테마 없음'), element('span', 'note', list.length + '종목'));
                 list.forEach(stock => grid.append(makeTile(stock)));
                 group.append(title, grid);
-                if (!filtering()) {
+                if (!filtering() && !CHART) {
                     group.addEventListener('dragover', event => { if (!dragging) return; event.preventDefault(); clearMarks(); group.classList.add('over'); });
                     group.addEventListener('drop', event => { event.preventDefault(); if (dragging) dropOn(dragging, theme, null); });
                 }
@@ -848,6 +858,7 @@
     // 수동 추가(2026-12-24): 체결강도 범위 · 추세로 걸러져 안 보이는 종목을 직접 골라 고정(핀)한다. 거르는 중에만 보인다.
     let addPinKey = '';
     function refreshAddPin(hidden) {
+        if (CHART) return;
         const box = $('addPinBox'), on = $('trend').value !== 'all' || !!$('strong').value;
         box.hidden = !on;
         if (!on) { addPinKey = ''; return; }
@@ -856,7 +867,62 @@
         addPinKey = key;
         $('addPinList').replaceChildren(...hidden.map(stock => { const option = document.createElement('option'); option.value = (stock.name || stock.code) + ' (' + stock.code + ')'; return option; }));
     }
+    // 멀티 차트의 수동 종목 입력: 아무 종목이나 이름 · 코드로 찾아 목록에 직접 넣는다(오늘 하루만 · 같은 날의 표와 같은 상태).
+    let searchTimer = 0, searchSerial = 0;
+    async function searchStocks() {
+        const text = $('addPin').value.trim(), serial = ++searchSerial;
+        if (!text || /\(([0-9A-Za-z]{6})\)\s*$/.test(text)) return;
+        try {
+            const body = await request('/api/multi-tracking/stock-search?' + new URLSearchParams({ q: text }));
+            if (serial !== searchSerial) return;
+            $('addPinList').replaceChildren(...body.stocks.slice(0, 15).map(stock => Object.assign(document.createElement('option'), { value: stock.name + ' (' + stock.code + ')' })));
+        } catch { /* 검색이 안 되면 목록만 비운다 */ }
+    }
+    async function addManual(text) {
+        const code = (text.match(/\(([0-9A-Za-z]{6})\)\s*$/) || [])[1] || (/^[0-9A-Za-z]{6}$/.test(text) ? text : '');
+        let name = text.replace(/\s*\([0-9A-Za-z]{6}\)\s*$/, '');
+        try {
+            let found = null;
+            if (!code) { // 이름만 쳤으면 정확히 한 종목일 때만 넣는다
+                const list = (await request('/api/multi-tracking/stock-search?' + new URLSearchParams({ q: text }))).stocks.filter(stock => stock.name === text);
+                if (list.length !== 1) { toast(list.length ? '같은 이름의 종목이 여럿입니다. 목록에서 골라 주세요.' : '찾을 수 없는 종목입니다. 목록에서 골라 주세요.'); return; }
+                found = list[0];
+            }
+            await request('/api/multi-tracking/chart-manual', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: found?.code || code, name: found?.name || name }) });
+            toast((found?.name || name || code) + ' 종목을 넣었습니다.'); void reload('view');
+        } catch (error) { toast(error.message); }
+    }
+    async function hideStock(stock) {
+        try {
+            if (stock.manual) await request('/api/multi-tracking/chart-manual', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: stock.code, remove: true }) });
+            else await request('/api/multi-tracking/chart-hide', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: stock.code }) });
+            toast((stock.name || stock.code) + (stock.manual ? ' 종목을 뺐습니다.' : ' 종목을 숨겼습니다.')); void reload('view');
+        } catch (error) { toast(error.message); }
+    }
+    // 달력(2026-12-27): 전고 돌파 표와 같은 날짜를 본다. 어느 쪽에서 고르든 서버의 같은 상태를 바꾸고 3초마다 서로 맞춘다.
+    function syncChartDate() {
+        const chart = overview?.chart, input = $('chartDate');
+        if (!chart || !input) return;
+        chartRev = chart.rev; input.value = chart.date || ''; input.max = overview.today;
+        $('chartDateReset').hidden = !chart.date;
+        $('chartSource').textContent = chart.date ? (chart.source === 'snapshot' ? '· 그날 저장된 표' : '· 저장된 일봉으로 다시 계산한 표(체결강도 · 프로그램 없음)') : '';
+    }
+    async function setChartDate(value) {
+        try { await request('/api/multi-tracking/chart-view', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: value }) }); void reload('view'); }
+        catch (error) { toast(error.message); }
+    }
+    if (CHART) {
+        $('chartDate').addEventListener('change', () => void setChartDate($('chartDate').value));
+        $('chartDateBtn').addEventListener('click', () => { try { $('chartDate').showPicker(); } catch { $('chartDate').focus(); } });
+        $('chartDateReset').addEventListener('click', () => void setChartDate(''));
+        $('addPin').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(searchStocks, 200); });
+        setInterval(async () => { // 표에서 날짜 · 종목이 바뀌었는지 3초마다 본다
+            if (document.hidden || linkError || busy || chartRev == null) return;
+            try { const view = await request('/api/multi-tracking/chart-view'); if (view.rev !== chartRev) void reload('view'); } catch { /* 다음 주기에 다시 */ }
+        }, 3000);
+    }
     $('addPin').addEventListener('change', () => {
+        if (CHART) { const text = $('addPin').value.trim(); $('addPin').value = ''; if (text) void addManual(text); return; }
         const text = $('addPin').value.trim(); $('addPin').value = '';
         if (!text || !overview) return;
         const code = (text.match(/\(([0-9A-Za-z]{6})\)\s*$/) || [])[1] || text, stock = stocksOfTab().find(item => item.code === code || item.name === text);
@@ -885,7 +951,7 @@
         }
         showHover();
         $('rankView').hidden = tab !== 'rank';
-        $('hint').textContent = tab !== 'reg' ? '· 순번: 그 목록의 순위(왼쪽에서 오른쪽, 위에서 아래)'
+        $('hint').textContent = CHART ? '' : tab !== 'reg' ? '· 순번: 그 목록의 순위(왼쪽에서 오른쪽, 위에서 아래)'
             : filtering() ? '· 찾거나 거르는 중에는 이동할 수 없습니다' : '· ⠿를 끌어 순서 · 테마 이동';
         $('today').classList.toggle('on', days.length === 1);
         $('more').disabled = !overview.dates.some(day => day < days[0]);
@@ -968,6 +1034,7 @@
         strongChoice = $('strong').value; loadPins(saved('pins')); limitHits(); syncTrend();
         applyHeight(); fitCols();
         topmost.checked = saved('topmost') === 'true'; sendTopmost();
+        if (CHART) { tab = 'reg'; $('trend').value = 'all'; syncTrend(); } // 멀티 차트는 순위 탭 · 추세 설정이 없다
     }
     applySettings();
     // 메인 화면에서 버튼을 다시 누르면 앱이 열린 창에 새 여는 토큰을 준다(앱이 항상 위를 끄므로 되돌린다)

@@ -44,7 +44,7 @@ main{padding:8px}
 .tile.before{box-shadow:-4px 0 0 #0f172a}
 .th{display:flex;gap:5px;align-items:center;padding:3px 5px;white-space:nowrap}
 .pin{flex:none;margin-left:auto;width:22px;height:20px;padding:0;border:0;background:transparent;color:#94a3b8;cursor:pointer;display:flex;align-items:center;justify-content:center}
-.th select+.pin,.th .tail+.pin{margin-left:2px}
+.th select+.pin,.th .tail+.pin,.th .hide+.pin{margin-left:2px}
 .pin svg{width:20px;height:18px;pointer-events:none;fill:currentColor}
 .pin[aria-pressed="true"]{color:#339af0}
 .pin:focus-visible{outline:2px solid #339af0;outline-offset:1px;border-radius:3px}
@@ -88,3 +88,9 @@ main{padding:8px}
 /* 아주 좁은 창에서는 둘째 줄이 줄바꿈되기 전에 글자를 줄인다 */
 @media (max-width:1000px){.trend .cap2{display:inline;font-size:10px}.trend .full{display:none}.trend .short{display:inline}.trend .cap{display:none}.trend label,.trend b{font-size:10px}.trend,.trend label{gap:1px}.trend select{padding:0;font-size:10px}.trend{padding:0 1px}}
 .legend .txt{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* 멀티 차트(2026-12-27): 달력 · 숨김 */
+.chartdate { display: inline-flex; align-items: center; gap: 4px; }
+.chartdate input[type=date] { font: inherit; padding: 2px 4px; }
+.chartdate .note { font-size: 11px; color: #64748b; }
+.th .hide { margin-left: auto; padding: 0 6px; font-size: 11px; line-height: 18px; border: 1px solid #cbd5e1; border-radius: 4px; background: transparent; color: #64748b; cursor: pointer; }
+.th .hide:hover { color: #dc2626; border-color: #dc2626; }
