@@ -191,6 +191,7 @@ const viWindowAccess = require('./vi-monitor-routes').createViWindowAccess({ ses
 const shortStopLossWindow = require('./short-stoploss-window').createShortStopLossWindowAccess({ session: req => getSessionFromRequest(req), allowed: req => req.authUser?.email === AUTH_ADMIN_EMAIL });
 // 멀티 트래킹 독립창(2026-12-08, docs/MULTI_TRACKING_POLICY.md): 저장 파일만 읽는다. 서비스들은 아래에서 만들어지므로 늦게 가져다 쓴다.
 // 전고 돌파 표를 조회할 때 받는 ka10095 · ka90008 응답의 분 기록(2026-12-28, 최근 7일). 멀티 차트가 등록되지 않은 종목의 분봉 · 거래대금 · 체결강도 · 프로그램을 그린다.
+const { tradeState } = require('./quote-trade');
 const watchlistMinutes = require('./watchlist-minutes').createWatchlistMinutes({ directory: path.join(__dirname, 'data', 'watchlist-minutes'), log: message => fileLog(message) });
 const multiTracking = require('./multi-tracking').createMultiTracking({
     supply: { get store() { return supplyService.store; }, configure: (...args) => supplyService.configure(...args) },
@@ -1841,7 +1842,7 @@ async function watchlistRankHandler(req, res) {
                 const hiddenCodes = new Set(Array.isArray(readSettingsFile()?.watchlistCustom?.hidden) ? readSettingsFile().watchlistCustom.hidden : []);
                 const todayCompact = kstNow.toISOString().slice(0, 10).replaceAll('-', '');
                 const minuteNow = kstNow.getUTCHours() * 60 + kstNow.getUTCMinutes();
-                const ticks = Object.entries(batchMap).filter(([code, row]) => !hiddenCodes.has(code) && row.cur > 0 && (!row.dt || row.dt === todayCompact))
+                const ticks = Object.entries(batchMap).filter(([code, row]) => !hiddenCodes.has(code) && row.cur > 0 && tradeState({ dt: row.dt, today: todayCompact }) !== 'stale')
                     .map(([code, row]) => ({ code, price: row.cur, high: row.high || null, low: row.low || null, qty: row.vol, amount: row.amount, strength: Number.isFinite(row.power) ? row.power : null }));
                 watchlistMinutes.recordTicks(todayCompact, minuteNow, ticks);
             } catch (error) { fileLog(`[Warning] 멀티 차트 분 기록 실패: ${error.message}`); }
@@ -1853,7 +1854,7 @@ async function watchlistRankHandler(req, res) {
             const bars = history.bars.get(item.stk_cd);
             if (!bars) continue;
             const batch = batchMap[item.stk_cd];
-            const result = watchlistScreen.evaluate({ bars, live: batch ? { close: batch.cur, high: batch.high, vol: batch.vol } : null, days: highDays, liveSession });
+            const result = watchlistScreen.evaluate({ bars, live: batch ? { close: batch.cur, high: batch.high, vol: batch.vol, dt: batch.dt } : null, days: highDays, liveSession, today: kstNow.toISOString().slice(0, 10).replaceAll('-', '') });
             if (result.reason === 'no-live') { noLive++; continue; }
             if (result.reason === 'short') shortHistory++;
             checked++;

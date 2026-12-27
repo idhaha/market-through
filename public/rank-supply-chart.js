@@ -704,19 +704,9 @@
         picker.setAttribute('aria-labelledby', `${panelId}PickerTitle`);
         picker.innerHTML = `<header class="supply-picker-head"><h2 id="${panelId}PickerTitle">수급 종목 추가·삭제</h2><button type="button" class="supply-picker-x" data-close aria-label="창 닫기">×</button></header><section class="supply-picker-summary"><p class="supply-picker-count" aria-live="polite"></p><div class="supply-picker-meter" aria-hidden="true"><span></span></div></section><form class="supply-search"><label>종목 추가 <input type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${panelId}StockSuggestions" autocomplete="off" maxlength="80" placeholder="종목명 또는 코드" required></label><button type="submit">추가</button></form><div id="${panelId}StockSuggestions" class="supply-suggestions" role="listbox" aria-label="종목 검색 결과" hidden></div><p role="status" class="supply-picker-status"></p><section class="supply-picker-list"><div class="supply-picker-listhead"><h3>등록 종목</h3><span class="supply-picker-default">기본은 7일 저장 · 계속 저장만 체크</span><div class="supply-picker-kinds" role="group" aria-label="저장 기간으로 거르기"><button type="button" data-kind="" aria-pressed="true">전체</button><button type="button" data-kind="keep" aria-pressed="false">계속 저장</button><button type="button" data-kind="week" aria-pressed="false">7일 저장</button></div><input type="search" class="supply-picker-filter" placeholder="등록 종목에서 찾기" aria-label="등록 종목에서 찾기" autocomplete="off"></div><div class="supply-picker-scroll"><table class="supply-picker-table"><thead><tr><th class="num" data-no-sort><span class="supply-picker-movers"><button type="button" data-move="up" aria-label="고른 종목 위로">▲</button><button type="button" data-move="down" aria-label="고른 종목 아래로">▼</button></span></th><th class="theme">테마</th><th class="name">종목</th><th class="code">코드</th><th class="keep">계속 저장</th><th class="act" data-no-sort>삭제</th></tr></thead><tbody class="supply-picker-stocks"></tbody></table></div></section><p class="supply-picker-help">삭제해도 기록을 바로 지우지 않습니다. 순서는 줄을 눌러 고른 뒤 ▲▼를 누르거나 ⠿를 끌어 바꿉니다.</p><details class="supply-archive-menu"><summary>보관 기록</summary><div></div></details><footer class="supply-picker-foot"><button type="button" data-close>닫기</button></footer>`;
         document.body.append(picker);
-        let searchTimer, searchRevision = 0, saving = false, searchRows = [], activeSuggestion = -1, lastSuggestionQuery = '';
+        let saving = false;
         const pickerStatus = picker.querySelector('[role="status"]'), search = picker.querySelector('input[role="combobox"]');
         const suggestions = picker.querySelector('.supply-suggestions');
-        function clearSuggestions() {
-            searchRows = []; activeSuggestion = -1; suggestions.replaceChildren(); suggestions.hidden = true;
-            search.setAttribute('aria-expanded', 'false'); search.removeAttribute('aria-activedescendant');
-        }
-        function highlightSuggestion(index) {
-            activeSuggestion = index;
-            [...suggestions.children].forEach((option, i) => option.setAttribute('aria-selected', String(i === index)));
-            const option = suggestions.children[index];
-            if (option) { search.setAttribute('aria-activedescendant', option.id); option.scrollIntoView({ block: 'nearest' }); }
-        }
         // 등록 · 계속 저장 종목 수 상한(2026-12-07, docs/STOCK_SUPPLY_ROTATION_POLICY.md)은 서버가 응답의 limits로 알려 준다(supply-limits.js 한 곳).
         // 아직 못 받았으면 상한을 모르는 것으로 보고 서버 검사에 맡긴다.
         let knownLimits = null;
@@ -880,13 +870,13 @@
         picker.querySelectorAll('.supply-picker-kinds button').forEach(button => button.addEventListener('click', () => { kindFilter = button.dataset.kind; paintArchive(); listTop(); }));
         function closePicker() {
             if (saving) return;
-            commitTheme(); picker.close(); picker.hidden = true; ++searchRevision; clearTimeout(searchTimer); paintStocks();
+            commitTheme(); picker.close(); picker.hidden = true; suggest.reset(); paintStocks();
         }
         function openPicker() {
             if (picker.open) return;
             picker.hidden = false;
             pickerStatus.textContent = config.stocks.length >= maxStocks() ? `최대 ${maxStocks()}종목입니다. 위 목록에서 삭제한 뒤 추가할 수 있습니다.` : '';
-            search.value = ''; picker.querySelector('.supply-picker-filter').value = ''; kindFilter = ''; lastSuggestionQuery = ''; clearSuggestions(); ++searchRevision; paintStocks(); picker.showModal(); search.focus();
+            search.value = ''; picker.querySelector('.supply-picker-filter').value = ''; kindFilter = ''; suggest.reset(); paintStocks(); picker.showModal(); search.focus();
         }
         // 추가 · 삭제 뒤에도 창은 열어 둔다(2026-11-25: 자동완성에서 고르면 창이 닫혀 여러 종목을 이어 넣기 어려웠다). 닫기 · Esc로 닫는다.
         async function saveCodes(codes, nextSelected, done = '', keep = keepCodes()) {
@@ -895,7 +885,7 @@
                 await themeQueue;
                 config = await request('/api/supply/watchlist', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ codes, keep: keep.filter(code => codes.includes(code)), revision: config.revision }) });
-                ++searchRevision; clearTimeout(searchTimer); search.value = ''; lastSuggestionQuery = ''; clearSuggestions();
+                suggest.reset(); search.value = '';
                 pickerStatus.textContent = done + (config.stocks.length >= maxStocks() ? ` 최대 ${maxStocks()}종목입니다.` : '');
                 if (selected !== nextSelected) choose(nextSelected);
                 else { paintStocks(); void window[api('refreshRankSupplyChart')](); }
@@ -915,56 +905,23 @@
             await saveCodes([...config.stocks.map(item => item.code), stock.code], stock.code, stock.name + ' 추가했습니다. (7일 저장)');
             if (picker.open) search.focus();
         }
-        const suggestionQuery = () => search.value.replace(/[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\ud7b0-\ud7ff]/g, '').trim();
-        search.addEventListener('input', () => {
-            const text = suggestionQuery();
-            // Korean IME commits can emit another input event after an arrow key.
-            // Preserve the list and active option when the completed query did not change.
-            if (text === lastSuggestionQuery) return;
-            lastSuggestionQuery = text;
-            clearTimeout(searchTimer); const id = ++searchRevision; clearSuggestions();
-            if (!text) return;
-            searchTimer = setTimeout(async () => {
-                try {
-                    const result = await request('/api/concentration-stocks?q=' + encodeURIComponent(text));
-                    if (id !== searchRevision || picker.hidden) return;
-                    searchRows = result.stocks;
-                    suggestions.replaceChildren(...searchRows.map((stock, index) => {
-                        const button = document.createElement('button'); button.type = 'button'; button.textContent = stock.name + ' (' + stock.code + ')'; button.disabled = saving;
-                        button.id = panelId + '-stock-option-' + index; button.setAttribute('role', 'option'); button.setAttribute('aria-selected', 'false'); button.tabIndex = -1;
-                        button.addEventListener('mousedown', event => event.preventDefault());
-                        button.addEventListener('click', () => addStock(stock)); return button;
-                    }));
-                    suggestions.hidden = !searchRows.length; search.setAttribute('aria-expanded', String(searchRows.length > 0));
-                } catch (error) { if (id === searchRevision) { lastSuggestionQuery = ''; pickerStatus.textContent = error.message; } }
-            }, 200);
-        });
-        search.addEventListener('compositionupdate', () => requestAnimationFrame(() => {
-            if (document.activeElement === search) search.dispatchEvent(new Event('input'));
-        }));
-        search.addEventListener('compositionend', () => search.dispatchEvent(new Event('input')));
-        search.addEventListener('keydown', event => {
-            if (saving || event.isComposing && !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
-            if (suggestions.hidden || !searchRows.length) return;
-            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                event.preventDefault();
-                highlightSuggestion(activeSuggestion < 0 ? (event.key === 'ArrowDown' ? 0 : searchRows.length - 1)
-                    : (activeSuggestion + (event.key === 'ArrowDown' ? 1 : -1) + searchRows.length) % searchRows.length);
-            } else if (event.key === 'Enter' && activeSuggestion >= 0) {
-                event.preventDefault(); void addStock(searchRows[activeSuggestion]);
-            } else if (event.key === 'Escape') {
-                event.preventDefault(); event.stopPropagation(); lastSuggestionQuery = ''; clearSuggestions(); ++searchRevision;
-            }
-        });
+        // 자동완성 상자는 멀티 차트의 종목 직접 입력과 같은 stock-suggest.js를 쓴다(2026-12-28). 한글 조합 · 키 처리 · 늦게 온 답 버리기가 한 곳에 있다.
+        // stock-suggest.js를 못 불러온 화면에서는 자동완성 상자만 빠지고(추가 버튼 · Enter는 그대로) 나머지는 같게 동작한다.
+        const suggest = window.StockSuggest ? window.StockSuggest.attach({
+            input: search, list: suggestions, id: panelId, delay: 200,
+            load: async text => (await request('/api/concentration-stocks?q=' + encodeURIComponent(text))).stocks,
+            pick: stock => void addStock(stock), busy: () => saving, isActive: () => !picker.hidden,
+            onError: error => { pickerStatus.textContent = error.message; }
+        }) : (() => { let revision = 0; return { reset: () => { ++revision; }, begin: () => ++revision, valid: id => id === revision }; })();
         picker.querySelector('form').addEventListener('submit', async event => {
-            event.preventDefault(); const text = search.value.trim(), id = ++searchRevision;
+            event.preventDefault(); const text = search.value.trim(), id = suggest.begin();
             if (!text || saving) return;
-            try { const data = await request('/api/concentration-stock?q=' + encodeURIComponent(text)); if (id === searchRevision && !picker.hidden) await addStock(data.stock); }
+            try { const data = await request('/api/concentration-stock?q=' + encodeURIComponent(text)); if (suggest.valid(id) && !picker.hidden) await addStock(data.stock); }
             catch (error) { pickerStatus.textContent = error.message; }
         });
         picker.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', closePicker));
         picker.addEventListener('cancel', event => { if (saving) event.preventDefault(); else commitTheme(); });
-        picker.addEventListener('close', () => { picker.hidden = true; ++searchRevision; clearTimeout(searchTimer); clearSuggestions(); paintStocks(); });
+        picker.addEventListener('close', () => { picker.hidden = true; suggest.reset(); paintStocks(); });
         const reference = (document.getElementById('concentrationChartPanel') || document.getElementById('combinedConcentrationChartPanel')) || breadth;
         window[api('applyRankSupplyCandleOpen')] = open => {
             showCandles=open===true;candleArea.hidden=!showCandles;

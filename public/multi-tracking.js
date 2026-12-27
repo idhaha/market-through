@@ -803,6 +803,7 @@
     const COLUMNS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12];
     function fitCols(shown = overview?.stocks) {
         let max = COLUMNS.at(-1);
+        // 멀티 차트도 멀티 트래킹과 같은 규칙이다(2026-12-28 사용자 지시): 종목이 가장 많은 묶음의 수까지만 고른다.
         if (tab === 'reg' && overview && shown?.length) {
             const nameOf = groupNamer(overview.stocks), sizes = new Map();
             for (const stock of shown) sizes.set(nameOf(stock), (sizes.get(nameOf(stock)) || 0) + 1);
@@ -913,18 +914,39 @@
         const key = hidden.map(stock => stock.code + (stock.name || '')).join();
         if (key === addPinKey) return;
         addPinKey = key;
-        $('addPinList').replaceChildren(...hidden.map(stock => { const option = document.createElement('option'); option.value = (stock.name || stock.code) + ' (' + stock.code + ')'; return option; }));
+        pinCandidates = hidden; if (!menu().hidden) showPinMenu();
     }
+    // 핀 수동 추가의 자동완성(2026-12-28): 기본 자동완성(datalist)은 앱 창에서 뜨지 않아, 멀티 차트와 같은 직접 그린 상자(아래 menuItems · drawMenu)를 쓴다.
+    // 걸러진 종목 안에서 이름 · 코드 · 테마의 일부로 거르며 서버를 부르지 않는다.
+    let pinCandidates = [];
+    function showPinMenu() {
+        const text = $('addPin').value.trim(), word = (window.StockSuggest ? window.StockSuggest.query(text) : text).toLowerCase(); // 한글을 치는 중인 글자는 거르는 말에서 뺀다(조합 중에 목록이 비지 않게)
+        menuItems = pinCandidates.filter(stock => !word || (stock.name || '').toLowerCase().includes(word) || stock.code.toLowerCase().includes(word) || (stock.theme || '').toLowerCase().includes(word)).slice(0, 60);
+        menuText = text; menuActive = menuItems.length ? 0 : -1;
+        drawMenu('걸러진 종목 중에 없습니다');
+    }
+    function pinStock(stock) {
+        if (pins.has(stock.code)) { toast((stock.name || stock.code) + '은(는) 이미 고정되어 있습니다.'); return; }
+        pins.add(stock.code); remember('pins', [...pins].slice(-100).join(','));
+        toast((stock.name || stock.code) + ' 고정: 조건과 상관없이 보입니다(칸의 핀을 누르면 해제).'); hover = null; paint();
+    }
+    function pickPin(stock) { $('addPin').value = ''; closeMenu(); if (overview) pinStock(stock); }
     // 멀티 차트의 수동 종목 입력: 아무 종목이나 이름 · 코드로 찾아 목록에 직접 넣는다(오늘 하루만 · 같은 날의 표와 같은 상태).
-    let searchTimer = 0, searchSerial = 0;
-    async function searchStocks() {
-        const text = $('addPin').value.trim(), serial = ++searchSerial;
-        if (!text || /\(([0-9A-Za-z]{6})\)\s*$/.test(text)) return;
-        try {
-            const body = await request('/api/multi-tracking/stock-search?' + new URLSearchParams({ q: text }));
-            if (serial !== searchSerial) return;
-            $('addPinList').replaceChildren(...body.stocks.slice(0, 15).map(stock => Object.assign(document.createElement('option'), { value: stock.name + ' (' + stock.code + ')' })));
-        } catch { /* 검색이 안 되면 목록만 비운다 */ }
+    // 목록 상자는 직접 그린다(2026-12-28): 앱 창(WebView2)의 기본 자동완성 목록(datalist)은 안 뜨거나 크기가 흔들렸다. 입력칸 바로 아래에 겹쳐 뜨는 상자라 화면 배치와 창 크기에 영향이 없다.
+    //   멀티 차트의 종목 직접 입력은 수급 "종목 추가"와 같은 자동완성(stock-suggest.js)을 쓴다. 멀티 트래킹의 핀 수동 추가는 걸러진 종목 안에서만 고르는 위 menu 함수들을 쓴다.
+    let menuItems = [], menuActive = -1, menuText = '';
+    const menu = () => $('addPinMenu');
+    function closeMenu() { menuItems = []; menuActive = -1; menuText = ''; if (menu()) { menu().hidden = true; menu().replaceChildren(); } }
+    function drawMenu(note) {
+        const box = menu(); if (!box) return;
+        box.replaceChildren(...(menuItems.length ? menuItems.map((stock, index) => {
+            const row = element('div', 'opt' + (index === menuActive ? ' on' : ''), stock.name || stock.code);
+            row.setAttribute('role', 'option'); row.dataset.index = index;
+            row.append(element('span', 'code', stock.code));
+            return row;
+        }) : [element('div', 'none', note || '찾는 중…')]));
+        box.hidden = false;
+        box.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
     }
     async function addManual(text) {
         const code = (text.match(/\(([0-9A-Za-z]{6})\)\s*$/) || [])[1] || (/^[0-9A-Za-z]{6}$/.test(text) ? text : '');
@@ -963,22 +985,47 @@
         $('chartDate').addEventListener('change', () => void setChartDate($('chartDate').value));
         $('chartDateBtn').addEventListener('click', () => { try { $('chartDate').showPicker(); } catch { $('chartDate').focus(); } });
         $('chartDateReset').addEventListener('click', () => void setChartDate(''));
-        $('addPin').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(searchStocks, 200); });
+        $('addPin').removeAttribute('list'); // 기본 자동완성 목록은 쓰지 않는다
+        // 수급 "종목 추가"와 같은 자동완성(stock-suggest.js): 한글 조합 중인 글자는 검색어에서 빼고, ↑ ↓ 로 골라 Enter · 클릭으로 넣는다. 고르지 않고 Enter면 친 코드 · 이름으로 넣는다.
+        // 칸을 벗어나기만 해서는 넣지 않는다(예전에는 change로 넣었다).
+        const suggest = window.StockSuggest.attach({
+            input: $('addPin'), list: $('addPinMenu'), id: 'addPin', closeOnBlur: true,
+            load: async text => ((await request('/api/multi-tracking/stock-search?' + new URLSearchParams({ q: text }))).stocks || []).slice(0, 15),
+            pick: stock => { $('addPin').value = ''; suggest.reset(); void addManual(stock.name + ' (' + stock.code + ')'); },
+            submit: text => { if (!text) return; $('addPin').value = ''; suggest.reset(); void addManual(text); },
+            onError: error => toast(error.message),
+            render: (button, stock) => { button.className = 'opt'; button.append(element('span', '', stock.name || stock.code), element('span', 'code', stock.code)); }
+        });
         setInterval(async () => { // 표에서 날짜 · 종목이 바뀌었는지 3초마다 본다
             if (document.hidden || linkError || busy || chartRev == null) return;
             try { const view = await request('/api/multi-tracking/chart-view'); if (view.rev !== chartRev) void reload('view'); } catch { /* 다음 주기에 다시 */ }
         }, 3000);
     }
-    $('addPin').addEventListener('change', () => {
-        if (CHART) { const text = $('addPin').value.trim(); $('addPin').value = ''; if (text) void addManual(text); return; }
-        const text = $('addPin').value.trim(); $('addPin').value = '';
-        if (!text || !overview) return;
-        const code = (text.match(/\(([0-9A-Za-z]{6})\)\s*$/) || [])[1] || text, stock = stocksOfTab().find(item => item.code === code || item.name === text);
-        if (!stock) { toast('이 목록에서 찾을 수 없는 종목입니다. 목록에서 골라 주세요.'); return; }
-        if (pins.has(stock.code)) { toast((stock.name || stock.code) + '은(는) 이미 고정되어 있습니다.'); return; }
-        pins.add(stock.code); remember('pins', [...pins].slice(-100).join(','));
-        toast((stock.name || stock.code) + ' 고정: 조건과 상관없이 보입니다(칸의 핀을 누르면 해제).'); hover = null; paint();
-    });
+    if (!CHART) { // 멀티 트래킹: 걸러진 종목을 목록에서 골라 고정한다. Enter · 클릭으로만 넣고, 칸을 벗어나기만 해서는 넣지 않는다.
+        $('addPin').addEventListener('input', showPinMenu);
+        $('addPin').addEventListener('focus', showPinMenu);
+        $('addPin').addEventListener('blur', () => setTimeout(closeMenu, 120));
+        $('addPin').addEventListener('keydown', event => {
+            if (event.isComposing || event.keyCode === 229) return; // 한글 조합 중에는 키를 건드리지 않는다
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                if (menu().hidden) { showPinMenu(); return; }
+                if (menuItems.length) { menuActive = (menuActive + (event.key === 'ArrowDown' ? 1 : -1) + menuItems.length) % menuItems.length; drawMenu(); }
+            } else if (event.key === 'Escape') closeMenu();
+            else if (event.key === 'Enter') {
+                event.preventDefault();
+                const text = $('addPin').value.trim(), code = (text.match(/\(([0-9A-Za-z]{6})\)\s*$/) || [])[1] || text;
+                const stock = menuItems[menuActive] && !menu().hidden ? menuItems[menuActive] : stocksOfTab().find(item => item.code === code || item.name === text);
+                if (!text && !stock) return;
+                if (!stock) { toast('이 목록에서 찾을 수 없는 종목입니다. 목록에서 골라 주세요.'); return; }
+                pickPin(stock);
+            }
+        });
+        menu().addEventListener('mousedown', event => { // 입력칸이 포커스를 잃어 상자가 닫히기 전에 고른다
+            event.preventDefault();
+            const row = event.target.closest('.opt'); if (row && menuItems[row.dataset.index]) pickPin(menuItems[row.dataset.index]);
+        });
+    }
     // 구성이 같으면 값만 다시 그린다(1분 갱신이 선택 상자 · 끌기를 끊지 않게)
     function paint() {
         if (!overview || dragging) return;

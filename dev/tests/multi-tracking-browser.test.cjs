@@ -832,9 +832,10 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
                 await app.selectOption('#strong', 'ge100'); await settle();
                 const state = () => app.evaluate(() => ({ cols: document.getElementById('cols').value, gridCols: document.getElementById('main').style.getPropertyValue('--cols'), tile: Math.round(document.querySelector('.tile').getBoundingClientRect().width), tiles: document.querySelectorAll('.tile').length }));
                 const was = await state(), windowWas = app.viewportSize().width;
-                const hiddenCodes = await app.evaluate(() => [...document.querySelectorAll('#addPinList option')].map(option => option.value.match(/\(([0-9A-Za-z]{6})\)/)[1]));
+                await app.focus('#addPin');
+                const hiddenCodes = await app.evaluate(() => [...document.querySelectorAll('#addPinMenu .opt .code')].map(el => el.textContent));
                 assert.ok(hiddenCodes.length > 0 && was.tiles > 0, '걸러진 종목이 있다: ' + hiddenCodes.length + ' / 보임 ' + was.tiles);
-                for (const code of hiddenCodes) { await app.fill('#addPin', code); await app.dispatchEvent('#addPin', 'change'); }
+                for (const code of hiddenCodes) { await app.fill('#addPin', code); await app.press('#addPin', 'Enter'); }
                 await app.waitForFunction(count => document.querySelectorAll('.tile').length === count, was.tiles + hiddenCodes.length); await settle();
                 const now = await state();
                 assert.equal(now.cols, was.cols, '고른 열 수 그대로'); assert.equal(now.gridCols, was.gridCols, '화면 열 수 그대로: ' + JSON.stringify([was, now]));
@@ -935,16 +936,27 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         // 수동 추가(2026-12-24): 걸러진 종목을 직접 골라 넣으면 조건과 상관없이 보이고, 칸의 핀으로 해제한다. 걸러지지 않는 전체에서는 상자가 숨는다
         {
             assert.equal(await evening.p.isVisible('#addPinBox'), true, '추세를 켜면 수동 추가 상자가 보인다');
-            const options = await evening.p.evaluate(() => [...document.querySelectorAll('#addPinList option')].map(option => option.value));
-            assert.ok(options.some(value => value.endsWith('(100011)')) && !options.some(value => value.endsWith('(100010)')), '걸러진 종목만 후보: ' + options);
+            await evening.p.focus('#addPin');
+            const options = await evening.p.evaluate(() => [...document.querySelectorAll('#addPinMenu .opt .code')].map(el => el.textContent));
+            assert.ok(options.includes('100011') && !options.includes('100010'), '걸러진 종목만 후보: ' + options);
+            // 자동완성(2026-12-28): 글자를 치면 이름 · 코드의 일부로 걸러 상자가 뜨고, 상자는 화면 안에서 다른 요소에 가려지지 않으며, 누르면 넣는다
+            await evening.p.fill('#addPin', '00011'); await evening.p.waitForSelector('#addPinMenu .opt');
+            const menuBox = await evening.p.evaluate(() => { const row = document.querySelector('#addPinMenu .opt'), box = row.getBoundingClientRect(); const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2); return { inside: box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight, onTop: !!top?.closest('#addPinMenu'), names: [...document.querySelectorAll('#addPinMenu .opt')].length }; });
+            assert.ok(menuBox.inside && menuBox.onTop && menuBox.names >= 1, '자동완성 상자가 보인다: ' + JSON.stringify(menuBox));
+            await evening.p.fill('#addPin', '찾을수없는글자'); await evening.p.waitForSelector('#addPinMenu .none');
+            await evening.p.fill('#addPin', '00011'); await evening.p.waitForSelector('#addPinMenu .opt');
+            await evening.p.click('#addPinMenu .opt'); await evening.p.waitForSelector('.tile[data-code="100011"]');
+            assert.equal(await evening.p.inputValue('#addPin'), '', '넣으면 입력칸을 비운다'); assert.equal(await evening.p.isHidden('#addPinMenu'), true, '넣으면 상자가 닫힌다');
+            await evening.p.click('.tile[data-code="100011"] .pin'); await evening.p.waitForFunction(() => !document.querySelector('.tile[data-code="100011"]'));
+            await evening.p.focus('#addPin');
             const layoutOf = () => evening.p.evaluate(() => { const box = document.querySelector('.tile[data-code="100010"]').getBoundingClientRect(); return { cols: document.getElementById('cols').value, height: document.getElementById('height').value, gridCols: document.getElementById('main').style.getPropertyValue('--cols'), width: Math.round(box.width), tileHeight: Math.round(box.height), scale: document.getElementById('range').value, unit: document.getElementById('unit').value }; });
             const layoutBefore = await layoutOf();
-            await evening.p.fill('#addPin', '100011'); await evening.p.dispatchEvent('#addPin', 'change');
+            await evening.p.fill('#addPin', '100011'); await evening.p.press('#addPin', 'Enter');
             await evening.p.waitForSelector('.tile[data-code="100011"]'); await evening.p.waitForTimeout(300);
             assert.deepEqual(await layoutOf(), layoutBefore, '수동으로 추가해도 열 수 · 카드 크기 · 높이 · 축 설정은 그대로');
             assert.ok(await evening.p.$('.tile[data-code="100010"]'), '조건에 맞는 종목은 그대로 보인다');
             assert.equal(await evening.p.inputValue('#trend'), 'up');
-            await evening.p.fill('#addPin', '없는종목'); await evening.p.dispatchEvent('#addPin', 'change');
+            await evening.p.fill('#addPin', '없는종목'); await evening.p.press('#addPin', 'Enter');
             assert.match(await evening.p.locator('#toast').textContent(), /찾을 수 없는 종목/);
             await evening.p.click('.tile[data-code="100011"] .pin');
             await evening.p.waitForFunction(() => !document.querySelector('.tile[data-code="100011"]'));

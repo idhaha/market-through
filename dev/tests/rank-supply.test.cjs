@@ -70,6 +70,7 @@ const { MAX_STOCKS, MAX_KEEP } = require('../../supply-limits');
         await page.addScriptTag({path:'public/rank-connection-status.js'});
         await page.evaluate(() => { window.supplyTimers = []; }); // Ignore the shared connection-status refresh timer.
         await page.addScriptTag({ path: 'public/rank-table-sort.js' });
+        await page.addScriptTag({ content: fs.readFileSync('public/stock-suggest.js', 'utf8') });
         await page.addScriptTag({ content: fs.readFileSync('public/rank-supply-chart.js', 'utf8') });
         const panel = page.locator('#rankCombinedSupplyChartPanel');
         await page.waitForFunction(() => document.querySelector('#rankCombinedSupplyChartPanel .rank-adr-status').textContent.includes('일별 순매수'));

@@ -16,7 +16,7 @@ button:disabled{opacity:.4;cursor:default}
 .row button{padding:3px 7px}
 .row select{padding:3px 2px}
 .row>#filter{flex:0 1 130px;width:130px;min-width:64px}
-#addPinBox{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+#addPinBox{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;position:relative}
 #addPinBox[hidden]{display:none}
 #addPin{width:96px}
 /* 좁은 창(화면 배율이 큰 PC)에서도 한 줄에 들어가게 글자와 여백을 줄인다 */
@@ -85,6 +85,17 @@ main{padding:8px}
 @media (max-width:1400px){.trend .long{display:none}.row.ctl .wide{display:none}}
 @media (max-width:1800px){.trend .cap2{display:inline}.trend .full,.trend .cap{display:none}.trend .short{display:inline}.trend,.trend label,.trend .ma,.trend .slope,.trend .ang,.trend .rate{gap:2px}.trend label,.trend b,.trend select,.ctl>label{font-size:11px}.trend select{padding:0}.trend .sep{margin:0 1px}.trend{padding:1px 2px}.row.ctl>#filter{flex:0 1 80px;width:80px;min-width:60px}}
 @media (max-width:1400px){.row.ctl>#filter{flex:0 1 64px;width:64px;min-width:56px}#addPinBox{position:relative;width:14px;height:22px;margin-left:-2px}#addPin{position:absolute;top:0;right:0;width:14px;box-sizing:border-box;padding:0}#addPin:focus{width:130px;z-index:5}}
+/* 멀티 차트의 종목 직접 입력(2026-12-28): 좁은 창에서도 입력칸을 줄이지 않고(글자를 칠 때 폭이 바뀌지 않게), 찾은 종목은 칸 바로 아래에 겹쳐 뜨는 상자로 보여 준다 */
+[data-mode=chart] #addPinBox{position:relative;width:auto;height:auto;margin-left:0}
+[data-mode=chart] #addPin{position:static;width:130px;box-sizing:border-box;padding:2px 4px}
+[data-mode=chart] #addPin:focus{width:130px}
+#addPinMenu{position:absolute;top:100%;left:0;z-index:40;min-width:200px;max-height:300px;overflow:auto;margin-top:2px;background:#fff;border:1px solid #cbd5e1;border-radius:4px;box-shadow:0 4px 12px rgba(15,23,42,.18);font-size:12px;white-space:nowrap}
+#addPinMenu[hidden]{display:none}
+body:not([data-mode="chart"]) #addPinMenu{left:auto;right:0}
+#addPinMenu .opt{display:flex;justify-content:space-between;gap:14px;width:100%;padding:4px 8px;margin:0;border:0;border-radius:0;background:none;font:inherit;text-align:left;cursor:pointer}
+#addPinMenu .opt.on,#addPinMenu .opt[aria-selected=true],#addPinMenu .opt:hover{background:#e0f2fe}
+#addPinMenu .code{color:#64748b}
+#addPinMenu .none{padding:5px 8px;color:#64748b}
 /* 아주 좁은 창에서는 둘째 줄이 줄바꿈되기 전에 글자를 줄인다 */
 @media (max-width:1000px){.trend .cap2{display:inline;font-size:10px}.trend .full{display:none}.trend .short{display:inline}.trend .cap{display:none}.trend label,.trend b{font-size:10px}.trend,.trend label{gap:1px}.trend select{padding:0;font-size:10px}.trend{padding:0 1px}}
 .legend .txt{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

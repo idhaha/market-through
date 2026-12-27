@@ -7,6 +7,7 @@
 // 표를 열어 두지 않은 시간은 기록이 없다. 그 사이의 거래대금은 나눌 수 없어 막대로 그리지 않는다(MAX_GAP).
 const fs = require('node:fs');
 const path = require('node:path');
+const { tradeState } = require('./quote-trade');
 
 const OPEN = 480, CLOSE = 1200, MAX_GAP = 2, KEEP_DAYS = 7;
 const CODE = /^[0-9A-Za-z]{6}$/, DAY = /^\d{8}$/;
@@ -65,6 +66,8 @@ function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {} })
         const store = storeOf(day), lines = [];
         for (const item of items || []) {
             if (!CODE.test(String(item?.code)) || !(item.price > 0)) continue;
+            // 오늘 거래가 아직 없는 종목(거래량 0)의 현재가는 어제 종가다. 남기면 첫 봉의 시가가 어제 종가로 잡힌다(2026-12-28). 거래량 항목이 없는 값은 예전처럼 남긴다.
+            if (tradeState({ volume: item.qty }) === 'untraded') continue;
             const row = [item.price, item.high ?? null, item.low ?? null, item.qty ?? null, item.amount ?? null, item.strength ?? null];
             const had = store.ticks.get(item.code)?.get(minute);
             if (had && JSON.stringify(had) === JSON.stringify(row)) { tracked.add(item.code); continue; }

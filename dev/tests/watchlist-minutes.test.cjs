@@ -61,3 +61,13 @@ test('다시 시작해도 파일에서 읽고, 새 날의 첫 기록이 들어�
     assert.equal(fs.existsSync(path.join(directory, '20261217.jsonl')), true, '7일 안의 날은 남긴다');
     assert.deepEqual(again.read('000001', '20261224').amount, [[601, 50]], '지난 날 자료도 그대로 읽힌다(날짜를 골라 볼 수 있다)');
 });
+
+test('오늘 거래가 아직 없는 종목(거래량 0)은 어제 종가를 기록하지 않고, 거래가 생기면 그때부터 남긴다', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wm-zero-'));
+    const store = createWatchlistMinutes({ directory: dir, keep: 7 });
+    assert.equal(store.recordTicks('20261228', 481, [{ code: '100090', price: 9830, high: null, low: null, qty: 0, amount: 0, strength: 0 }]), 0);
+    assert.deepEqual(store.read('100090', '20261228').candles, [], '거래 전 값은 봉을 만들지 않는다');
+    assert.equal(store.recordTicks('20261228', 483, [{ code: '100090', price: 9900, high: 9950, low: 9880, qty: 120, amount: 11, strength: 90 }]), 1);
+    assert.equal(store.read('100090', '20261228').candles.length, 1);
+    fs.rmSync(dir, { recursive: true, force: true });
+});

@@ -107,6 +107,7 @@ const tracking = createMultiTracking({
         const page = await context.newPage();
         page.on('pageerror', error => errors.push(error.message));
         page.on('console', message => { if (message.type() === 'error' && !/favicon|409|Failed to load resource/.test(message.text())) errors.push(message.text()); });
+        await context.addInitScript(() => { window.__msgs = []; window.chrome = { webview: { postMessage: m => window.__msgs.push(String(m)), addEventListener() {} } }; }); // 앱 창(WebView2) 흉내: 창 크기 요청을 모은다
         await page.goto(base + '/multi-chart.html#token=' + launch);
         const tileCodes = () => page.locator('.tile').evaluateAll(list => list.map(el => el.dataset.code));
         await page.waitForFunction(() => document.querySelectorAll('.tile').length === 4 && /갱신 중/.test(document.getElementById('main').dataset.state));
@@ -122,13 +123,77 @@ const tracking = createMultiTracking({
         await page.locator('.tile[data-code="100004"] .hide').click();
         await page.waitForFunction(() => document.querySelectorAll('.tile').length === 3);
         assert.deepEqual(calls.at(-1), ['hide', '100004']);
-        // 3. 수동 종목 입력: 이름으로 찾아 목록에서 고르면 들어간다(직접 넣은 종목 표시)
-        await page.fill('#addPin', '시험종목6');
-        await page.waitForFunction(() => document.querySelectorAll('#addPinList option').length === 1);
-        await page.evaluate(() => { const box = document.getElementById('addPin'); box.value = '시험종목6 (100006)'; box.dispatchEvent(new Event('change')); });
+        // 3. 수동 종목 입력(2026-12-28): 기본 자동완성 목록(datalist) 대신 입력칸 아래 상자. 글자를 칠 때마다 상자가 뜨고, 배치 · 창 크기 요청은 바뀌지 않는다.
+        assert.equal(await page.getAttribute('#addPin', 'list'), null, '기본 자동완성 목록을 쓰지 않는다');
+        await page.evaluate(() => { window.__msgs = []; });
+        const layoutOf = () => page.evaluate(() => { const box = document.getElementById('addPin').getBoundingClientRect(); return [Math.round(box.width), Math.round(box.height), document.querySelector('header').offsetHeight, innerWidth, innerHeight, document.documentElement.scrollWidth]; });
+        await page.click('#addPin');
+        const before = await layoutOf();
+        for (const ch of '시험종목') { await page.keyboard.type(ch); assert.deepEqual(await layoutOf(), before, ch + ' 친 뒤에도 입력칸 · 머리말 · 창 크기가 그대로'); }
+        await page.waitForFunction(() => document.querySelectorAll('#addPinMenu .opt').length === 2);
+        assert.deepEqual(await page.locator('#addPinMenu .opt').allTextContents(), ['시험종목6100006', '시험종목7100007']);
+        const menuBox = await page.locator('#addPinMenu').boundingBox(), inputBox = await page.locator('#addPin').boundingBox();
+        assert.ok(menuBox.y >= inputBox.y + inputBox.height - 1 && menuBox.x >= inputBox.x - 1, '상자는 입력칸 바로 아래에 겹쳐 뜬다');
+        assert.deepEqual(await page.evaluate(() => window.__msgs), [], '창 크기를 바꾸라는 요청이 없다');
+        if (process.env.MT_SHOT) await page.screenshot({ path: path.join(process.env.MT_SHOT, 'multi-chart-add-menu.png'), clip: { x: 0, y: 0, width: 1500, height: 260 } });
+        // 한글을 치는 중인 글자(조합 중인 자모)는 검색어에서 뺀다: 상자가 비지 않고 그 글자로 서버를 부르지도 않는다(종목 추가와 같은 동작)
+        const searchesBefore = requests.filter(r => r.path === '/multi-tracking/stock-search').length;
+        await page.evaluate(() => { const box = document.getElementById('addPin'); box.value = '시험종목ㅁ'; box.dispatchEvent(new Event('input')); });
+        await page.waitForTimeout(500);
+        assert.equal(requests.filter(r => r.path === '/multi-tracking/stock-search').length, searchesBefore, '조합 중인 글자만 바뀌면 다시 찾지 않는다');
+        assert.equal(await page.locator('#addPinMenu .opt').count(), 2, '상자가 그대로');
+        assert.equal(requests.some(r => r.path === '/multi-tracking/stock-search' && /[\u3130-\u318f]/.test(r.query?.q || '')), false, '자모가 섞인 검색어는 서버로 가지 않는다');
+        // 6을 더 치면 한 종목으로 좁혀진다. ↓ 로 고르고 Enter로 넣는다
+        await page.fill('#addPin', '');
+        await page.keyboard.type('시험종목6');
+        await page.waitForFunction(() => document.querySelectorAll('#addPinMenu .opt').length === 1);
+        await page.keyboard.press('ArrowDown');
+        assert.equal(await page.locator('#addPinMenu .opt[aria-selected="true"]').count(), 1);
+        await page.keyboard.press('Enter');
         await page.waitForFunction(() => document.querySelector('.tile[data-code="100006"]'));
         assert.deepEqual(calls.at(-1), ['manual', '100006']);
         assert.equal(await page.locator('.tile[data-code="100006"] .keep').textContent(), '직접');
+        assert.equal(await page.inputValue('#addPin'), '', '넣은 뒤 입력칸은 비운다');
+        assert.equal(await page.isHidden('#addPinMenu'), true, '넣은 뒤 상자는 닫힌다');
+        // ↓ 로 둘째 항목 고르기 · Esc로 닫기 · 칸을 벗어나기만 하면 넣지 않는다
+        await page.fill('#addPin', '시험종목');
+        await page.waitForFunction(() => document.querySelectorAll('#addPinMenu .opt').length === 2);
+        await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
+        assert.match(await page.locator('#addPinMenu .opt[aria-selected="true"]').textContent(), /시험종목7/);
+        await page.keyboard.press('Escape');
+        assert.equal(await page.isHidden('#addPinMenu'), true);
+        const manualCalls = calls.filter(call => call[0] === 'manual').length;
+        await page.fill('#addPin', '시험종목');
+        await page.waitForFunction(() => document.querySelectorAll('#addPinMenu .opt').length === 2);
+        await page.locator('#chartDate').focus(); // 칸을 벗어난다
+        await page.waitForFunction(() => document.getElementById('addPinMenu').hidden);
+        assert.equal(calls.filter(call => call[0] === 'manual').length, manualCalls, '칸을 벗어나기만 해서는 종목을 넣지 않는다');
+        // 마우스로 고르기
+        await page.fill('#addPin', '시험종목7');
+        await page.waitForFunction(() => document.querySelectorAll('#addPinMenu .opt').length === 1);
+        await page.locator('#addPinMenu .opt').click();
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100007"]'));
+        assert.deepEqual(calls.at(-1), ['manual', '100007']);
+        await page.locator('.tile[data-code="100007"] .hide').click(); // 뒤 단계(날짜별 표 비교)에 영향이 없게 다시 뺀다
+        await page.waitForFunction(() => !document.querySelector('.tile[data-code="100007"]'));
+        assert.deepEqual(calls.at(-1), ['unmanual', '100007']);
+        // 고르지 않고 Enter: 친 코드로 넣는다 · 찾을 수 없는 이름은 안내만 한다
+        await page.fill('#addPin', '100007'); await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100007"]'));
+        await page.locator('.tile[data-code="100007"] .hide').click();
+        await page.waitForFunction(() => !document.querySelector('.tile[data-code="100007"]'));
+        await page.fill('#addPin', '없는종목'); await page.keyboard.press('Enter');
+        await page.waitForFunction(() => /찾을 수 없는 종목/.test(document.getElementById('message')?.textContent || document.body.textContent));
+        // 열 수 선택지는 멀티 트래킹과 같은 규칙(2026-12-28): 종목이 가장 많은 묶음(반도체 2 · 2차전지 2)의 수까지만 고른다. 1을 골라도 선택지는 그대로다.
+        const colOptions = () => page.locator('#cols option').allTextContents();
+        assert.deepEqual(await colOptions(), ['1', '2'], '가장 큰 묶음의 종목 수까지');
+        await page.selectOption('#cols', '1');
+        await page.waitForFunction(() => localStorage.getItem('multi-tracking-cols') === '1');
+        await page.waitForTimeout(500);
+        assert.deepEqual(await colOptions(), ['1', '2'], '1을 고른 뒤에도 선택지가 그대로다');
+        await page.selectOption('#cols', '2');
+        await page.waitForFunction(() => localStorage.getItem('multi-tracking-cols') === '2');
+        assert.equal(await page.inputValue('#cols'), '2');
         // 4. 달력: 날짜를 고르면 서버 상태가 바뀌고 그날의 종목 · 날짜로 바뀐다
         await page.fill('#chartDate', '2026-12-07');
         await page.waitForFunction(() => /2026-12-07/.test(document.getElementById('main').dataset.state));
@@ -169,6 +234,28 @@ const tracking = createMultiTracking({
         assert.match(registered, /프 .*외 .*기 /, '등록 종목은 외국인 · 기관도 보인다: ' + registered);
         assert.match(registered, /대금/, '등록 종목도 거래대금이 보인다: ' + registered);
         assert.notEqual(five, three, '분봉 크기를 바꾸면 거래대금 묶음이 달라진다: ' + three + ' / ' + five);
+        // 5. 앱의 기본 창 크기(1250×800, 1400px 이하)에서도 입력칸 폭 · 머리말 · 창 크기가 글자를 칠 때 그대로다(2026-12-28 사용자 증상)
+        {
+            const narrowToken = (await (await fetch(base + '/api/multi-tracking/window', { method: 'POST', headers: { cookie: 'sid=admin', 'Content-Type': 'application/json' }, body: '{}' })).json()).token;
+            const narrowContext = await browser.newContext({ viewport: { width: 1250, height: 800 } });
+            await narrowContext.addInitScript(() => { window.__msgs = []; window.chrome = { webview: { postMessage: m => window.__msgs.push(String(m)), addEventListener() {} } }; });
+            const narrow = await narrowContext.newPage();
+            narrow.on('pageerror', error => errors.push(error.message));
+            await narrow.goto(base + '/multi-chart.html#token=' + narrowToken);
+            await narrow.waitForFunction(() => document.querySelectorAll('.tile').length >= 3);
+            await narrow.waitForTimeout(2500); // 처음 창 폭 맞춤이 끝난 뒤부터 센다
+            await narrow.evaluate(() => { window.__msgs = []; });
+            const shape = () => narrow.evaluate(() => { const input = document.getElementById('addPin').getBoundingClientRect(); return [Math.round(input.width), Math.round(input.height), document.querySelector('header').offsetHeight, innerWidth, innerHeight, document.documentElement.scrollWidth]; });
+            await narrow.click('#addPin');
+            const first = await shape();
+            assert.ok(first[0] >= 100, '좁은 창에서도 입력칸이 줄지 않는다: ' + first);
+            for (const ch of '시험종목') { await narrow.keyboard.type(ch); assert.deepEqual(await shape(), first, ch + ' 친 뒤 크기가 그대로'); }
+            await narrow.waitForFunction(() => document.querySelectorAll('#addPinMenu .opt').length === 2);
+            const box = await narrow.locator('#addPinMenu').boundingBox();
+            assert.ok(box.x >= 0 && box.x + box.width <= 1250 && box.y + box.height <= 800, '상자가 창 안에서 잘리지 않는다: ' + JSON.stringify(box));
+            assert.deepEqual(await narrow.evaluate(() => window.__msgs), [], '창 크기를 바꾸라는 요청이 없다');
+            await narrowContext.close();
+        }
         assert.equal(brokerCalls.length, 0, '증권사를 부르지 않는다: ' + JSON.stringify(brokerCalls));
         assert.deepEqual(errors, []);
     } finally { await browser.close(); server.close(); }

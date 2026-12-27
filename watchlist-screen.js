@@ -5,6 +5,7 @@
 // 일봉은 다른 화면(이평 · 멀티 트래킹 · 쏠림율)이 쓰는 키움 일봉 저장소(kiwoom-daily-store)에서 읽는다. 같은 키(종목코드_AL · 수정주가)와
 // 어제까지(base_dt)로 불러야 저장 파일에서 답한다. 종목마다 하루 한 번만 키움 ka10081을 부르고, 한 번에 600봉이 와서 N(최대 240)이 달라도 호출 수는 같다.
 // 오늘 봉은 이미 관심종목이 받는 ka10095(통합)의 현재가 · 고가로 만든다. 일봉 호출을 더하지 않는다.
+const { tradeState } = require('./quote-trade');
 const URL = 'https://api.kiwoom.com/api/dostk/chart';
 const DAY_OPTIONS = [5, 10, 20, 60, 120, 240];
 const DEFAULT_DAYS = 10;
@@ -16,17 +17,21 @@ const kstDay = t => new Date(t + 9 * 3600000).toISOString().slice(0, 10).replace
 const shiftDay = (ymd, days) => kstDay(Date.parse(`${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}T00:00:00+09:00`) + days * 86400000);
 const average = (bars, count) => bars.slice(-count).reduce((sum, bar) => sum + bar.close, 0) / count;
 
-// bars: 오래된 날 → 최근 날 [{ close, high, vol }]. live: 오늘 시세 { close, high, vol } | null.
+// bars: 오래된 날 → 최근 날 [{ close, high, vol }]. live: 오늘 시세 { close, high, vol, dt? } | null. today: 'YYYYMMDD'(live.dt가 오늘인지 볼 때).
 // liveSession: true = 오늘이 거래일이고 현물 장이 열린 뒤(오늘 봉을 붙인다) · false = 휴장일 또는 장 시작 전(저장된 마지막 날이 가장 최근 봉)
 //              · null = 달력을 모름(저장된 마지막 날과 종가 · 거래량이 같으면 같은 날로 보고 붙이지 않는다).
-function evaluate({ bars, live, days, liveSession }) {
+function evaluate({ bars, live, days, liveSession, today }) {
     const list = (Array.isArray(bars) ? bars : []).slice();
     const last = list.at(-1);
     const liveOk = live && live.close > 0;
     if (liveSession === true && !liveOk) return { pass: false, reason: 'no-live' };
+    // 장이 열렸는데 오늘 거래가 아직 없는 종목(거래량 0 · 어제 날짜, 장 시작 직후 · 거래정지)은 오늘 봉이 없다. 어제 봉을 오늘 값처럼 판정하면 어제 전고 돌파 종목이 표에 남는다(2026-12-28).
+    // 거래 여부는 quote-trade.js 한 곳에서 가린다. 거래량 항목이 아예 없는 값('unknown')은 예전처럼 거래된 것으로 본다.
+    const trade = liveOk ? tradeState({ volume: live.vol, dt: live.dt, today }) : 'unknown';
+    if (liveSession === true && (trade === 'stale' || trade === 'untraded')) return { pass: false, reason: 'no-live' };
     if (liveOk) {
         const same = last && last.close === live.close && live.vol != null && last.vol === live.vol;
-        const traded = live.vol == null || live.vol > 0;
+        const traded = trade !== 'untraded';
         if ((liveSession === true && traded) || (liveSession === null && !same)) list.push({ close: live.close, high: Math.max(live.high || 0, live.close), vol: live.vol });
     }
     if (list.length < 20) return { pass: false, reason: 'short', bars: list.length };

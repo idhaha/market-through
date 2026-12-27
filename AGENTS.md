@@ -47,6 +47,14 @@
 - `/api/settings`의 일반 저장은 파일 전체를 덮어쓰므로, 다른 경로(전용 API)가 쓰는 키는 `server.js` POST `/api/settings`의 보호 키 목록(`memoHtml`, `multiTracking`, `tableSort`, `stockThemes` …)에 함께 넣는다.
 - 큰 데이터(분봉·일봉·기록 등 자료 파일)는 이 규칙의 대상이 아니다. 사용자가 고르거나 입력해 기억시키는 설정이 대상이다.
 
+## 공용 모듈 (같은 기능은 새로 만들지 말고 재사용)
+
+- 아래 기능이 필요하면 코드를 새로 쓰거나 복사하지 말고 [공용 모듈 목록](docs/SHARED_MODULES.md)을 먼저 읽고 그 모듈을 쓴다. 동작을 바꿀 때도 그 모듈 한 곳만 고친다.
+  - 키움 ka10095 값을 "오늘 값"으로 쓸 때(거래량 0 · 어제 날짜 거르기): `quote-trade.js`의 `tradeState`.
+  - 종목명·코드 자동완성 상자(한글 조합 처리 포함): `public/stock-suggest.js`의 `StockSuggest`. `<datalist>`는 쓰지 않는다.
+  - 쉼표로 여러 테마를 쓰는 입력칸(맨 앞 대표 굵게): `public/theme-input.js`의 `ThemeInput`.
+- 새 공용 모듈을 만들면 `docs/SHARED_MODULES.md`에 항목을 더하고 이 절에도 한 줄을 적는다.
+
 ## 증권사 API 공식 가이드
 
 증권사 API를 조회해야 하면 [증권사 공식 가이드 주소 목록](docs/reference/BROKER_API_GUIDES.md)에서 해당 증권사의 공식 가이드를 먼저 확인한다(키움·LS·한국투자·NH·DB·KB).

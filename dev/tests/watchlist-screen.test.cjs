@@ -62,7 +62,12 @@ test('시계: 달력을 모르면(null) 저장된 마지막 날과 종가 · 거
 
 test('시계: 장중인데 오늘 시세를 못 받았으면 판정하지 않는다(어제 값으로 잘못 통과시키지 않는다)', () => {
     assert.equal(evaluate({ bars: trend(100, 1, 25), live: null, days: 10, liveSession: true }).reason, 'no-live');
-    assert.equal(evaluate({ bars: trend(100, 1, 25), live: { close: 124, high: 125, vol: 0 }, days: 10, liveSession: true }).bars, 25, '거래 전(거래량 0) 시세는 오늘 봉으로 붙이지 않는다');
+    // 장 시작 직후 거래량 0인 종목은 어제 봉으로 판정하면 어제 전고 돌파 종목이 그대로 통과한다(2026-12-28 실제 증상).
+    const yesterdayBreakout = trend(100, 1, 25);
+    assert.equal(evaluate({ bars: yesterdayBreakout, live: null, days: 10, liveSession: false }).pass, true, '전제: 이 일봉은 어제 기준으로 전고 돌파다');
+    const untraded = evaluate({ bars: yesterdayBreakout, live: { close: 124, high: 125, vol: 0 }, days: 10, liveSession: true });
+    assert.equal(untraded.pass, false, '거래 전(거래량 0)이면 어제 값으로 통과시키지 않는다');
+    assert.equal(untraded.reason, 'no-live');
 });
 
 test('기간 선택은 5 · 10 · 20 · 60 · 120 · 240만 받고 나머지는 기본 10', () => {
@@ -128,14 +133,14 @@ function buildHandler({ nowText, openDate, closes }) {
     const dailyHttp = { post: async (url, body) => { const code = body.stk_cd.slice(0, 6); calls.ka10081.push(code); return { data: { return_code: 0, stk_dt_pole_chart_qry: dailyRows(closes[code]) }, headers: {} }; } };
     const watchlistScreen = createWatchlistScreen({ http: dailyHttp, now: () => fixed, gapMs: 0 });
     const programCalls = [], ticks = [], hidden = [], marketCache = {}, snapshots = [], pastCalls = [], breakoutState = { date: '', rev: 0, params: {}, live: new Map(), members: new Map(), manual: [], manualDay: '' };
-    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'programNetBuy', 'stockThemes', 'tradingSession', 'watchlistScreen', 'watchlistBreakoutSeen', 'Date', 'breakoutState', 'watchlistPastDay', 'watchlistPastResult', 'watchlistSnapshots', 'watchlistSnapshotKey', 'watchlistMinutes', 'readSettingsFile',
+    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'programNetBuy', 'stockThemes', 'tradingSession', 'watchlistScreen', 'watchlistBreakoutSeen', 'Date', 'breakoutState', 'watchlistPastDay', 'watchlistPastResult', 'watchlistSnapshots', 'watchlistSnapshotKey', 'watchlistMinutes', 'readSettingsFile', 'tradeState',
         code + '\nreturn watchlistRankHandler;')({ env: { KIWOOM_APPKEY: 'k', KIWOOM_SECRETKEY: 's' } }, async () => 't', axios, () => {}, marketCache, () => 'K',
         async items => ({ items: items.map(item => ({ ...item, concentration_rate: 7 })) }), () => {}, rankEtf, quiet,
         { read: async (codes, token, suffix) => { programCalls.push({ codes, suffix }); return new Map(codes.map(code => [code, 4321])); } },
         { attach: items => items.map(item => ({ ...item, theme: '반도체' })) }, { openDate }, watchlistScreen, new Map(), FixedDate,
         breakoutState, value => (/^\d{8}$/.test(String(value || '').replaceAll('-', '')) && String(value).replaceAll('-', '') < '20261201' ? String(value).replaceAll('-', '') : ''), async args => { pastCalls.push(args); return { success: true, items: [] }; },
         { save: (day, key, payload) => { snapshots.push({ day, key, payload }); return true; } }, (grp, days, etf) => `${grp}|${days}|${etf ? 1 : 0}`,
-        { recordTicks: (day, minute, items) => { ticks.push({ day, minute, items }); return items.length; } }, () => ({ watchlistCustom: { hidden } }));
+        { recordTicks: (day, minute, items) => { ticks.push({ day, minute, items }); return items.length; } }, () => ({ watchlistCustom: { hidden } }), require('../../quote-trade').tradeState);
     const run = async (query = {}) => { let out, status = 200; await handler({ query: { grp_id: '074', etf: '0', ...query } }, { status(code) { status = code; return this; }, json: value => { out = value; } }); assert.equal(status, 200, JSON.stringify(out)); return out; };
     return { run, calls, programCalls, lives, snapshots, pastCalls, breakoutState, ticks, hidden };
 }

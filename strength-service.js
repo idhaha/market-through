@@ -12,6 +12,7 @@
 const fs = require('node:fs'), path = require('node:path'), zlib = require('node:zlib');
 
 const URL = 'https://api.kiwoom.com/api/dostk/';
+const { tradeState } = require('./quote-trade');
 const CODE = /^[0-9A-Za-z]{6}$/;
 const DAY_RE = /^\d{8}$/;
 const OPEN = 480, CLOSE = 1200;                // 통합 거래 시간 08:00~20:00(분)
@@ -233,13 +234,15 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
             const { data } = await post('stkinfo', 'ka10095', { stk_cd: list.slice(i, i + BATCH).map(brokerCode).join('|') });
             for (const row of Array.isArray(data.atn_stk_infr) ? data.atn_stk_infr : []) {
                 const code = String(row.stk_cd || '').slice(0, 6), hhmm = String(row.cntr_tm || '').slice(0, 4), minute = minutesOf(hhmm), value = num(row.cntr_str);
-                if (!CODE.test(code) || row.dt && String(row.dt) !== compact(today) || current < OPEN) continue;
+                // 오늘 거래된 값인지는 quote-trade.js 한 곳에서 가린다(2026-12-28): 날짜가 어제 이전이면 건너뛰고, 거래량이 0보다 클 때만 저장한다.
+                const trade = tradeState({ volume: row.trde_qty, dt: row.dt, today: compact(today) });
+                if (!CODE.test(code) || trade === 'stale' || current < OPEN) continue;
                 const state = stateFor(code, today), changed = [];
                 if (state.complete) continue;
                 // 앞 분까지 이어져 있었으면 이번 분까지 이어진 것으로 본다(거래가 없는 분도 빈틈이 아니다).
                 const through = Math.min(current, CLOSE);
                 if (Math.max(state.polled, state.covered, OPEN - 1) >= current - 1 && through > state.polled) { state.polled = through; changed.push(['s', through]); }
-                if (hhmm.length === 4 && minute >= OPEN && minute <= CLOSE && minute <= current && value != null && abs(row.trde_qty) > 0) {
+                if (hhmm.length === 4 && minute >= OPEN && minute <= CLOSE && minute <= current && value != null && trade === 'traded') {
                     const line = put(state, 'p', { time: compact(today) + hhmm + '00', value, price: abs(row.cur_prc), volume: abs(row.trde_qty) });
                     if (line) changed.push(line);
                     received++;
