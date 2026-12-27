@@ -9,7 +9,8 @@
     if (!calendar || !input) return;
     let date = '', rev = null;
     const label = () => {
-        calendar.textContent = date ? '달력 ' + date.slice(5).replace('-', '/') : '달력';
+        calendar.textContent = date ? '📅 ' + date.slice(5).replace('-', '/') : '📅';
+        calendar.setAttribute('aria-label', '달력');
         calendar.title = date ? `${date}의 전고 돌파 표를 보는 중입니다. 눌러서 다른 날짜를 고릅니다.` : '날짜를 골라 그날의 전고 돌파 표를 봅니다.';
         input.value = date; reset.hidden = !date;
         calendar.classList.toggle('active', !!date);

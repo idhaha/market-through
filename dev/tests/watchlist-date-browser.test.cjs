@@ -20,7 +20,7 @@ test('달력 선택 → PUT + 표 다시 읽기, 서버 쪽 변경 → 날짜 ·
             }
             if (url.pathname === '/api/multi-tracking/window') { opened.push('window'); return route.fulfill({ contentType: 'application/json', body: '{"token":"' + 'a'.repeat(64) + '"}' }); }
             if (url.pathname === '/api/multi-tracking/window-status') return route.fulfill({ contentType: 'application/json', body: '{"connected":true}' });
-            route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<body><span id="watchlistScreenStatus"></span><button id="watchlistCalendarBtn">달력</button><input type="date" id="watchlistDate"><button id="watchlistDateReset" hidden>오늘</button><button id="watchlistMultiChart">멀티 차트</button><span id="watchlistChartStatus"></span></body>' });
+            route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<body><span id="watchlistScreenStatus"></span><button id="watchlistCalendarBtn">📅</button><input type="date" id="watchlistDate"><button id="watchlistDateReset" hidden>오늘</button><button id="watchlistMultiChart">멀티 차트</button><span id="watchlistChartStatus"></span></body>' });
         });
         await page.goto('http://wl.test/');
         await page.evaluate(() => {
@@ -32,7 +32,7 @@ test('달력 선택 → PUT + 표 다시 읽기, 서버 쪽 변경 → 날짜 ·
         // 이 페이지는 전역 let이 아닌 window 값을 쓰므로 스크립트가 보는 이름을 맞춘다
         await page.addScriptTag({ content: 'var watchlistCustom = window.watchlistCustom; var applyWatchlistCustom = window.applyWatchlistCustom;' });
         await page.addScriptTag({ content: fs.readFileSync('public/watchlist-date.js', 'utf8') });
-        assert.equal(await page.textContent('#watchlistCalendarBtn'), '달력');
+        assert.equal(await page.textContent('#watchlistCalendarBtn'), '📅');
         // 날짜 고르기
         await page.fill('#watchlistDate', '2026-12-21');
         await page.waitForFunction(() => document.getElementById('watchlistCalendarBtn').textContent.includes('12/21'));
@@ -47,7 +47,7 @@ test('달력 선택 → PUT + 표 다시 읽기, 서버 쪽 변경 → 날짜 ·
         assert.equal(await page.evaluate(() => window.__loads), 2);
         // 오늘로
         await page.click('#watchlistDateReset');
-        await page.waitForFunction(() => window.WatchlistDate.get() === '' && document.getElementById('watchlistCalendarBtn').textContent === '달력');
+        await page.waitForFunction(() => window.WatchlistDate.get() === '' && document.getElementById('watchlistCalendarBtn').textContent === '📅');
         assert.deepEqual(puts.at(-1), { date: '' });
         // 멀티 차트 열기: 여는 토큰 요청을 보낸다(앱 실행은 marketthrough:// 이동)
         await page.evaluate(() => { window.__nav = []; });
