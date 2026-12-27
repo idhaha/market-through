@@ -764,7 +764,9 @@
     function effectiveCols() {
         const selected = Number($('cols').value);
         if (!nativeWindow() || !filtering()) return selected;
-        const biggest = Math.max(0, ...[...main.querySelectorAll('.group')].map(group => group.querySelectorAll('.tile').length));
+        // 수동으로 추가한(조건에는 안 맞는) 핀 종목은 세지 않는다: 추가해도 열 수와 창 폭이 바뀌지 않는다(2026-12-24 사용자 요청)
+        const counted = tile => !pins.has(tile.dataset.code) || strengthMatch(tile.dataset.code) && trendMatch(tile.dataset.code);
+        const biggest = Math.max(0, ...[...main.querySelectorAll('.group')].map(group => [...group.querySelectorAll('.tile')].filter(counted).length));
         return biggest ? Math.min(selected, biggest) : selected;
     }
     let capturing = false; // PNG를 찍는 동안은 앱이 화면을 임시로 키워 스크롤바가 사라지므로 창 폭 맞춤을 멈춘다(안 그러면 창이 스크롤바 폭만큼 줄었다)
@@ -843,10 +845,32 @@
         for (const el of tiles.keys()) observer.observe(el);
         scrollTo(0, y);
     }
+    // 수동 추가(2026-12-24): 체결강도 범위 · 추세로 걸러져 안 보이는 종목을 직접 골라 고정(핀)한다. 거르는 중에만 보인다.
+    let addPinKey = '';
+    function refreshAddPin(hidden) {
+        const box = $('addPinBox'), on = $('trend').value !== 'all' || !!$('strong').value;
+        box.hidden = !on;
+        if (!on) { addPinKey = ''; return; }
+        const key = hidden.map(stock => stock.code + (stock.name || '')).join();
+        if (key === addPinKey) return;
+        addPinKey = key;
+        $('addPinList').replaceChildren(...hidden.map(stock => { const option = document.createElement('option'); option.value = (stock.name || stock.code) + ' (' + stock.code + ')'; return option; }));
+    }
+    $('addPin').addEventListener('change', () => {
+        const text = $('addPin').value.trim(); $('addPin').value = '';
+        if (!text || !overview) return;
+        const code = (text.match(/\(([0-9A-Za-z]{6})\)\s*$/) || [])[1] || text, stock = stocksOfTab().find(item => item.code === code || item.name === text);
+        if (!stock) { toast('이 목록에서 찾을 수 없는 종목입니다. 목록에서 골라 주세요.'); return; }
+        if (pins.has(stock.code)) { toast((stock.name || stock.code) + '은(는) 이미 고정되어 있습니다.'); return; }
+        pins.add(stock.code); remember('pins', [...pins].slice(-100).join(','));
+        toast((stock.name || stock.code) + ' 고정: 조건과 상관없이 보입니다(칸의 핀을 누르면 해제).'); hover = null; paint();
+    });
     // 구성이 같으면 값만 다시 그린다(1분 갱신이 선택 상자 · 끌기를 끊지 않게)
     function paint() {
         if (!overview || dragging) return;
-        const word = filterWord(), stocks = stocksOfTab().filter(stock => (!word || (stock.name || '').includes(word) || (stock.theme || '').includes(word)) && (pins.has(stock.code) || strengthMatch(stock.code) && trendMatch(stock.code))); // 핀은 체결강도 · 추세 조건만 이긴다(찾기에는 지면 숨는다)
+        const word = filterWord(), meets = code => strengthMatch(code) && trendMatch(code), base = stocksOfTab();
+        const stocks = base.filter(stock => (!word || (stock.name || '').includes(word) || (stock.theme || '').includes(word)) && (pins.has(stock.code) || meets(stock.code))); // 핀은 체결강도 · 추세 조건만 이긴다(찾기에는 지면 숨는다)
+        refreshAddPin(base.filter(stock => !pins.has(stock.code) && !meets(stock.code)));
         const key = JSON.stringify([tab, word, [...pins].sort().join(), $('strong').value, $('trend').value, overview.stocks.map(s => s.theme), tab === 'reg' ? overview.stocks.map(groupNamer(overview.stocks)) : '', tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
         const rebuild = key !== structureKey;
         if (rebuild && document.activeElement?.closest?.('.tile select')) return;

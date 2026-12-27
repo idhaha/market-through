@@ -186,6 +186,22 @@ const { createShortStopLossAccounts } = require('../../short-stoploss-accounts')
         assert.ok(await page.$('#watchDelAll'), '전체 삭제 체크 있음'); assert.equal(await page.isDisabled('#watchDelAll'), false);
         await page.check('#watchDelAll', { force: true }).catch(() => {}); await page.waitForFunction(() => !document.querySelector('#watchTable tbody tr.pick'));
         assert.equal(await page.isChecked('#watchDelAll'), false, '지운 뒤 체크 해제'); assert.equal(await page.isDisabled('#watchDelAll'), true, '지울 건이 없으면 꺼짐');
+        // 14) 특정가격 기본값(2026-12-24 사용자 요청): 종목을 고르면 특정가격 칸이 그 종목 현재가로 채워지고, 같은 종목을 다시 고르면 고친 값을 그대로 둔다
+        await page.reload(); await page.waitForSelector('#lotsTable tbody tr.pick');
+        await page.check('#enOn'); await page.selectOption('#enCmp', 'price'); assert.equal(await page.inputValue('#enVal'), '', '종목을 고르기 전에는 빈칸');
+        await page.locator('#lotsTable tbody tr.pick').first().click();
+        await page.waitForFunction(() => window.__ssEntry().target?.code === '005930');
+        assert.equal(await page.inputValue('#enVal'), '73,000', '잔고 행(삼성전자)을 고르면 그 종목 현재가'); assert.equal(await page.textContent('#enUnit'), '원');
+        k.price = 75000; await page.fill('#enSearch', '삼성SDI'); await page.waitForFunction(() => !document.getElementById('enList').hidden); await page.keyboard.press('Enter');
+        await page.waitForFunction(() => window.__ssEntry().target?.code === '006400');
+        assert.equal(await page.inputValue('#enVal'), '75,000', '자동완성으로 다른 종목을 고르면 그 종목 현재가');
+        await page.fill('#enVal', '76,000'); await page.fill('#enSearch', '삼성SDI'); await page.waitForFunction(() => !document.getElementById('enList').hidden); await page.keyboard.press('Enter');
+        await page.waitForFunction(() => window.__ssEntry().target?.code === '006400' && window.__ssEntry().target.price === 75000); await page.waitForTimeout(200);
+        assert.equal(await page.inputValue('#enVal'), '76,000', '같은 종목을 다시 고르면 고친 값 유지');
+        await page.evaluate(() => document.querySelector('#refreshBtn').click()); await page.waitForTimeout(400); assert.equal(await page.inputValue('#enVal'), '76,000', '갱신이 와도 고친 값 유지');
+        await page.locator('#lotsTable tbody tr.pick').first().click(); await page.waitForFunction(() => window.__ssEntry().target?.code === '005930');
+        assert.equal(await page.inputValue('#enVal'), '75,000', '다시 다른 종목(잔고 행)을 고르면 그 종목 현재가');
+        await page.selectOption('#enCmp', 'prev'); assert.equal(await page.inputValue('#enVal'), '+3.0', '전일종가 대비 % 값은 그대로');
         assert.deepEqual(errors, []);
     } catch (error) { throw error; } finally { await browser.close(); server.close(); }
     console.log('entry-order-browser: 모든 확인 통과');

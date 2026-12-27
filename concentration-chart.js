@@ -208,6 +208,15 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
         for (const row of rows) if (wanted.has(row.code) && /^[KQ]$/.test(row.market)) found[row.code] = row.market;
         return found;
     }
+    // 종목 이름도 같은 방식으로 찾는다(2026-12-24, 메인창 테마 편집 창에서 저장된 코드의 이름을 보이려고).
+    function namesOf(codes) {
+        let rows = stockDirectory;
+        if (!rows) try { rows = JSON.parse(fs.readFileSync(directoryFile, 'utf8')); } catch { return {}; }
+        if (!Array.isArray(rows)) return {};
+        const wanted = new Set(codes), found = {};
+        for (const row of rows) if (wanted.has(row.code) && row.name) found[row.code] = row.name;
+        return found;
+    }
     async function searchStocksReady(input){
         const query=normalizeName(input || '');
         if(!query || query.length>80)return [];
@@ -493,7 +502,7 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
             };
         } finally { session.busy = false; }
     }
-    return { query, collectMinuteDay, resolveStock, searchStocks, searchStocksReady, isEtf, marketsOf, refreshStockDirectory, startStockDirectorySchedule };
+    return { query, collectMinuteDay, resolveStock, searchStocks, searchStocksReady, isEtf, marketsOf, namesOf, refreshStockDirectory, startStockDirectorySchedule };
 }
 
 module.exports = { createConcentrationChartService, calculatePoints, dailyTurnover, barKey, MINUTE_SCOPES, recentCompletedFiveBars, alignedFiveBarDebug };

@@ -3223,6 +3223,13 @@ app.post('/api/settings/restore-server-keys', (req, res) => {
 app.get('/api/stock-themes', (req, res) => {
     res.set('Cache-Control', 'no-store').json({ success: true, data: stockThemes.all() });
 });
+// 메인창 '테마' 편집 창용(2026-12-24): 테마가 저장된 모든 종목을 이름과 함께 준다(이름은 받아 둔 종목 목록에서만 찾고 증권사는 부르지 않는다).
+app.get('/api/stock-themes/list', (req, res) => {
+    const map = stockThemes.all(), codes = Object.keys(map);
+    let names = {};
+    try { names = concentrationChartService.namesOf(codes); } catch { /* 이름을 못 찾으면 코드만 보인다 */ }
+    res.set('Cache-Control', 'no-store').json({ success: true, items: codes.map(code => ({ code, name: names[code] || '', theme: map[code] })) });
+});
 app.put('/api/stock-themes', (req, res) => {
     const { code, theme } = req.body || {};
     if (typeof code !== 'string' || typeof theme !== 'string') return res.status(400).json({ success: false, error: '종목코드와 테마가 필요합니다.' });

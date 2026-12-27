@@ -13,6 +13,8 @@
         button.title = '여러 종목의 가격 · 체결강도 · 종목수급을 한 창에서 보기'; button.dataset.independent = 'multi-tracking';
         status.setAttribute('role', 'status'); status.dataset.independent = 'multi-tracking-status';
         controls.prepend(button, status);
+        const themeButton = document.getElementById('themeManageBtn'); // '테마' 버튼은 멀티 트래킹 버튼 바로 왼쪽에 둔다(2026-12-27). 이 줄이 없는 환경에서는 머리글에 그대로 남는다.
+        if (themeButton) controls.insertBefore(themeButton, button);
         button.addEventListener('click', async () => {
             button.disabled = true; status.textContent = '멀티 트래킹 창 실행 중';
             try {

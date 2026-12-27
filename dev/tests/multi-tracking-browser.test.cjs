@@ -826,6 +826,23 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
             await settle();
             assert.ok(Math.abs(app.viewportSize().width - width0) <= 20, '풀면 창 폭이 되돌아온다: ' + width0 + ' → ' + app.viewportSize().width);
             assert.ok(Math.abs(await appTile() - tile0) <= 6, '되돌린 뒤에도 카드 크기는 그대로다: ' + tile0 + ' → ' + await appTile());
+            // 수동 추가(2026-12-24): 앱 창에서 거른 채 걸러진 종목을 모두 직접 넣어도 열 수 · 창 폭 · 카드 크기는 그대로다
+            {
+                const colsBefore = await app.inputValue('#cols'); await app.selectOption('#cols', '12'); // 열을 넉넉히 둬야 보이는 종목 수가 열 수를 정한다
+                await app.selectOption('#strong', 'ge100'); await settle();
+                const state = () => app.evaluate(() => ({ cols: document.getElementById('cols').value, gridCols: document.getElementById('main').style.getPropertyValue('--cols'), tile: Math.round(document.querySelector('.tile').getBoundingClientRect().width), tiles: document.querySelectorAll('.tile').length }));
+                const was = await state(), windowWas = app.viewportSize().width;
+                const hiddenCodes = await app.evaluate(() => [...document.querySelectorAll('#addPinList option')].map(option => option.value.match(/\(([0-9A-Za-z]{6})\)/)[1]));
+                assert.ok(hiddenCodes.length > 0 && was.tiles > 0, '걸러진 종목이 있다: ' + hiddenCodes.length + ' / 보임 ' + was.tiles);
+                for (const code of hiddenCodes) { await app.fill('#addPin', code); await app.dispatchEvent('#addPin', 'change'); }
+                await app.waitForFunction(count => document.querySelectorAll('.tile').length === count, was.tiles + hiddenCodes.length); await settle();
+                const now = await state();
+                assert.equal(now.cols, was.cols, '고른 열 수 그대로'); assert.equal(now.gridCols, was.gridCols, '화면 열 수 그대로: ' + JSON.stringify([was, now]));
+                assert.ok(Math.abs(now.tile - was.tile) <= 6, '카드 크기 그대로: ' + was.tile + ' → ' + now.tile);
+                assert.ok(Math.abs(app.viewportSize().width - windowWas) <= 6, '창 폭 그대로: ' + windowWas + ' → ' + app.viewportSize().width);
+                for (const code of hiddenCodes) await app.click('.tile[data-code="' + code + '"] .pin');
+                await app.waitForFunction(count => document.querySelectorAll('.tile').length === count, was.tiles); await app.selectOption('#strong', ''); await app.selectOption('#cols', colsBefore); await settle();
+            }
             // 거른 채 창 키우기 · 거른 채 다시 열기(2026-12-14): 보이는 종목이 적어도 카드가 커지지 않는다
             const firstTile = () => app.locator('.tile').first().evaluate(el => Math.round(el.getBoundingClientRect().width));
             const wide = async () => { await app.setViewportSize({ width: 1900, height: 900 }); await settle(); };
@@ -915,6 +932,26 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await evening.p.waitForFunction(() => !!document.querySelector('.tile[data-code="100011"]') && !document.querySelector('.tile[data-code="100010"]'));
         await evening.p.selectOption('#trend', 'up');
         await evening.p.waitForFunction(() => !!document.querySelector('.tile[data-code="100010"]') && !document.querySelector('.tile[data-code="100011"]'));
+        // 수동 추가(2026-12-24): 걸러진 종목을 직접 골라 넣으면 조건과 상관없이 보이고, 칸의 핀으로 해제한다. 걸러지지 않는 전체에서는 상자가 숨는다
+        {
+            assert.equal(await evening.p.isVisible('#addPinBox'), true, '추세를 켜면 수동 추가 상자가 보인다');
+            const options = await evening.p.evaluate(() => [...document.querySelectorAll('#addPinList option')].map(option => option.value));
+            assert.ok(options.some(value => value.endsWith('(100011)')) && !options.some(value => value.endsWith('(100010)')), '걸러진 종목만 후보: ' + options);
+            const layoutOf = () => evening.p.evaluate(() => { const box = document.querySelector('.tile[data-code="100010"]').getBoundingClientRect(); return { cols: document.getElementById('cols').value, height: document.getElementById('height').value, gridCols: document.getElementById('main').style.getPropertyValue('--cols'), width: Math.round(box.width), tileHeight: Math.round(box.height), scale: document.getElementById('range').value, unit: document.getElementById('unit').value }; });
+            const layoutBefore = await layoutOf();
+            await evening.p.fill('#addPin', '100011'); await evening.p.dispatchEvent('#addPin', 'change');
+            await evening.p.waitForSelector('.tile[data-code="100011"]'); await evening.p.waitForTimeout(300);
+            assert.deepEqual(await layoutOf(), layoutBefore, '수동으로 추가해도 열 수 · 카드 크기 · 높이 · 축 설정은 그대로');
+            assert.ok(await evening.p.$('.tile[data-code="100010"]'), '조건에 맞는 종목은 그대로 보인다');
+            assert.equal(await evening.p.inputValue('#trend'), 'up');
+            await evening.p.fill('#addPin', '없는종목'); await evening.p.dispatchEvent('#addPin', 'change');
+            assert.match(await evening.p.locator('#toast').textContent(), /찾을 수 없는 종목/);
+            await evening.p.click('.tile[data-code="100011"] .pin');
+            await evening.p.waitForFunction(() => !document.querySelector('.tile[data-code="100011"]'));
+            await evening.p.selectOption('#trend', 'all'); await evening.p.waitForTimeout(200);
+            assert.equal(await evening.p.isVisible('#addPinBox'), false, '거르지 않으면 상자가 숨는다');
+            await evening.p.selectOption('#trend', 'up'); await evening.p.waitForFunction(() => !!document.querySelector('.tile[data-code="100010"]') && !document.querySelector('.tile[data-code="100011"]'));
+        }
         await evening.p.selectOption('#method', 'A');
         // 조건을 만족한 시점의 점(2026-12-12): 추세를 켜면 점이 찍히고(체결강도 · 프로그램 각각 최대 '번' 수), 전체로 돌리면 사라진다
         // PNG 저장 준비(2026-12-12): 보이지 않는 칸까지 모두 그리고 스크롤 포함 전체 크기를 돌려준다. 단추는 앱이 아니면 안내만 한다

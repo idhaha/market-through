@@ -3455,3 +3455,21 @@ body.col-resizing { cursor:col-resize; user-select:none; }
 #watchlistBody tr.watchlist-dragging { opacity: .4; }
 #watchlistBody tr.watchlist-drop-before { box-shadow: 0 -2px 0 #2563eb inset; }
 #watchlistBody tr.watchlist-drop-after { box-shadow: 0 2px 0 #2563eb inset; }
+
+/* 메인창 테마 편집 창(2026-12-24) */
+.theme-mgr-content { max-width: 560px; max-height: 86vh; }
+.theme-mgr-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.theme-mgr-list { overflow-y: auto; max-height: 62vh; border: 1px solid var(--border-color); border-radius: 8px; }
+.theme-mgr-section { padding: 6px 10px; font-size: 12px; font-weight: 600; color: var(--text-muted); background: var(--bg-primary, transparent); position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--border-color); }
+.theme-mgr-group { padding: 4px 10px; font-size: 12px; font-weight: 700; color: #2563eb; border-bottom: 1px solid var(--border-color); }
+.theme-mgr-empty { padding: 12px 10px; font-size: 13px; color: var(--text-muted); }
+.theme-mgr-row { border-bottom: 1px solid var(--border-color); }
+.theme-mgr-row:last-child { border-bottom: 0; }
+.theme-mgr-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.theme-mgr-head:hover, .theme-mgr-head:focus-visible { background: rgba(37, 99, 235, .08); outline: none; }
+.theme-mgr-theme { flex: 0 0 38%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.theme-mgr-theme.empty { color: var(--text-muted); font-weight: 400; }
+.theme-mgr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-mgr-more { font-size: 11px; color: var(--text-muted); }
+.theme-mgr-row.open { background: rgba(37, 99, 235, .04); }
+.theme-mgr-edit { display: flex; flex-direction: column; gap: 2px; padding: 2px 10px 10px 18px; }

@@ -476,7 +476,7 @@
         const src = w.entry ? { stopOn: false, profitOn: false, ticks: 10, upperLimit: false, fix: true, chasePct: 10, qtyMode: 'pct', qtyValue: -1, allLots: false, cancelPending: true, until: '', ...(w.exitInput || {}) } : w;
         if (w.entry) {
             $('enOn').checked = true; { const r = document.querySelector(`input[name="enCredit"][value="${w.credit ? 'credit' : 'cash'}"]`); if (r) r.checked = true; if (accounts().length > 1) { $('enAcct').value = w.acct || ''; $('enAcct').dataset.touched = '1'; } } $('enBox').classList.remove('fold'); $('enFold').textContent = '▴'; $('enFold').setAttribute('aria-expanded', 'true');
-            $('enBase').value = w.base; $('enOp').value = w.op; $('enCmp').value = w.cmp; if (w.cmp === 'prev') enPct = (w.pct >= 0 ? '+' : '') + Number(w.pct).toFixed(1); enPrice = w.refPrice || 0; setEnMode(w.cmp);
+            $('enBase').value = w.base; $('enOp').value = w.op; $('enCmp').value = w.cmp; if (w.cmp === 'prev') enPct = (w.pct >= 0 ? '+' : '') + Number(w.pct).toFixed(1); enPrice = w.refPrice || 0; enPriceCode = w.code; setEnMode(w.cmp);
             document.querySelector(`input[name="enQtyMode"][value="${w.qtyMode}"]`).checked = true; if (w.qtyMode === 'amount') $('enAmt').value = fmt(w.qtyValue); else $('enShares').value = String(w.qtyValue);
             $('enTicks').value = String(w.ticks); $('enUpper').checked = !!w.upperLimit; $('enUntil').value = w.until; $('enSearch').value = `${w.name} ${w.code}`;
             enTarget = { code: w.code, name: w.name, etf: w.etf, nxt: w.nxt, prev: w.prevClose || 0, price: 0, upper: 0, lower: 0, open: 0 }; loadEntryTarget(w.code, true);
@@ -901,7 +901,7 @@
     const addTicksC = (p, n, etf) => { for (let i = 0; i < n; i++) p += tick(p, etf); return p; };
     for (let i = 10; i >= 1; i--) $('enTicks').append(el('option', { value: i, selected: i === 10 }, `+${i}틱`));
     const entryActive = () => SPOT() && $('enOn').checked;
-    let enPct = '+3.0', enPrice = 0, enQuoteSeq = 0, enQuoteAt = 0, enWasActive = false;
+    let enPct = '+3.0', enPrice = 0, enPriceCode = '', enQuoteSeq = 0, enQuoteAt = 0, enWasActive = false;
     const enPrev = () => enTarget?.prev || 0;
     // 비교에 쓰는 호가 값(서버와 같은 규칙): ≦ · > 는 내림, ≧ · < 는 올림
     function enThreshold(prev) {
@@ -1023,6 +1023,9 @@
             const q = await api('GET', `/entry-quote?code=${encodeURIComponent(code)}&acct=${encodeURIComponent(entryAcct())}${EN_MA[$('enCmp').value] ? '&cmp=' + $('enCmp').value : ''}`, undefined, 'spot');
             if (seq !== enQuoteSeq) return; enQuoteAt = Date.now(); enTarget = q;
             if (!quiet) $('enSearch').value = `${q.name} ${q.code}`;
+            // 특정가격 기본값(2026-12-24 사용자 요청): 잔고 행 · 자동완성 · 진입 켜기로 다른 종목을 고르면 그 종목 현재가(체결 없으면 전일종가)로 채운다.
+            // 같은 종목을 다시 고를 때는 사용자가 고친 값을 그대로 둔다. 조용한 다시 읽기(10초 갱신 · 계좌 변경 · 감시 건 복원)는 바꾸지 않는다
+            if (!quiet && (q.code !== enPriceCode || !enPrice) && (q.price || q.prev)) { enPrice = q.price || q.prev; enPriceCode = q.code; if ($('enCmp').value === 'price') $('enVal').value = fmt(enPrice); }
         } catch (error) { if (!quiet) { enTarget = null; say(error.message); } }
         updateForm();
     }
@@ -1044,6 +1047,7 @@
     try { if (localStorage.getItem('short-stoploss-entry-fold') === '0') { $('enBox').classList.remove('fold'); $('enFold').textContent = '▴'; $('enFold').setAttribute('aria-expanded', 'true'); } } catch {}
     // 값 칸: 전일종가 대비는 %(0.5%p씩), 특정가격 대비는 원(호가 단위로). 칸 너비는 두 모드가 같다
     function setEnMode(m) {
+        if (m === 'price' && !enPrice && enTarget && (enTarget.price || enTarget.prev)) { enPrice = enTarget.price || enTarget.prev; enPriceCode = enTarget.code; } // 특정가격으로 바꿨는데 값이 없으면 현재가로 시작
         $('enCmp').value = m; $('enVal').value = m === 'prev' ? enPct : m === 'price' && enPrice ? fmt(enPrice) : ''; $('enUnit').textContent = m === 'price' ? '원' : '%';
         // 이평 기준은 값 칸이 없다(자리는 남겨 줄이 흔들리지 않게 한다)
         for (const n of [$('enVal'), $('enUp').parentNode, $('enUnit')]) n.style.visibility = EN_MA[m] ? 'hidden' : '';
