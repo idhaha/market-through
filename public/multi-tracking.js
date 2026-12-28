@@ -827,9 +827,10 @@
     function effectiveCols() {
         const selected = Number($('cols').value);
         if (!nativeWindow() || !filtering()) return selected;
-        // 수동으로 추가한(조건에는 안 맞는) 핀 종목은 세지 않는다: 추가해도 열 수와 창 폭이 바뀌지 않는다(2026-12-24 사용자 요청)
-        const counted = tile => !pins.has(tile.dataset.code) || strengthMatch(tile.dataset.code) && trendMatch(tile.dataset.code);
-        const biggest = Math.max(0, ...[...main.querySelectorAll('.group')].map(group => [...group.querySelectorAll('.tile')].filter(counted).length));
+        // 조건에는 안 맞지만 핀으로 보이는 종목이 하나라도 있으면 열 수를 줄이지 않고 고른 열 수 그대로 둔다(2026-12-28 사용자 결정: 핀 종목이 많은 묶음이 1열로 쌓이던 것을 고침).
+        // 핀을 더 추가해도 이미 고른 열 수이므로 열 수와 창 폭은 더 바뀌지 않는다(2026-12-24 요청). 첫 핀을 추가할 때만 창이 원래 폭으로 돌아온다.
+        if ([...main.querySelectorAll('.tile')].some(tile => pins.has(tile.dataset.code) && !(strengthMatch(tile.dataset.code) && trendMatch(tile.dataset.code)))) return selected;
+        const biggest = Math.max(0, ...[...main.querySelectorAll('.group')].map(group => group.querySelectorAll('.tile').length));
         return biggest ? Math.min(selected, biggest) : selected;
     }
     let capturing = false; // PNG를 찍는 동안은 앱이 화면을 임시로 키워 스크롤바가 사라지므로 창 폭 맞춤을 멈춘다(안 그러면 창이 스크롤바 폭만큼 줄었다)

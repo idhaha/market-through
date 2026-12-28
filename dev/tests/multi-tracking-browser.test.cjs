@@ -829,23 +829,31 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
             await settle();
             assert.ok(Math.abs(app.viewportSize().width - width0) <= 20, '풀면 창 폭이 되돌아온다: ' + width0 + ' → ' + app.viewportSize().width);
             assert.ok(Math.abs(await appTile() - tile0) <= 6, '되돌린 뒤에도 카드 크기는 그대로다: ' + tile0 + ' → ' + await appTile());
-            // 수동 추가(2026-12-24): 앱 창에서 거른 채 걸러진 종목을 모두 직접 넣어도 열 수 · 창 폭 · 카드 크기는 그대로다
+            // 수동 추가(2026-12-24 · 12-28 바꿈): 앱 창에서 거른 채 첫 핀을 넣으면 고른 열 수로 돌아오고, 그 뒤로 더 넣어도 열 수 · 창 폭 · 카드 크기는 그대로다
             {
                 const colsBefore = await app.inputValue('#cols'); await app.selectOption('#cols', '12'); // 열을 넉넉히 둬야 보이는 종목 수가 열 수를 정한다
                 await app.selectOption('#strong', 'ge100'); await settle();
                 const state = () => app.evaluate(() => ({ cols: document.getElementById('cols').value, gridCols: document.getElementById('main').style.getPropertyValue('--cols'), tile: Math.round(document.querySelector('.tile').getBoundingClientRect().width), tiles: document.querySelectorAll('.tile').length }));
-                const was = await state(), windowWas = app.viewportSize().width;
+                const narrow = await state(), narrowWindow = app.viewportSize().width;
                 await app.focus('#addPin');
                 const hiddenCodes = await app.evaluate(() => [...document.querySelectorAll('#addPinMenu .opt .code')].map(el => el.textContent));
-                assert.ok(hiddenCodes.length > 0 && was.tiles > 0, '걸러진 종목이 있다: ' + hiddenCodes.length + ' / 보임 ' + was.tiles);
-                for (const code of hiddenCodes) { await app.fill('#addPin', code); await app.press('#addPin', 'Enter'); }
-                await app.waitForFunction(count => document.querySelectorAll('.tile').length === count, was.tiles + hiddenCodes.length); await settle();
+                assert.ok(hiddenCodes.length > 1 && narrow.tiles > 0, '걸러진 종목이 있다: ' + hiddenCodes.length + ' / 보임 ' + narrow.tiles);
+                await app.fill('#addPin', hiddenCodes[0]); await app.press('#addPin', 'Enter');
+                await app.waitForFunction(count => document.querySelectorAll('.tile').length === count, narrow.tiles + 1); await settle();
+                const was = await state(), windowWas = app.viewportSize().width;
+                assert.equal(was.gridCols, '12', '핀 종목이 보이면 줄이지 않고 고른 열 수(12) 그대로: ' + JSON.stringify([narrow, was]));
+                assert.ok(narrow.gridCols !== '12' && windowWas > narrowWindow + 100, '핀이 없을 때는 맞는 종목 수로 줄어 있다가 첫 핀에서 돌아온다: ' + narrow.gridCols + ' / ' + narrowWindow + ' → ' + windowWas);
+                // 핀 종목이 많은 묶음이 1열로 쌓이지 않는다(2026-12-28 사용자 신고): 묶음의 열 수는 종목 수와 고른 열 수 중 작은 쪽
+                const wrongGroups = await app.evaluate(() => [...document.querySelectorAll('.group')].filter(group => Number(group.style.getPropertyValue('--cols')) !== Math.min(12, group.querySelectorAll('.tile').length)).map(group => group.querySelector('h2 span').textContent));
+                assert.deepEqual(wrongGroups, [], '묶음 열 수는 min(고른 열 수, 보이는 종목 수)');
+                for (const code of hiddenCodes.slice(1)) { await app.fill('#addPin', code); await app.press('#addPin', 'Enter'); }
+                await app.waitForFunction(count => document.querySelectorAll('.tile').length === count, narrow.tiles + hiddenCodes.length); await settle();
                 const now = await state();
                 assert.equal(now.cols, was.cols, '고른 열 수 그대로'); assert.equal(now.gridCols, was.gridCols, '화면 열 수 그대로: ' + JSON.stringify([was, now]));
                 assert.ok(Math.abs(now.tile - was.tile) <= 6, '카드 크기 그대로: ' + was.tile + ' → ' + now.tile);
-                assert.ok(Math.abs(app.viewportSize().width - windowWas) <= 6, '창 폭 그대로: ' + windowWas + ' → ' + app.viewportSize().width);
+                assert.ok(Math.abs(app.viewportSize().width - windowWas) <= 6, '핀을 더 넣어도 창 폭 그대로: ' + windowWas + ' → ' + app.viewportSize().width);
                 for (const code of hiddenCodes) await app.click('.tile[data-code="' + code + '"] .pin');
-                await app.waitForFunction(count => document.querySelectorAll('.tile').length === count, was.tiles); await app.selectOption('#strong', ''); await app.selectOption('#cols', colsBefore); await settle();
+                await app.waitForFunction(count => document.querySelectorAll('.tile').length === count, narrow.tiles); await app.selectOption('#strong', ''); await app.selectOption('#cols', colsBefore); await settle();
             }
             // 거른 채 창 키우기 · 거른 채 다시 열기(2026-12-14): 보이는 종목이 적어도 카드가 커지지 않는다
             const firstTile = () => app.locator('.tile').first().evaluate(el => Math.round(el.getBoundingClientRect().width));
