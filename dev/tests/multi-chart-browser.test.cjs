@@ -117,6 +117,7 @@ const tracking = createMultiTracking({
         assert.equal(await page.title(), '멀티 차트');
         assert.deepEqual(await tileCodes(), ['100001', '100002', '100003', '100004']);
         assert.deepEqual(await page.locator('.group h2 span:first-child').allTextContents(), ['반도체', '2차전지']);
+        assert.equal(await page.locator('.tile .name').evaluateAll(list => list.length > 0 && list.every(el => el.title === el.textContent + ' (' + el.closest('.tile').dataset.code + ')')), true, '종목명에 마우스를 올리면 이름과 코드가 보인다(title)');
         for (const id of ['chartDateBtn', 'today', 'more', 'addPin']) assert.equal(await page.isVisible('#' + id), true, id + ' 보임');
         for (const selector of ['[data-tab]', '#trend', '#rankView']) assert.equal(await page.locator(selector).first().isVisible(), false, selector + ' 숨김');
         assert.equal(await page.locator('.tile .grip').count(), 0, '끌어서 옮기는 손잡이 없음');

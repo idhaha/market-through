@@ -693,7 +693,8 @@
         else if (tab === 'reg') head.append(Object.assign(element('span', 'grip', '⠿'), { title: '끌어서 이동' }));
         else head.append(Object.assign(element('span', 'no', stock.no), { title: '순번' }));
         if (stock.market === 'K' || stock.market === 'Q') head.append(Object.assign(element('span', 'mk ' + stock.market.toLowerCase(), stock.market), { title: stock.market === 'K' ? '코스피' : '코스닥' }));
-        head.append(element('span', 'name', stock.name || stock.code), price);
+        const nameEl = element('span', 'name', stock.name || stock.code); nameEl.title = (stock.name || stock.code) + ' (' + stock.code + ')'; // 카드 폭이 좁아 이름이 잘리면 마우스를 올려 전체를 본다(2026-12-28 사용자 요청)
+        head.append(nameEl, price);
         if (CHART) {
             head.append(themeSelect(stock, theme => void setChartTheme(stock.code, theme))); // 멀티 트래킹 카드와 같은 테마 선택(표 · 순위 · 수급 창이 쓰는 종목 테마를 바꾼다)
             if (stock.manual) head.append(Object.assign(element('span', 'keep', '직접'), { title: '직접 넣은 종목' }));

@@ -118,6 +118,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         assert.equal(new URL(page.url()).hash, '', '주소의 토큰은 지운다');
         assert.equal(await page.isVisible('#message'), false, await page.textContent('#message'));
         assert.deepEqual(await page.locator('.group h2 span:first-child').allTextContents(), ['반도체', '2차전지', '조선', '테마 없음']);
+        assert.equal(await page.locator('.tile .name').evaluateAll(list => list.length > 0 && list.every(el => el.title === el.textContent + ' (' + el.closest('.tile').dataset.code + ')')), true, '종목명에 마우스를 올리면 이름과 코드가 보인다(title)');
         const colors = await page.locator('.group').evaluateAll(list => list.map(el => getComputedStyle(el).borderTopColor));
         assert.equal(new Set(colors).size, 4, '테마마다 다른 테두리 색');
         assert.equal(await page.locator('.group').first().evaluate(el => getComputedStyle(el).borderTopWidth), '5px', '테마 테두리 두께');
