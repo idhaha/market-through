@@ -11,22 +11,34 @@ using Microsoft.Web.WebView2.WinForms;
 
 internal static class Program {
     internal static string Identity = "MarketThrough.Rank.Independent.v1";
+    // 시작 기록(2026-12-28): 멀티 차트가 안 열리던 원인을 보려고 시작 · 연결 · 거부 · 오류를 한 줄씩 남긴다. 토큰은 쓰지 않고 창 종류(경로)만 적는다. 200KB를 넘으면 지운다.
+    internal static void Log(string text) {
+        try {
+            string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MarketThrough", "State", "launch.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            if (File.Exists(path) && new FileInfo(path).Length > 200000) File.Delete(path);
+            File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [" + System.Diagnostics.Process.GetCurrentProcess().Id + "] " + text + Environment.NewLine);
+        } catch { }
+    }
     [STAThread] static void Main(string[] args) {
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
         string url;
         try { url = Validate(args.Length > 0 ? args[0] : ""); }
-        catch (Exception error) { MessageBox.Show(error.Message, "독립창"); return; }
+        catch (Exception error) { Log("실행 거부: " + error.Message); MessageBox.Show(error.Message, "독립창"); return; }
         if (new Uri(url).AbsolutePath == "/quick-note.html") Identity = "MarketThrough.Note.Independent.v1";
         if (new Uri(url).AbsolutePath == "/vi-monitor.html") Identity = "MarketThrough.VI.Independent.v1";
         if (new Uri(url).AbsolutePath == "/short-stoploss.html") Identity = "MarketThrough.ShortStopLoss.Independent.v1";
         if (new Uri(url).AbsolutePath == "/multi-tracking.html") Identity = "MarketThrough.MultiTracking.Independent.v1";
         if (new Uri(url).AbsolutePath == "/multi-chart.html") Identity = "MarketThrough.MultiChart.Independent.v1"; // 멀티 차트(2026-12-27): 멀티 트래킹과 동시에 열 수 있게 따로 둔다
+        Log("시작 " + new Uri(url).AbsolutePath);
         bool created;
         using (var mutex = new Mutex(true, "Local\\" + Identity, out created)) {
+            Log(created ? "새 창으로 실행" : "이미 실행 중인 창이 있어 주소만 넘김");
             if (!created) {
                 try { using (var pipe = new NamedPipeClientStream(".", Identity, PipeDirection.Out)) {
                     pipe.Connect(3000); using (var writer = new StreamWriter(pipe)) { writer.WriteLine(url); writer.Flush(); }
-                }} catch { MessageBox.Show("이미 실행된 독립창을 닫고 다시 실행하세요.", "독립창"); }
+                    Log("실행 중인 창에 주소를 넘김");
+                }} catch (Exception error) { Log("실행 중인 창에 주소를 넘기지 못함: " + error.Message); MessageBox.Show("이미 실행된 독립창을 닫고 다시 실행하세요.", "독립창"); }
                 return;
             }
             Application.Run(new IndependentForm(url));
@@ -162,9 +174,10 @@ internal sealed class IndependentForm : Form {
                         web.CoreWebView2.ExecuteScriptAsync("window.dispatchEvent(new Event('rank-native-resize-complete'))");
                     }
                 };
-                ready = true; web.CoreWebView2.Navigate(initial);
+                web.CoreWebView2.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs e) { Program.Log("화면 읽기 " + (e.IsSuccess ? "성공" : "실패 " + e.WebErrorStatus)); };
+                ready = true; Program.Log("화면 열기 " + pagePath); web.CoreWebView2.Navigate(initial);
                 var thread = new Thread(Listen); thread.IsBackground = true; thread.Start();
-            } catch (Exception error) { MessageBox.Show("WebView2를 초기화할 수 없습니다. 독립창 앱을 다시 설치하세요.\n" + error.Message, "독립창"); Close(); }
+            } catch (Exception error) { Program.Log("WebView2 초기화 실패: " + error.Message); MessageBox.Show("WebView2를 초기화할 수 없습니다. 독립창 앱을 다시 설치하세요.\n" + error.Message, "독립창"); Close(); }
         };
         FormClosing += delegate(object sender, FormClosingEventArgs e) {
             if (pagePath == "/quick-note.html" && noteDirty && MessageBox.Show(this, "저장하지 않은 변경 내용을 버리고 닫을까요?", "노트", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) { e.Cancel = true; return; }
@@ -184,6 +197,7 @@ internal sealed class IndependentForm : Form {
                 using (serverPipe = new NamedPipeServerStream(Program.Identity, PipeDirection.In, 1)) {
                     serverPipe.WaitForConnection(); string url;
                     using (var reader = new StreamReader(serverPipe)) { url = reader.ReadLine(); }
+                    Program.Log("주소를 받음 " + (url == null ? "(없음)" : new Uri(url).AbsolutePath));
                     if (url != null && !exiting) BeginInvoke(new Action(delegate {
                         try { Program.Validate("marketthrough://open?url=" + Uri.EscapeDataString(url));
                             if (new Uri(url).AbsolutePath != pagePath || new Uri(url).GetLeftPart(UriPartial.Authority) != allowed) return;
