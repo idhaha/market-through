@@ -84,6 +84,7 @@ const tracking = createMultiTracking({
     supply: { get store() { return supply.store; }, configure: (...args) => supply.configure(...args) },
     supplyMinute: query => kis.query(query), supplyDays: code => kis.store.dates(code),
     strength, minuteStore, openDate, session, now, settingsFile: () => userSettings, marketsOf: () => ({}), breakout, minutes,
+    themeWords: () => ['조선', '반도체', '바이오', '2차전지'], // 테마 버튼으로 등록한 모든 테마(지금 보이는 종목 밖의 것 포함)
     searchStocks: async query => [{ code: '100006', name: '시험종목6' }, { code: '100007', name: '시험종목7' }].filter(stock => stock.name.includes(query))
 });
 
@@ -126,7 +127,8 @@ const tracking = createMultiTracking({
         assert.deepEqual(calls.at(-1), ['hide', '100004']);
         // 2-1. 종목 카드의 테마 선택(멀티 트래킹과 같다): 고르면 그 테마가 맨 앞으로 가고 카드가 그 묶음으로 옮겨 간다
         const themeSelect = code => page.locator(`.tile[data-code="${code}"] .th select`);
-        assert.deepEqual(await themeSelect('100003').locator('option').allTextContents(), ['반도체', '2차전지', '그룹1', '그룹2', '그룹3', '그룹4', '그룹5', '테마 없음', '＋ 새 테마…']);
+        assert.deepEqual(await themeSelect('100003').locator('option').allTextContents(), ['반도체', '2차전지', '조선', '바이오', '그룹1', '그룹2', '그룹3', '그룹4', '그룹5', '테마 없음', '＋ 새 테마…']);
+        // 보이는 종목의 테마(반도체 · 2차전지)가 먼저, 그다음 등록된 나머지 모든 테마(서버가 준 순서)
         assert.equal(await themeSelect('100003').inputValue(), '2차전지');
         await themeSelect('100003').selectOption('반도체');
         await page.waitForFunction(() => document.querySelector('.tile[data-code="100003"]')?.closest('.group')?.querySelector('h2 span')?.textContent === '반도체');

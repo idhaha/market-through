@@ -60,12 +60,12 @@
         return box;
     }
 
-    // 끌어서 옮기기(2026-12-27): 종목을 다른 테마 묶음에 놓으면 그 테마가 대표(맨 앞)가 되고, 옛 대표는 빠진다. 나머지 테마는 그대로 둔다.
+    // 끌어서 옮기기(2026-12-27): 종목을 다른 테마 묶음에 놓으면 그 테마가 대표(맨 앞)가 된다. 옛 대표를 포함한 나머지 테마는 지우지 않고 순서만 뒤로 간다(2026-12-28 사용자 지시: 멀티 트래킹 · 멀티 차트 카드의 테마 선택과 같은 방식).
     let dragging = null;
     function moveTo(item, theme) {
         const themes = list(item.theme), old = themes[0] || '';
         if (old === theme) return;
-        void save(item, join([theme, ...themes.filter(other => other !== old && other !== theme)]));
+        void save(item, join([theme, ...themes.filter(other => other !== theme)]));
     }
 
     function row(item) {

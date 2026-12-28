@@ -673,7 +673,8 @@
     // 임의 종목을 묶는 그룹1~5는 쓰는 종목이 없어도 늘 고를 수 있다(2026-12-09). apply(theme): 바뀐 테마 전체 글자를 저장하는 쪽.
     function themeSelect(stock, apply) {
         const select = element('select'); select.title = '테마 선택';
-        const used = [...new Set(overview.stocks.flatMap(item => wordsOf(item.theme)))].filter(name => !CUSTOM_GROUPS.includes(name)), current = groupNamer(overview.stocks)(stock);
+        // 보이는 종목의 테마가 먼저, 그다음 테마 버튼 등으로 등록된 나머지 모든 테마(2026-12-28 사용자 지시)
+        const used = [...new Set([...overview.stocks.flatMap(item => wordsOf(item.theme)), ...(overview.themeWords || [])])].filter(name => !CUSTOM_GROUPS.includes(name)), current = groupNamer(overview.stocks)(stock);
         for (const word of [...used, ...CUSTOM_GROUPS, '']) select.add(new Option(word || '테마 없음', word, false, word === current));
         select.add(new Option('＋ 새 테마…', '__new'));
         select.addEventListener('change', () => {

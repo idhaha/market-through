@@ -24,7 +24,7 @@ const price = value => { const n = Math.abs(Number(String(value ?? '').replace(/
 const rankCode = value => { const text = String(value || '').replace(/_(AL|NX)$/i, '').replace(/[^0-9A-Za-z]/g, ''); return text.length === 7 && text.startsWith('A') ? text.slice(1) : text; };
 
 function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minuteStore, openDate = () => null, openDelays = () => ({}), marketsOf = () => ({}),
-    session, settingsFile = null, daily = null, breakout = null, searchStocks = null, minutes = null, now = Date.now, log = () => {} }) {
+    session, settingsFile = null, daily = null, breakout = null, searchStocks = null, minutes = null, themeWords = null, now = Date.now, log = () => {} }) {
     // ---- 화면 설정 저장: 메인 화면 설정 파일의 한 칸(모든 계정 공통, 메인 화면 설정과 같은 방식)
     function readSettings() {
         try { return JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); }
@@ -105,6 +105,8 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         for (let day = first, i = 0; i < 10; i++, day = previousOpenDay(day)) if (hasData(day)) return day;
         return first;
     }
+    // 종목 카드의 테마 선택에 쓰는 '등록된 모든 테마'(테마 버튼 · 종목 추가 창에서 적은 것 전부, 2026-12-28). 지금 보이는 종목의 테마만이 아니다.
+    const themeList = () => { try { const list = themeWords ? themeWords() : []; return Array.isArray(list) ? list.filter(word => typeof word === 'string' && word).slice(0, 500) : []; } catch { return []; } };
     function overview() {
         const config = supply.store.config(), today = kstDay(now()), minute = kstMinute(now());
         const registered = new Set(config.stocks.map(stock => stock.code));
@@ -116,7 +118,7 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         for (const item of items) item.market = saved.get(item.code) || found[item.code] || '';
         const codes = [...new Set([...registered, ...items.map(item => item.code)])];
         const dates = savedDates(codes, today), trading = openDay(today), sessionDay = shownDay(codes, today, minute);
-        return { success: true, today, sessionDay, minute, trading, live: trading && minute >= OPEN && minute <= CLOSE + 1,
+        return { success: true, themeWords: themeList(), today, sessionDay, minute, trading, live: trading && minute >= OPEN && minute <= CLOSE + 1,
             revision: config.revision,
             stocks: config.stocks.map(stock => ({ code: stock.code, name: stock.name, market: stock.market || '', theme: stock.theme || '', keep: !!stock.keep })),
             rank: { turnoverAt: ranks.turnover?.at || null, viewsAt: ranks.views?.at || null, items },
@@ -133,7 +135,7 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         const dates = savedDates(codes, today), trading = openDay(today);
         const sessionDay = view.date || shownDay(codes, today, minute);
         const shown = view.date && !dates.includes(view.date) ? [...dates, view.date].sort() : dates;
-        return { success: true, today, sessionDay, minute, trading, live: trading && minute >= OPEN && minute <= CLOSE + 1, revision: view.rev,
+        return { success: true, themeWords: themeList(), today, sessionDay, minute, trading, live: trading && minute >= OPEN && minute <= CLOSE + 1, revision: view.rev,
             stocks, rank: { turnoverAt: null, viewsAt: null, items: [] }, dates: shown, openDelays: openDelays([...shown, sessionDay, today]),
             chart: { date: view.date, rev: view.rev, grp: view.grp, days: view.days, source: listed.source, message: listed.message, hidden: listed.hidden } };
     }

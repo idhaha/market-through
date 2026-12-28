@@ -49,10 +49,10 @@ test('테마 창: 저장 종목 목록 · 테마 추가/한 줄 입력 · 끌어
         await page.locator('.theme-mgr-row', { hasText: '가나다' }).locator('.theme-mgr-head').click();
         await page.locator('.theme-input').fill('로봇, AI'); await page.keyboard.press('Enter');
         assert.deepEqual(puts.at(-1), { code: '000001', theme: '로봇, AI' });
-        // 끌어서 옮기기: 가나다(로봇, AI)를 '2차전지' 묶음으로 → 2차전지가 대표, 옛 대표(로봇)는 빠지고 AI는 남음
+        // 끌어서 옮기기: 가나다(로봇, AI)를 '2차전지' 묶음으로 → 2차전지가 대표, 옛 대표(로봇)와 AI는 지워지지 않고 뒤로 간다(카드의 테마 선택과 같다)
         await page.locator('.theme-mgr-row', { hasText: '가나다' }).dragTo(page.locator('.theme-mgr-groupbox[data-theme="2차전지"]'));
         await page.waitForFunction(() => window.__changed.length === 3);
-        assert.deepEqual(puts.at(-1), { code: '000001', theme: '2차전지, AI' });
+        assert.deepEqual(puts.at(-1), { code: '000001', theme: '2차전지, 로봇, AI' });
         assert.equal(await page.locator('.theme-mgr-groupbox[data-theme="2차전지"] .theme-mgr-row').count(), 2, '묶음 안으로 옮겨졌다');
         // 빈 곳을 누르면 입력칸이 닫힌다: 안 고쳤으면 저장 없이, 고쳤으면 저장하고
         const before = puts.length;

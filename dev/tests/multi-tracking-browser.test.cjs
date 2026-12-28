@@ -79,6 +79,7 @@ const tracking = createMultiTracking({
     supply: { get store() { return supply.store; }, configure: (...args) => supply.configure(...args) },
     supplyMinute: query => kis.query(query), supplyDays: code => kis.store.dates(code),
     strength, minuteStore, openDate, session, now, settingsFile: () => userSettings, marketsOf: codes => codes.includes('999999') ? { 999999: 'Q' } : {},
+    themeWords: () => ['등록만된테마', '바이오'], // 테마 버튼으로 등록했지만 지금 보이는 종목에는 없는 테마
     daily: { saved: symbol => symbol === '100001_AL' ? { through: '20261207', rows: Array.from({ length: 120 }, (_, i) => {
         const day = new Date(Date.parse('2026-12-07T00:00:00Z') - (119 - i) * 86400000).toISOString().slice(0, 10).replaceAll('-', ''); return { dt: day, open_pric: '50000', cur_prc: String(49700 + i % 5 * 150) }; }) } : null }
 });
@@ -481,6 +482,8 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         // ---- 임의 묶음 그룹1~5(2026-12-09): 테마 선택 상자에 늘 있고, 고른 종목끼리 묶인다
         const options = await page.locator('.tile[data-code="100020"] select option').allTextContents();
         assert.deepEqual(options.slice(-7), ['그룹1', '그룹2', '그룹3', '그룹4', '그룹5', '테마 없음', '＋ 새 테마…']);
+        assert.ok(options.includes('등록만된테마') && options.includes('바이오'), '지금 보이는 종목에 없는 등록 테마도 고를 수 있다: ' + options);
+        assert.equal(new Set(options).size, options.length, '선택지는 겹치지 않는다');
         const earlier = ['100020', '100021'].map(code => supply.store.config().stocks.find(s => s.code === code).theme || '');
         for (const code of ['100020', '100021']) {
             await page.selectOption(`.tile[data-code="${code}"] select`, '그룹2');

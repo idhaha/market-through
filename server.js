@@ -204,7 +204,9 @@ const multiTracking = require('./multi-tracking').createMultiTracking({
     marketsOf: codes => concentrationChartService.marketsOf(codes),
     // 멀티 차트 창(2026-12-27): 전고 돌파 표의 날짜 · 종목과 같은 상태를 읽고 바꾼다(아래 breakoutChart).
     breakout: { view: () => breakoutChart.view(), setDate: date => breakoutChart.setDate(date), list: () => breakoutChart.list(), hide: code => breakoutChart.hide(code), addManual: (code, name) => breakoutChart.addManual(code, name), removeManual: code => breakoutChart.removeManual(code), setTheme: (code, theme) => breakoutChart.setTheme(code, theme) },
-    searchStocks: query => concentrationChartService.searchStocksReady(query), minutes: watchlistMinutes
+    searchStocks: query => concentrationChartService.searchStocksReady(query), minutes: watchlistMinutes,
+    // 종목 카드의 테마 선택에 보여 줄 등록된 모든 테마(종목 테마 저장소의 모든 단어, 많이 쓰는 순 → 가나다)
+    themeWords: () => { const count = new Map(); for (const text of Object.values(stockThemes.all())) for (const word of new Set(String(text || '').split(/[,，]/).map(item => item.trim()).filter(Boolean))) count.set(word, (count.get(word) || 0) + 1); return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko')).map(([word]) => word); }
 });
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
