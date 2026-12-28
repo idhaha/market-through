@@ -59,10 +59,10 @@ stocks.slice(0, 7).forEach((stock, i) => { // 마지막 종목은 자료 없음
 
 const session = req => /sid=admin/.test(req.headers.cookie || '') ? { email: 'admin@x' } : null;
 // 전고 돌파 표와 같은 상태를 흉내 낸다(서버의 breakoutChart와 같은 인터페이스)
-const state = { date: '', rev: 1, hidden: new Set(), manual: [] };
+const state = { date: '', rev: 1, hidden: new Set(), manual: [], themes: {} };
 const table = { '': ['100001', '100002', '100003', '100004'], '2026-12-07': ['100005', '100006'] };
 const nameOf = code => '시험종목' + (code - 100000);
-const themeOf = code => code <= 100002 ? '반도체' : code <= 100004 ? '2차전지' : '';
+const themeOf = code => state.themes[code] ?? (code <= 100002 ? '반도체' : code <= 100004 ? '2차전지' : '');
 const calls = [];
 const breakout = {
     view: () => ({ date: state.date, rev: state.rev, grp: '074', days: 10, etf: false }),
@@ -70,6 +70,7 @@ const breakout = {
     list: async () => ({ stocks: [...table[state.date].filter(code => !state.hidden.has(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: themeOf(+code), manual: false })), ...state.manual.filter(code => !table[state.date].includes(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: '', manual: true }))],
         source: state.date ? 'snapshot' : 'live', message: '', hidden: state.hidden.size }),
     hide: code => { calls.push(['hide', code]); state.hidden.add(code); state.manual = state.manual.filter(item => item !== code); state.rev++; return breakout.view(); },
+    setTheme: (code, theme) => { calls.push(['theme', code, theme]); state.themes[code] = theme; state.rev++; return breakout.view(); },
     addManual: code => { calls.push(['manual', code]); if (!state.manual.includes(code)) state.manual.push(code); state.rev++; return breakout.view(); },
     removeManual: code => { calls.push(['unmanual', code]); state.manual = state.manual.filter(item => item !== code); state.rev++; return breakout.view(); }
 };
@@ -123,6 +124,19 @@ const tracking = createMultiTracking({
         await page.locator('.tile[data-code="100004"] .hide').click();
         await page.waitForFunction(() => document.querySelectorAll('.tile').length === 3);
         assert.deepEqual(calls.at(-1), ['hide', '100004']);
+        // 2-1. 종목 카드의 테마 선택(멀티 트래킹과 같다): 고르면 그 테마가 맨 앞으로 가고 카드가 그 묶음으로 옮겨 간다
+        const themeSelect = code => page.locator(`.tile[data-code="${code}"] .th select`);
+        assert.deepEqual(await themeSelect('100003').locator('option').allTextContents(), ['반도체', '2차전지', '그룹1', '그룹2', '그룹3', '그룹4', '그룹5', '테마 없음', '＋ 새 테마…']);
+        assert.equal(await themeSelect('100003').inputValue(), '2차전지');
+        await themeSelect('100003').selectOption('반도체');
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100003"]')?.closest('.group')?.querySelector('h2 span')?.textContent === '반도체');
+        assert.deepEqual(calls.at(-1), ['theme', '100003', '반도체, 2차전지'], '고른 테마를 맨 앞으로, 나머지는 그대로');
+        assert.deepEqual(await page.locator('.group h2 span:first-child').allTextContents(), ['반도체'], '카드가 반도체 묶음으로 옮겨 가고 비게 된 2차전지 묶음은 없어진다(100004는 위에서 숨겼다)');
+        await themeSelect('100003').selectOption('');
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100003"]')?.closest('.group')?.querySelector('h2 span')?.textContent !== '반도체');
+        assert.deepEqual(calls.at(-1), ['theme', '100003', ''], '테마 없음은 비운다');
+        state.themes = {}; state.rev++; // 뒤 단계가 처음 구성을 가정하므로 되돌린다
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100003"]')?.closest('.group')?.querySelector('h2 span')?.textContent === '2차전지');
         // 3. 수동 종목 입력(2026-12-28): 기본 자동완성 목록(datalist) 대신 입력칸 아래 상자. 글자를 칠 때마다 상자가 뜨고, 배치 · 창 크기 요청은 바뀌지 않는다.
         assert.equal(await page.getAttribute('#addPin', 'list'), null, '기본 자동완성 목록을 쓰지 않는다');
         await page.evaluate(() => { window.__msgs = []; });

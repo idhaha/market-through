@@ -203,7 +203,7 @@ const multiTracking = require('./multi-tracking').createMultiTracking({
     settingsFile: () => SETTINGS_FILE, daily: { saved: symbol => kiwoomDailyStore.saved(symbol) },
     marketsOf: codes => concentrationChartService.marketsOf(codes),
     // 멀티 차트 창(2026-12-27): 전고 돌파 표의 날짜 · 종목과 같은 상태를 읽고 바꾼다(아래 breakoutChart).
-    breakout: { view: () => breakoutChart.view(), setDate: date => breakoutChart.setDate(date), list: () => breakoutChart.list(), hide: code => breakoutChart.hide(code), addManual: (code, name) => breakoutChart.addManual(code, name), removeManual: code => breakoutChart.removeManual(code) },
+    breakout: { view: () => breakoutChart.view(), setDate: date => breakoutChart.setDate(date), list: () => breakoutChart.list(), hide: code => breakoutChart.hide(code), addManual: (code, name) => breakoutChart.addManual(code, name), removeManual: code => breakoutChart.removeManual(code), setTheme: (code, theme) => breakoutChart.setTheme(code, theme) },
     searchStocks: query => concentrationChartService.searchStocksReady(query), minutes: watchlistMinutes
 });
 app.use(cors());
@@ -1465,8 +1465,10 @@ const breakoutChart = (() => {
         const { hidden, order } = custom(), hide = new Set(hidden);
         const position = code => { const index = order.indexOf(code); return index < 0 ? Infinity : index; };
         const table = items.filter(item => !hide.has(item.stk_cd)).map((item, index) => ({ item, index })).sort((a, b) => position(a.item.stk_cd) - position(b.item.stk_cd) || a.index - b.index).map(({ item }) => item);
-        const stocks = table.map(item => ({ code: item.stk_cd, name: item.stk_nm || item.stk_cd, market: item.mkt_type || '', theme: item.theme || '', manual: false }));
-        for (const manual of breakoutState.manual) if (!stocks.some(stock => stock.code === manual.code)) stocks.push({ code: manual.code, name: manual.name, market: '', theme: '', manual: true });
+        // 테마는 표를 받을 때 붙은 값이 아니라 지금 저장된 값을 쓴다(멀티 차트에서 바꾼 테마가 바로 보이게, 2026-12-28)
+        const themes = stockThemes.all();
+        const stocks = table.map(item => ({ code: item.stk_cd, name: item.stk_nm || item.stk_cd, market: item.mkt_type || '', theme: themes[item.stk_cd] || '', manual: false }));
+        for (const manual of breakoutState.manual) if (!stocks.some(stock => stock.code === manual.code)) stocks.push({ code: manual.code, name: manual.name, market: '', theme: themes[manual.code] || '', manual: true });
         return { stocks, source, message, hidden: hidden.length };
     }
     function hide(code) { // 멀티 차트에서 숨김: 전고 돌파 표의 숨김(watchlistCustom.hidden)과 같은 값을 바꾼다
@@ -1487,7 +1489,11 @@ const breakoutChart = (() => {
         bump(); return view();
     }
     function removeManual(code) { breakoutState.manual = breakoutState.manual.filter(item => item.code !== code); bump(); return view(); }
-    return { view, setDate, list, hide, addManual, removeManual, custom };
+    function setTheme(code, theme) { // 멀티 차트 종목 카드의 테마 선택: 표 · 순위 · 수급 창이 같이 쓰는 종목 테마(stockThemes) 한 곳을 바꾼다
+        if (!/^[0-9A-Za-z]{6}$/.test(code) || typeof theme !== 'string') throw Object.assign(new Error('종목코드와 테마가 필요합니다.'), { status: 400 });
+        stockThemes.set({ [code]: theme }); bump(); return view();
+    }
+    return { view, setDate, list, hide, addManual, removeManual, setTheme, custom };
 })();
 app.get('/api/breakout-view', (req, res) => res.set('Cache-Control', 'no-store').json({ success: true, ...breakoutChart.view(), custom: breakoutChart.custom() }));
 app.put('/api/breakout-view', (req, res) => {

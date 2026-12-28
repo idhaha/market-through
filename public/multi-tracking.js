@@ -669,6 +669,21 @@
         $('strong').disabled = on; $('strong').value = on ? '' : strongChoice;
     }
     const filtering = () => !!(filterWord() || $('strong').value || $('trend').value !== 'all'); // 일부만 보일 때는 순서 · 테마를 끌어 옮기지 않는다
+    // 종목 카드의 테마 선택(등록 종목 탭 · 멀티 차트 공용): 고르는 값은 테마 '단어'다(2026-12-12). 고른 단어를 그 종목 테마의 맨 앞으로 옮기고 나머지 단어는 그대로 둔다. 칸에 보이는 값은 이 종목이 묶인 묶음 이름.
+    // 임의 종목을 묶는 그룹1~5는 쓰는 종목이 없어도 늘 고를 수 있다(2026-12-09). apply(theme): 바뀐 테마 전체 글자를 저장하는 쪽.
+    function themeSelect(stock, apply) {
+        const select = element('select'); select.title = '테마 선택';
+        const used = [...new Set(overview.stocks.flatMap(item => wordsOf(item.theme)))].filter(name => !CUSTOM_GROUPS.includes(name)), current = groupNamer(overview.stocks)(stock);
+        for (const word of [...used, ...CUSTOM_GROUPS, '']) select.add(new Option(word || '테마 없음', word, false, word === current));
+        select.add(new Option('＋ 새 테마…', '__new'));
+        select.addEventListener('change', () => {
+            let word = select.value;
+            if (word === '__new') { word = (prompt('새 테마 이름(60자까지)') || '').trim().slice(0, 60).replace(/[,，]/g, ' ').trim(); if (!word) { select.value = current; return; } }
+            apply(word ? [word, ...wordsOf(stock.theme).filter(other => other !== word)].join(', ').slice(0, 60) : '');
+        });
+        select.addEventListener('change', () => select.blur());
+        return select;
+    }
     function makeTile(stock) {
         const el = element('div', 'tile'), head = element('div', 'th'), info = element('div', 'info'), plot = element('div', 'plot');
         const canvas = element('canvas'), cross = element('div', 'cross'), selection = element('div', 'selection'), price = element('span', 'price');
@@ -679,26 +694,14 @@
         if (stock.market === 'K' || stock.market === 'Q') head.append(Object.assign(element('span', 'mk ' + stock.market.toLowerCase(), stock.market), { title: stock.market === 'K' ? '코스피' : '코스닥' }));
         head.append(element('span', 'name', stock.name || stock.code), price);
         if (CHART) {
+            head.append(themeSelect(stock, theme => void setChartTheme(stock.code, theme))); // 멀티 트래킹 카드와 같은 테마 선택(표 · 순위 · 수급 창이 쓰는 종목 테마를 바꾼다)
             if (stock.manual) head.append(Object.assign(element('span', 'keep', '직접'), { title: '직접 넣은 종목' }));
             const hide = Object.assign(element('button', 'hide', '숨김'), { type: 'button', title: stock.manual ? '이 종목을 목록에서 뺍니다' : '숨깁니다(전고 돌파 표에서도 숨겨집니다)' });
             hide.addEventListener('click', event => { event.stopPropagation(); void hideStock(stock); });
             head.append(hide);
         } else if (tab === 'reg') {
             if (stock.keep) head.append(element('span', 'keep', '계속'));
-            const select = element('select'); select.title = '테마 선택';
-            // 고르는 값은 테마 '단어'다(2026-12-12). 고른 단어를 그 종목 테마의 맨 앞으로 옮기고 나머지 단어는 그대로 둔다. 칸에 보이는 값은 이 종목이 묶인 묶음 이름.
-            // 임의 종목을 묶는 그룹1~5는 쓰는 종목이 없어도 늘 고를 수 있다(2026-12-09)
-            const used = [...new Set(overview.stocks.flatMap(item => wordsOf(item.theme)))].filter(name => !CUSTOM_GROUPS.includes(name)), current = groupNamer(overview.stocks)(stock);
-            for (const word of [...used, ...CUSTOM_GROUPS, '']) select.add(new Option(word || '테마 없음', word, false, word === current));
-            select.add(new Option('＋ 새 테마…', '__new'));
-            select.addEventListener('change', () => {
-                let word = select.value;
-                if (word === '__new') { word = (prompt('새 테마 이름(60자까지)') || '').trim().slice(0, 60).replace(/[,，]/g, ' ').trim(); if (!word) { select.value = current; return; } }
-                const theme = word ? [word, ...wordsOf(stock.theme).filter(other => other !== word)].join(', ').slice(0, 60) : '';
-                select.blur();
-                void move(stock.code, theme, null);
-            });
-            head.append(select);
+            head.append(themeSelect(stock, theme => void move(stock.code, theme, null)));
         } else {
             const tail = element('span', 'tail'), rank = n => n == null ? '—' : n + '위';
             tail.append(element('span', 'badge', '대금 ' + rank(stock.turnover) + ' · 조회 ' + rank(stock.views)), ' ', element('span', 'badge', stock.registered ? '등록' : '미등록'));
@@ -961,6 +964,10 @@
             await request('/api/multi-tracking/chart-manual', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: found?.code || code, name: found?.name || name }) });
             toast((found?.name || name || code) + ' 종목을 넣었습니다.'); void reload('view');
         } catch (error) { toast(error.message); }
+    }
+    async function setChartTheme(code, theme) {
+        try { await request('/api/multi-tracking/chart-theme', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, theme }) }); void reload('view'); }
+        catch (error) { toast(error.message); structureKey = ''; void reload('view'); } // 못 바꿨으면 선택 상자를 서버 값으로 되돌린다
     }
     async function hideStock(stock) {
         try {

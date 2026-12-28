@@ -10,9 +10,10 @@ const source = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'u
 const from = source.indexOf('const breakoutState = {'), to = source.indexOf("app.get('/api/breakout-view'");
 assert.ok(from > 0 && to > from, 'server.js에서 breakoutChart 블록을 찾지 못했습니다');
 function make({ settings = {}, past = null } = {}) {
-    const store = { settings: JSON.parse(JSON.stringify(settings)) };
+    const store = { settings: JSON.parse(JSON.stringify(settings)), themes: {} };
     const sandbox = { Date, JSON, Object, Array, Set, Math, Promise, Error, String,
         readSettingsFile: () => store.settings, writeJsonAtomically: (file, value) => { store.settings = JSON.parse(JSON.stringify(value)); }, SETTINGS_FILE: 'x',
+        stockThemes: { all: () => store.themes, set: changes => { for (const [code, text] of Object.entries(changes)) { if (text) store.themes[code] = text; else delete store.themes[code]; } return Object.keys(changes); } }, // 종목 테마 저장소(stock-themes.js) 흉내
         getAccessToken: async () => 't', process: { env: {} }, watchlistSnapshotKey: (g, d, e) => `${g}|${d}|${e ? 1 : 0}`,
         watchlistPastResult: async args => { sandbox.pastArgs = args; return past || { items: [], source: 'recalculated' }; } };
     vm.createContext(sandbox);
@@ -69,4 +70,20 @@ test('멀티 차트에서 숨기면 표의 숨김과 같은 값이 바뀌고, �
     for (let i = 0; i < 20; i++) chart.addManual(String(100000 + i), 'X');
     assert.throws(() => chart.addManual('999999', 'Y'), /20개/);
     assert.throws(() => chart.hide('12'), /종목코드/);
+});
+
+test('멀티 차트의 테마 선택: 종목 테마 저장소를 바꾸고 rev가 오르며, 목록은 지금 저장된 테마를 쓴다(지우면 바로 빠진다)', async () => {
+    const { chart, state, store } = make();
+    state.live.set('074|10|0', { at: 1, items: [item('000001', 'A', '반도체'), item('000003', 'C', '')] });
+    state.manual = [{ code: '000009', name: 'M' }]; state.manualDay = today;
+    store.themes = { '000001': '반도체', '000009': '조선' };
+    const themes = async () => Object.fromEntries((await chart.list()).stocks.map(stock => [stock.code, stock.theme]));
+    assert.deepEqual(await themes(), { '000001': '반도체', '000003': '', '000009': '조선' }, '직접 넣은 종목도 저장된 테마를 쓴다');
+    const rev = chart.view().rev;
+    assert.equal(chart.setTheme('000003', '2차전지, 반도체').rev, rev + 1, '바뀌면 rev가 올라 다른 창이 따라온다');
+    assert.deepEqual(await themes(), { '000001': '반도체', '000003': '2차전지, 반도체', '000009': '조선' });
+    chart.setTheme('000001', '');
+    assert.equal((await themes())['000001'], '', '표를 받을 때 붙은 옛 테마가 아니라 지운 값이 바로 보인다');
+    assert.throws(() => chart.setTheme('12', '반도체'), /종목코드/);
+    assert.throws(() => chart.setTheme('000001', null), /테마가 필요/);
 });
