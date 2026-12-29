@@ -115,20 +115,21 @@ test('일봉 읽기: 실패한 종목은 1분 동안 다시 부르지 않고, �
 // ---- 서버 핸들러(소스를 잘라 시험, rank-speed.test.cjs와 같은 방식) ----
 // 서버의 저장 키 함수를 그대로 쓴다(거래대금 돌파 모드는 키가 따로다)
 const snapshotKey = new Function(source.slice(source.indexOf('const watchlistSnapshotKey ='), source.indexOf('\n', source.indexOf('const watchlistSnapshotKey =')) + 1) + 'return watchlistSnapshotKey;')();
-function buildHandler({ nowText, openDate, closes, minutes = null, candle = '3' }) {
+function buildHandler({ nowText, openDate, closes, minutes = null, candle = '3', extraGroup = [] }) {
     const from = source.indexOf('async function watchlistRankHandler');
     const code = source.slice(from, source.indexOf("app.get('/api/watchlist_rank'", from));
     const fixed = Date.parse(nowText);
     class FixedDate extends Date { static now() { return fixed; } }
-    const calls = { ka10081: [], ka10095: [], ka10100: [], ka01301: 0 };
-    const group = ['000001', '000002', '000003', '000004', '000005'];
-    const names = { '000001': '정배열신고', '000002': '정배열눌림', '000003': '하락추세', '000004': 'KODEX 반도체', '000005': '신규상장' };
+    const calls = { ka10081: [], ka10095: [], ka10100: [], ka10007: [], ka01301: 0 };
+    const group = ['000001', '000002', '000003', '000004', '000005', ...extraGroup];
+    const names = { '000001': '정배열신고', '000002': '정배열눌림', '000003': '하락추세', '000004': 'KODEX 반도체', '000005': '신규상장', BLANK: 'BLANK' };
     const lives = { // 현재가 · 고가
-        '000001': { cur: 126, high: 130 }, '000002': { cur: 125, high: 125 }, '000003': { cur: 99, high: 130 }, '000004': { cur: 126, high: 130 }, '000005': { cur: 126, high: 130 } };
+        '000001': { cur: 126, high: 130 }, '000002': { cur: 125, high: 125 }, '000003': { cur: 99, high: 130 }, '000004': { cur: 126, high: 130 }, '000005': { cur: 126, high: 130 }, BLANK: { cur: 0, high: 0 } };
     const axios = { post: async (url, body, { headers }) => {
         const api = headers['api-id'];
         if (api === 'ka01301') { calls.ka01301++; return { data: { return_code: 0, nofj: group.map(code => ({ stk_cd: code + '_AL' })) } }; }
         if (api === 'ka10095') { calls.ka10095.push(body.stk_cd.split('|')); return { data: { atn_stk_infr: body.stk_cd.split('|').map(code => ({ stk_cd: code, stk_nm: names[code.slice(0, 6)], cur_prc: '+' + lives[code.slice(0, 6)].cur, high_pric: '+' + lives[code.slice(0, 6)].high, trde_qty: '5000', trde_prica: String(1000 + Number(code.slice(5, 6))), flu_rt: '+1.5', cntr_str: '120.5', mac: '3456' })) } }; }
+        if (api === 'ka10007') { calls.ka10007.push(body.stk_cd); return { data: { return_code: 0 } }; }
         if (api === 'ka10100') { calls.ka10100.push(body.stk_cd); return { data: { return_code: 0, marketCode: '0', name: names[body.stk_cd] } }; }
         throw new Error('예상하지 못한 호출 ' + api);
     } };
@@ -421,4 +422,10 @@ test('핸들러: 새로 잡힌 종목은 서버가 판정해 alerts로 보내고
     assert.equal(breakoutState.alerts.ack('000002'), false, '이미 확인한 종목은 아무것도 바꾸지 않는다');
     const other = await run({ high_days: '5' });
     assert.deepEqual(other.alerts, [], '기간을 바꾼 표는 새 기준에서 시작한다');
+});
+
+test('핸들러: BLANK 같은 자리 표시는 ka10007 보충 조회를 하지 않는다(갱신마다 한도만 채우던 것), 정상 종목은 그대로 조회한다', async () => {
+    const { run, calls } = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes: closesFor(), extraGroup: ['BLANK'] });
+    await run({ high_days: '10' });
+    assert.ok(!calls.ka10007.some(code => String(code).startsWith('BLANK')), 'BLANK는 묻지 않는다: ' + calls.ka10007.join(','));
 });

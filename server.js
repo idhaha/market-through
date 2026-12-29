@@ -1899,7 +1899,8 @@ async function watchlistRankHandler(req, res) {
                     if (etf) { if (!includeEtf) return null; marketType = 'K'; }
 
                     // 2. 만약 batchMap에 없었던 경우만 개별 ka10007 호출 (시세표성정보요청)
-                    if (!batchMap[stockCode] || (!trdeAmtMillion && flucRt === '0')) {
+                    // 2026-12-30: 'BLANK' 같은 자리 표시는 키움이 값을 주지 않는데도 갱신마다 물어 ka10007 한도(429)만 채웠다 → 종목코드 모양일 때만 묻는다.
+                    if (isStockCode(stockCode) && (!batchMap[stockCode] || (!trdeAmtMillion && flucRt === '0'))) {
                         called = true;
                         try {
                             const detailResponse = await axios.post(
