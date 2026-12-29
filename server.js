@@ -227,6 +227,10 @@ app.use((req, res, next) => {
     next();
 });
 
+// 이 서버 안에서 온 요청인가(127.0.0.1이고 프록시 머리말이 없음).
+function isServerLocalRequest(req) {
+    return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-forwarded-for'] && !req.headers['x-real-ip'];
+}
 // Protect every API route, including handlers registered earlier in this file.
 // Only the Google sign-in handshake and session lifecycle endpoints are public.
 app.use('/api', (req, res, next) => {
@@ -247,6 +251,8 @@ app.use('/api', (req, res, next) => {
         req.authUser = getSessionFromRequest({ headers: { cookie: grant.cookie } }); // 시장경보 읽기 · 확인(2026-12-12)에 쓴다
         return next();
     }
+    // 이 서버 안(127.0.0.1, 프록시 머리말 없음)에서 거래대금 최고값을 한 번에 채우는 호출만 로그인 없이 받는다(2026-12-29).
+    if (req.method === 'POST' && req.path === '/watchlist_amount_max_backfill' && isServerLocalRequest(req)) return next();
     const session = getSessionFromRequest(req);
     if (!session) return res.status(401).json({ success: false, error: '로그인이 필요합니다.' });
     req.authUser = session;
@@ -1988,8 +1994,7 @@ app.get('/api/watchlist_rank', watchlistRankHandler);
 // 거래대금 돌파용 앞선 날 최고값을 지금 한 번에 채운다(2026-12-29 배포한 날 한 번 · 이 서버 자신에서만). 평소에는 밤 수집이 알아서 채운다.
 let amountMaxCollectorRef = null;
 app.post('/api/watchlist_amount_max_backfill', (req, res) => {
-    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
-    if (!local) return res.status(403).json({ success: false, error: '이 서버 안에서만 쓸 수 있습니다' });
+    if (!isServerLocalRequest(req)) return res.status(403).json({ success: false, error: '이 서버 안에서만 쓸 수 있습니다' });
     if (!amountMaxCollectorRef) return res.status(503).json({ success: false, error: '수집기가 아직 시작되지 않았습니다' });
     amountMaxCollectorRef.tick({ force: true }).then(count => fileLog(`[거래대금 최고값 수집] 지금 한 번 채우기 끝: ${JSON.stringify(count)}`)).catch(error => fileLog('[거래대금 최고값 수집] 지금 한 번 채우기 실패: ' + error.message));
     res.json({ success: true, started: true, members: watchlistMinutes.members().length });
