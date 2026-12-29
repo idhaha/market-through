@@ -1,1 +1,0 @@
-서버 표 상태 번호를 올리는 함수가 setCandle 안에 잘못 들어가 전고 돌파 표 조회가 "breakoutParamsChanged is not defined"로 실패하던 것을 바로잡아 최상위로 옮긴다
