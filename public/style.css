@@ -239,7 +239,7 @@
 :is(#concentrationRange,#kisConcentrationRange,#lsConcentrationRange,#combinedConcentrationRange):focus-visible, .rank-adr-zoom input[type="range"]:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 3px; border-radius: 4px; }
 .concentration-chart-footer .concentration-controls { margin-left: auto; }
 #tab_rank tr[data-chart-code] { cursor: pointer; }
-#tab_rank tr.concentration-selected td { background: #fff7ed; }
+#tab_rank tr.concentration-selected td:not(.theme-cell) { background: #fff7ed; }
 #tab_rank tr.concentration-selected td:first-child { box-shadow: inset 3px 0 #ea580c; }
 
 * {
