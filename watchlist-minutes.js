@@ -5,15 +5,24 @@
 // 멀티 차트가 등록되지 않은 전고 돌파 종목의 분봉 · 거래대금 · 체결강도 · 프로그램을 그리는 자료다.
 // 보관(사용자 지시 2026-12-28): 최근 7일치(거래일 파일 7개). 새 날의 첫 기록이 들어올 때 그보다 오래된 파일을 지운다.
 // 표를 열어 두지 않은 시간은 기록이 없다. 그 사이의 거래대금은 나눌 수 없어 막대로 그리지 않는다(MAX_GAP).
+// 거래대금 돌파(사용자 지시 2026-12-29): 오늘 분봉(위 분 기록)이 앞선 N거래일의 '분봉 하나 최고 거래대금'보다 크고 양봉이면 돌파다(amountBreak).
+//   앞선 날의 값은 이 표를 열어 둔 시간의 기록이 아니라 장이 끝난 뒤 키움 1분봉(ka10080)으로 종목마다 20거래일치를 한 번에 채워
+//   data/watchlist-minutes/amount-max.json에 둔다(amount-max-collect.js). 등록 종목의 지난날은 이미 저장된 1분봉 파일에서 읽어 호출하지 않는다.
+//   분봉 크기(1 · 2 · 3 · 5 · 10분)별 값은 모두 1분봉을 묶어 만든다. 키움 분봉에는 거래대금이 없어 '분 거래량 × 종가'로 잡는다(멀티 차트의 등록 종목과 같다).
 const fs = require('node:fs');
 const path = require('node:path');
 const { tradeState } = require('./quote-trade');
 
-const OPEN = 480, CLOSE = 1200, MAX_GAP = 2, KEEP_DAYS = 7;
+const OPEN = 480, CLOSE = 1200, MAX_GAP = 2, KEEP_DAYS = 7, SIZES = [1, 2, 3, 5, 10], MAX_KEEP = 20, MAX_NAME = 'amount-max.json';
 const CODE = /^[0-9A-Za-z]{6}$/, DAY = /^\d{8}$/;
 const number = value => { const n = Number(String(value ?? '').replace(/[+,\s]/g, '')); return Number.isFinite(n) ? n : null; };
 
-function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {} }) {
+// 분봉 크기별 묶음의 시작 분. 멀티 차트(public/multi-tracking.js의 bucketOf)와 같은 규칙: 08:00부터 크기 단위로 자른다.
+const bucketOf = (minute, size) => size === 1 ? minute : OPEN + Math.floor((minute - OPEN) / size) * size;
+const compactDay = dashed => dashed.replaceAll('-', '');
+
+// openDate: 'YYYY-MM-DD' → true · false · null(달력 모름). 주말은 항상 쉬는 날로 본다.
+function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, openDate = null }) {
     const fileOf = day => path.join(directory, `${day}.jsonl`);
     const stores = new Map(); // day → { ticks: Map(code → Map(minute → [...])), program: Map(code → Map(minute → 백만원)) }
     const tracked = new Set(); // 오늘 ka10095로 기록한 종목(프로그램은 이 종목만 남긴다)
@@ -122,7 +131,110 @@ function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {} })
         return { candles, strength, amount, program };
     }
     const has = (code, day) => !!storeOf(day).ticks.get(code)?.size;
-    return { recordTicks, recordProgram, read, has, _stores: stores };
+
+    // ---- 거래대금 돌파
+    // 한 종목의 그날 분봉 묶음: [시작 분, 시, 고, 저, 종, 거래대금(백만원)]. 묶음 규칙은 멀티 차트와 같다.
+    function barsOf(record, size) {
+        const groups = new Map();
+        for (const row of record.candles) {
+            const key = bucketOf(row[0], size), before = groups.get(key);
+            groups.set(key, before ? [key, before[1], Math.max(before[2], row[2]), Math.min(before[3], row[3]), row[4], before[5]] : [key, row[1], row[2], row[3], row[4], 0]);
+        }
+        for (const [minute, value] of record.amount) { const group = groups.get(bucketOf(minute, size)); if (group) group[5] += value; }
+        return [...groups.values()].sort((a, b) => a[0] - b[0]);
+    }
+    const bars = (code, day, size) => barsOf(read(code, day), size);
+
+    // 앞선 날의 최고값 파일: { v: 2, days: { YYYYMMDD: { 종목코드: [1분, 2분, 3분, 5분, 10분 최고 거래대금(백만원)] } }, members: { 종목코드: 마지막으로 표에서 본 날 } }
+    // members는 밤 수집이 어느 종목을 채울지 알려 준다(서버가 다시 시작돼도 이어서). 열흘 넘게 표에 없던 종목은 뺀다.
+    const maxFile = path.join(directory, MAX_NAME);
+    let maxData = null;
+    function loadMax() {
+        if (maxData) return maxData;
+        maxData = { days: {}, members: {} };
+        try {
+            const value = JSON.parse(fs.readFileSync(maxFile, 'utf8')), plain = item => item && typeof item === 'object' && !Array.isArray(item);
+            if (plain(value?.days)) maxData.days = value.days;
+            if (plain(value?.members)) maxData.members = value.members;
+        } catch (error) { if (error.code !== 'ENOENT') log(`[Warning] 거래대금 최고값 읽기 실패: ${error.message}`); }
+        return maxData;
+    }
+    function saveMax() {
+        try {
+            fs.mkdirSync(directory, { recursive: true });
+            const temporary = `${maxFile}.${process.pid}.tmp`;
+            fs.writeFileSync(temporary, JSON.stringify({ v: 2, ...maxData })); fs.renameSync(temporary, maxFile);
+        } catch (error) { log(`[Warning] 거래대금 최고값 저장 실패: ${error.message}`); }
+    }
+    // 키움 1분봉 행({ cntr_tm, cur_prc, trde_qty }) → 분봉 크기별 하루 최고 거래대금. 08:00~20:00의 분만, 분마다 |종가| × 거래량.
+    function maximaOf(rows) {
+        const amounts = new Map();
+        for (const row of Array.isArray(rows) ? rows : []) {
+            const time = String(row?.cntr_tm || '');
+            if (time.length < 12) continue;
+            const minute = Number(time.slice(8, 10)) * 60 + Number(time.slice(10, 12));
+            const amount = Math.abs(Number(String(row.cur_prc ?? '').replace(/[,+\s]/g, ''))) * Math.abs(Number(String(row.trde_qty ?? '').replace(/[,+\s]/g, ''))) / 1e6;
+            if (!(minute >= OPEN && minute <= CLOSE) || !Number.isFinite(amount)) continue;
+            amounts.set(minute, (amounts.get(minute) || 0) + amount);
+        }
+        return SIZES.map(size => {
+            const groups = new Map();
+            for (const [minute, amount] of amounts) groups.set(bucketOf(minute, size), (groups.get(bucketOf(minute, size)) || 0) + amount);
+            return Math.round(Math.max(0, ...groups.values()) * 1000) / 1000;
+        });
+    }
+    function setMaxima(day, code, values) {
+        if (!DAY.test(day) || !CODE.test(String(code)) || !Array.isArray(values) || values.length !== SIZES.length || !values.every(Number.isFinite)) return false;
+        const data = loadMax();
+        (data.days[day] ||= {})[code] = values;
+        for (const old of Object.keys(data.days).sort().slice(0, Math.max(0, Object.keys(data.days).length - MAX_KEEP))) delete data.days[old];
+        saveMax();
+        return true;
+    }
+    const hasMaxima = (day, code) => Array.isArray(loadMax().days[day]?.[code]);
+    // 표를 조회할 때마다 호출한다(파일은 새 종목 · 새 날일 때만 다시 쓴다).
+    function touchMembers(day, codes) {
+        if (!DAY.test(day)) return;
+        const data = loadMax();
+        let changed = false;
+        for (const code of codes || []) if (CODE.test(String(code)) && data.members[code] !== day) { data.members[code] = day; changed = true; }
+        // 열흘(거래일 7일 안팎) 넘게 표에 안 보인 종목은 밤 수집 대상에서 뺀다
+        const cutoff = compactDay(new Date(Date.parse(`${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}T00:00:00Z`) - 10 * 86400000).toISOString().slice(0, 10));
+        for (const [code, seen] of Object.entries(data.members)) if (seen < cutoff) { delete data.members[code]; changed = true; }
+        if (changed) saveMax();
+    }
+    const members = () => Object.keys(loadMax().members);
+    const maxima = day => loadMax().days[day] || null;
+    const isOpenDay = dashed => {
+        const weekday = new Date(dashed + 'T00:00:00Z').getUTCDay();
+        return weekday !== 0 && weekday !== 6 && (openDate ? openDate(dashed) !== false : true);
+    };
+    // day(YYYYMMDD) 앞의 거래일 n개(가까운 날부터, 최대 MAX_KEEP).
+    function priorOpenDays(day, n) {
+        const found = [], base = Date.parse(`${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}T00:00:00Z`);
+        for (let i = 1; i <= 90 && found.length < Math.min(n, MAX_KEEP); i++) {
+            const dashed = new Date(base - i * 86400000).toISOString().slice(0, 10);
+            if (isOpenDay(dashed)) found.push(compactDay(dashed));
+        }
+        return found;
+    }
+    // 거래대금 돌파 판정: day(YYYYMMDD)에 size분봉 하나가 직전 days거래일의 분봉 하나 최고 거래대금(prior)보다 크고 그 분봉이 양봉(종가 > 시가)이면 통과.
+    //  reason: 'ok' | 'no-today'(그날 분 기록 없음) | 'no-prior'(앞선 날의 최고값 기록이 이 종목에 없음). covered: 비교에 쓴 날 수.
+    function amountBreak(code, day, { size = 3, days = 10 } = {}) {
+        const index = SIZES.indexOf(Number(size));
+        if (!CODE.test(String(code || '')) || !DAY.test(String(day || '')) || index < 0) return { pass: false, reason: 'no-today', prior: 0, covered: 0, bar: null };
+        const today = bars(code, day, SIZES[index]);
+        if (!today.length) return { pass: false, reason: 'no-today', prior: 0, covered: 0, bar: null };
+        let prior = 0, covered = 0;
+        for (const past of priorOpenDays(day, days)) {
+            const value = maxima(past)?.[code]?.[index];
+            if (Number.isFinite(value) && value > 0) { covered++; prior = Math.max(prior, value); }
+        }
+        if (!covered) return { pass: false, reason: 'no-prior', prior: 0, covered: 0, bar: null };
+        const hit = today.find(bar => bar[5] > prior && bar[4] > bar[1]);
+        return { pass: !!hit, reason: 'ok', prior, covered, bar: hit ? { minute: hit[0], open: hit[1], close: hit[4], amount: hit[5] } : null };
+    }
+    return { recordTicks, recordProgram, read, has, bars, maxima, maximaOf, setMaxima, hasMaxima, touchMembers, members, priorOpenDays, amountBreak, _stores: stores };
 }
 
-module.exports = { createWatchlistMinutes };
+module.exports = { createWatchlistMinutes, SIZES };

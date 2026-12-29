@@ -104,6 +104,7 @@ function createSupplyCollector({ stocks, strength, candles, daily = null, openDa
         }
         return Promise.all(jobs);
     }
-    return { tick };
+    // 어느 수집이든 돌고 있으면 true(거래대금 최고값 수집이 이 동안 양보한다).
+    return { tick, busy: () => Object.values(running).some(Boolean) };
 }
 module.exports = { createSupplyCollector };

@@ -192,7 +192,7 @@ const shortStopLossWindow = require('./short-stoploss-window').createShortStopLo
 // 멀티 트래킹 독립창(2026-12-08, docs/MULTI_TRACKING_POLICY.md): 저장 파일만 읽는다. 서비스들은 아래에서 만들어지므로 늦게 가져다 쓴다.
 // 전고 돌파 표를 조회할 때 받는 ka10095 · ka90008 응답의 분 기록(2026-12-28, 최근 7일). 멀티 차트가 등록되지 않은 종목의 분봉 · 거래대금 · 체결강도 · 프로그램을 그린다.
 const { tradeState } = require('./quote-trade');
-const watchlistMinutes = require('./watchlist-minutes').createWatchlistMinutes({ directory: path.join(__dirname, 'data', 'watchlist-minutes'), log: message => fileLog(message) });
+const watchlistMinutes = require('./watchlist-minutes').createWatchlistMinutes({ directory: path.join(__dirname, 'data', 'watchlist-minutes'), log: message => fileLog(message), openDate: date => tradingSession.openDate(date) });
 const multiTracking = require('./multi-tracking').createMultiTracking({
     supply: { get store() { return supplyService.store; }, configure: (...args) => supplyService.configure(...args) },
     supplyMinute: query => kisStockSupplyService.query(query), supplyDays: code => kisStockSupplyService.store.dates(code),
@@ -203,7 +203,7 @@ const multiTracking = require('./multi-tracking').createMultiTracking({
     settingsFile: () => SETTINGS_FILE, daily: { saved: symbol => kiwoomDailyStore.saved(symbol) },
     marketsOf: codes => concentrationChartService.marketsOf(codes),
     // 멀티 차트 창(2026-12-27): 전고 돌파 표의 날짜 · 종목과 같은 상태를 읽고 바꾼다(아래 breakoutChart).
-    breakout: { view: () => breakoutChart.view(), setDate: date => breakoutChart.setDate(date), list: () => breakoutChart.list(), hide: code => breakoutChart.hide(code), addManual: (code, name) => breakoutChart.addManual(code, name), removeManual: code => breakoutChart.removeManual(code), setTheme: (code, theme) => breakoutChart.setTheme(code, theme) },
+    breakout: { view: () => breakoutChart.view(), setDate: date => breakoutChart.setDate(date), setCandle: value => breakoutChart.setCandle(value), list: () => breakoutChart.list(), hide: code => breakoutChart.hide(code), addManual: (code, name) => breakoutChart.addManual(code, name), removeManual: code => breakoutChart.removeManual(code), setTheme: (code, theme) => breakoutChart.setTheme(code, theme) },
     searchStocks: query => concentrationChartService.searchStocksReady(query), minutes: watchlistMinutes,
     // 종목 카드의 테마 선택에 보여 줄 등록된 모든 테마(종목 테마 저장소의 모든 단어, 많이 쓰는 순 → 가나다)
     themeWords: () => { const count = new Map(); for (const text of Object.values(stockThemes.all())) for (const word of new Set(String(text || '').split(/[,，]/).map(item => item.trim()).filter(Boolean))) count.set(word, (count.get(word) || 0) + 1); return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko')).map(([word]) => word); }
@@ -1432,7 +1432,9 @@ app.get('/api/watchlist_groups', async (req, res) => {
 
 // 멀티 차트(전고 돌파 종목 차트) 공용 상태(2026-12-27): 전고 돌파 표와 멀티 차트 창이 같은 날짜 · 종목을 본다. 서버 메모리에 두고(재시작하면 오늘 표),
 // 두 화면이 몇 초마다 읽어 맞춘다. 표 결과는 마지막으로 계산한 것을 서버가 기억해 멀티 차트 창이 증권사를 따로 부르지 않는다.
-const breakoutState = { date: '', rev: 0, params: { grp: '074', days: 10, etf: false }, live: new Map(), members: new Map(), manual: [], manualDay: '' };
+// candle(분봉 크기 '1' · '2' · '3' · '5' · '10'): 멀티 차트 창의 분봉과 전고 돌파 표의 분봉 드롭다운이 같은 값을 쓴다(2026-12-29). 값은 설정 파일 multiTracking.candle에 저장된다.
+// params.amount: '거래대금 돌파' 체크 상태(표 조회가 알려 준다).
+const breakoutState = { date: '', rev: 0, candle: '', params: { grp: '074', days: 10, etf: false, amount: false }, live: new Map(), members: new Map(), manual: [], manualDay: '' };
 const breakoutChart = (() => {
     const today = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
     const bump = () => { breakoutState.rev++; };
@@ -1440,7 +1442,24 @@ const breakoutChart = (() => {
     function view() {
         if (breakoutState.date && breakoutState.date >= today()) { breakoutState.date = ''; bump(); }
         if (breakoutState.manualDay !== today()) { breakoutState.manual = []; breakoutState.manualDay = today(); }
-        return { date: breakoutState.date, rev: breakoutState.rev, ...breakoutState.params };
+        return { date: breakoutState.date, rev: breakoutState.rev, ...breakoutState.params, candle: candle() };
+    }
+    // 분봉 크기: 처음 읽을 때 설정 파일에 저장된 값을 가져온다(없으면 3분).
+    const CANDLES = ['1', '2', '3', '5', '10'];
+    function candle() {
+        if (!breakoutState.candle) { let saved = ''; try { saved = String(readSettingsFile()?.multiTracking?.candle || ''); } catch { /* 기본값 */ } breakoutState.candle = CANDLES.includes(saved) ? saved : '3'; }
+        return breakoutState.candle;
+    }
+    function setCandle(value) {
+        const text = String(value || '');
+        if (!CANDLES.includes(text)) throw Object.assign(new Error('분봉 크기가 올바르지 않습니다.'), { status: 400 });
+        if (text !== candle()) {
+            breakoutState.candle = text;
+            const settings = readSettingsFile();
+            if (settings && Object.keys(settings).length) writeJsonAtomically(SETTINGS_FILE, { ...settings, multiTracking: { ...(settings.multiTracking || {}), candle: text } });
+            bump();
+        }
+        return view();
     }
     function setDate(value) {
         const text = String(value || '');
@@ -1450,19 +1469,19 @@ const breakoutChart = (() => {
         return view();
     }
     async function list() {
-        const current = view(), { grp, days, etf } = breakoutState.params;
+        const current = view(), { grp, days, etf, amount } = breakoutState.params, size = candle();
         let items = [], source = 'live', message = '';
         if (current.date) {
             const members = breakoutState.members.get(grp);
             if (!members) message = '전고 돌파 표를 한 번 조회한 뒤에 볼 수 있습니다.';
             else {
                 const token = await getAccessToken((process.env.KIWOOM_APPKEY || '').trim(), (process.env.KIWOOM_SECRETKEY || '').trim());
-                const result = await watchlistPastResult({ rawItems: members, grpId: grp, highDays: days, includeEtf: etf, day: current.date.replaceAll('-', ''), accessToken: token });
+                const result = await watchlistPastResult({ rawItems: members, grpId: grp, highDays: days, includeEtf: etf, day: current.date.replaceAll('-', ''), accessToken: token, amount, candle: size });
                 items = result.items || []; source = result.source;
             }
         } else {
-            const live = breakoutState.live.get(watchlistSnapshotKey(grp, days, etf));
-            if (live) items = live.items; else message = '전고 돌파 표를 한 번 조회한 뒤에 볼 수 있습니다.';
+            const live = breakoutState.live.get(watchlistSnapshotKey(grp, days, etf, amount, size));
+            if (live) items = live.items; else message = amount ? '거래대금 돌파 표를 이 분봉 크기로 다시 조회하는 중입니다(전고 돌파 표가 열려 있어야 합니다).' : '전고 돌파 표를 한 번 조회한 뒤에 볼 수 있습니다.';
         }
         const { hidden, order } = custom(), hide = new Set(hidden);
         const position = code => { const index = order.indexOf(code); return index < 0 ? Infinity : index; };
@@ -1495,15 +1514,16 @@ const breakoutChart = (() => {
         if (!/^[0-9A-Za-z]{6}$/.test(code) || typeof theme !== 'string') throw Object.assign(new Error('종목코드와 테마가 필요합니다.'), { status: 400 });
         stockThemes.set({ [code]: theme }); bump(); return view();
     }
-    return { view, setDate, list, hide, addManual, removeManual, setTheme, custom };
+    return { view, setDate, setCandle, candle, list, hide, addManual, removeManual, setTheme, custom };
 })();
 app.get('/api/breakout-view', (req, res) => res.set('Cache-Control', 'no-store').json({ success: true, ...breakoutChart.view(), custom: breakoutChart.custom() }));
 app.put('/api/breakout-view', (req, res) => {
-    try { res.set('Cache-Control', 'no-store').json({ success: true, ...breakoutChart.setDate(req.body?.date) }); }
+    try { res.set('Cache-Control', 'no-store').json({ success: true, ...(req.body?.candle != null ? breakoutChart.setCandle(req.body.candle) : breakoutChart.setDate(req.body?.date)) }); }
     catch (error) { res.status(error.status || 500).json({ success: false, error: error.message }); }
 });
 const watchlistCodeOf = item => String(item.cod2 || item.stk_cd || item.isu_cd || item.item_cd || item.code || item.pdno || item.iscd || item.shcode || item.jong_cd || item.stck_shrn_iscd || item.arn_stk_cd || "").replace(/_(AL|NX)$/i, '').replace(/[^0-9a-zA-Z]/g, '');
-const watchlistSnapshotKey = (grpId, highDays, includeEtf) => `${grpId}|${highDays}|${includeEtf ? 1 : 0}`;
+// 거래대금 돌파 모드는 키를 따로 둔다(분봉 크기마다 다른 표). 평소(신고가) 키는 예전 그대로라 저장본이 그대로 읽힌다.
+const watchlistSnapshotKey = (grpId, highDays, includeEtf, amount = false, candle = '3') => `${grpId}|${highDays}|${includeEtf ? 1 : 0}${amount ? `|a${candle}` : ''}`;
 // 오늘보다 앞선 날짜(YYYY-MM-DD 또는 YYYYMMDD)면 YYYYMMDD, 아니면 ''(오늘이거나 잘못된 값은 평소처럼 오늘 표).
 function watchlistPastDay(value) {
     const text = String(value || '').replaceAll('-', '');
@@ -1512,8 +1532,8 @@ function watchlistPastDay(value) {
 }
 // 과거 날짜 표: 1) 그날 저장본이 있으면 그대로, 2) 없으면 저장된 일봉으로 다시 계산한다. 다시 계산하면 체결강도 · 프로그램 · 쏠림율 · 시가총액 ·
 // 돌파 순서는 저장된 값이 없어 비우고, 순서는 그날 거래대금 큰 순서다. 그룹 구성은 지금 관심그룹의 종목을 쓴다(과거 구성은 알 수 없음).
-async function watchlistPastResult({ rawItems, grpId, highDays, includeEtf, day, accessToken }) {
-    const key = watchlistSnapshotKey(grpId, highDays, includeEtf);
+async function watchlistPastResult({ rawItems, grpId, highDays, includeEtf, day, accessToken, amount = false, candle = '3' }) {
+    const key = watchlistSnapshotKey(grpId, highDays, includeEtf, amount, candle);
     const dashed = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`;
     const cacheKey = `${day}|${key}`;
     const cached = watchlistPastCache.get(cacheKey);
@@ -1526,8 +1546,9 @@ async function watchlistPastResult({ rawItems, grpId, highDays, includeEtf, day,
     }
     if (tradingSession.openDate(dashed) === false) return respond({ items: [], meta: { closed: true, group_count: rawItems.length, matched: 0 } }, 'recalculated');
     const codes = [...new Set(rawItems.map(watchlistCodeOf).filter(Boolean))];
-    const history = await watchlistScreen.read(codes, accessToken);
     const names = new Map(rawItems.map(item => [watchlistCodeOf(item), item.stk_nm || item.isu_nm || item.prdt_name || item.name || '']));
+    if (amount) return respond(await watchlistPastAmount({ codes, names, highDays, includeEtf, day, candle, accessToken }), 'recalculated');
+    const history = await watchlistScreen.read(codes, accessToken);
     const matched = [];
     let checked = 0, noBar = 0;
     for (const code of codes) {
@@ -1551,6 +1572,33 @@ async function watchlistPastResult({ rawItems, grpId, highDays, includeEtf, day,
     if (history.pending === 0) watchlistPastCache.set(cacheKey, out); // 일봉이 다 받아진 계산만 재사용한다
     return out;
 }
+// 거래대금 돌파 표의 과거 날짜(2026-12-29): 그날 분 기록(7일치)이 있는 종목만, 그날 분봉과 그 앞 거래일의 분봉 최고 거래대금(amount-max.json)으로 다시 계산한다.
+// 일봉은 통과한 종목의 등락률 · 거래대금 칸을 채울 때만 읽는다.
+async function watchlistPastAmount({ codes, names, highDays, includeEtf, day, candle, accessToken }) {
+    const found = [];
+    let checked = 0, noToday = 0, noPrior = 0;
+    for (const code of codes) {
+        const name = names.get(code) || marketCache[code]?.name || code;
+        if (rankEtf.nameExcluded(name, includeEtf)) continue;
+        const etf = rankEtf.isEtf(marketCache[code]?.code);
+        if (etf && !includeEtf) continue;
+        const result = watchlistMinutes.amountBreak(code, day, { size: candle, days: highDays });
+        if (result.reason === 'no-today') { noToday++; continue; }
+        if (result.reason === 'no-prior') { noPrior++; continue; }
+        checked++;
+        if (result.pass) found.push({ code, name, etf, result });
+    }
+    const history = found.length ? await watchlistScreen.read(found.map(item => item.code), accessToken) : { bars: new Map(), pending: 0, failed: 0 };
+    const items = found.map(({ code, name, etf, result }) => {
+        const bars = history.bars.get(code), at = bars && watchlistScreen.atDay(bars, day), rate = at?.prev?.close > 0 ? (at.bar.close - at.prev.close) / at.prev.close * 100 : null;
+        return { stk_cd: code, stk_nm: name, mkt_type: ['K', 'Q'].includes(marketCache[code]?.type) ? marketCache[code].type : resolveKiwoomMarketType(marketCache[code] || {}, null), etf,
+            fluc_rt: rate == null ? '0' : `${rate >= 0 ? '+' : ''}${rate.toFixed(2)}`, trde_amt: at?.bar.amt || 0, cntr_str: null, mkt_cap: null, prm_netprps_amt: null,
+            high_days: highDays, amount_bar: { minute: result.bar.minute, size: Number(candle), amount: result.bar.amount, prior: result.prior, covered: result.covered } };
+    }).sort((a, b) => a.amount_bar.minute - b.amount_bar.minute || (b.trde_amt || 0) - (a.trde_amt || 0));
+    items.forEach((item, index) => { item.rank = index + 1; });
+    return { items: stockThemes.attach(items, item => item.stk_cd), meta: { group_count: codes.length, checked, matched: items.length, history_pending: history.pending, history_failed: history.failed,
+        live_session: false, recalculated: true, amount: { candle: Number(candle), days: highDays, no_today: noToday, no_prior: noPrior, no_record: checked + noPrior === 0 && noToday > 0 } } };
+}
 app.get('/api/watchlist_snapshot_days', (req, res) => res.set('Cache-Control', 'no-store').json({ success: true, days: watchlistSnapshots.days() }));
 
 /**
@@ -1565,6 +1613,7 @@ async function watchlistRankHandler(req, res) {
     const grpId = req.query.grp_id || "074";
     const includeEtf = req.query.etf === '1';
     const highDays = watchlistScreen.parseDays(req.query.high_days);
+    const amountMode = req.query.amount === '1', candleSize = breakoutState.candle || '3'; // 거래대금 돌파(2026-12-29): 분봉 크기는 멀티 차트와 같은 서버 값
 
     try {
         if (!appKey || !secretKey) {
@@ -1576,8 +1625,8 @@ async function watchlistRankHandler(req, res) {
         // 과거 날짜는 이미 받아 둔 그룹 구성이 있으면 키움 관심종목 조회(ka01301)를 다시 하지 않는다(표를 다시 읽을 때마다 호출이 늘지 않게, 2026-12-27).
         const earlyPast = watchlistPastDay(req.query.date);
         if (earlyPast && breakoutState.members.has(grpId)) {
-            breakoutState.params = { grp: grpId, days: highDays, etf: includeEtf };
-            return res.json(await watchlistPastResult({ rawItems: breakoutState.members.get(grpId), grpId, highDays, includeEtf, day: earlyPast, accessToken }));
+            breakoutState.params = { grp: grpId, days: highDays, etf: includeEtf, amount: amountMode };
+            return res.json(await watchlistPastResult({ rawItems: breakoutState.members.get(grpId), grpId, highDays, includeEtf, day: earlyPast, accessToken, amount: amountMode, candle: candleSize }));
         }
 
         console.log(`Step 2: 관심종목 그룹 상세조회 (arn_grp_id=${grpId})...`);
@@ -1647,9 +1696,9 @@ async function watchlistRankHandler(req, res) {
         }
 
         // 과거 날짜(2026-12-27): 오늘이 아닌 날을 고르면 그날의 표를 저장본 또는 저장된 일봉 계산으로 돌려준다(시세 조회 없음).
-        breakoutState.members.set(grpId, rawItems); breakoutState.params = { grp: grpId, days: highDays, etf: includeEtf }; // 멀티 차트 창이 같은 그룹 · 기간 · 종목을 보게(2026-12-27)
+        breakoutState.members.set(grpId, rawItems); breakoutState.params = { grp: grpId, days: highDays, etf: includeEtf, amount: amountMode }; // 멀티 차트 창이 같은 그룹 · 기간 · 종목을 보게(2026-12-27)
         const pastDay = watchlistPastDay(req.query.date);
-        if (pastDay) return res.json(await watchlistPastResult({ rawItems, grpId, highDays, includeEtf, day: pastDay, accessToken }));
+        if (pastDay) return res.json(await watchlistPastResult({ rawItems, grpId, highDays, includeEtf, day: pastDay, accessToken, amount: amountMode, candle: candleSize }));
 
         fileLog(`Step 3: 관심종목 종목별 데이터 보정 시작 (${rawItems.length}개)...`);
         
@@ -1855,10 +1904,30 @@ async function watchlistRankHandler(req, res) {
                 watchlistMinutes.recordTicks(todayCompact, minuteNow, ticks);
             } catch (error) { fileLog(`[Warning] 멀티 차트 분 기록 실패: ${error.message}`); }
         }
-        const history = await watchlistScreen.read(enrichedItems.map(item => item.stk_cd), accessToken);
+        const todayCompact = kstNow.toISOString().slice(0, 10).replaceAll('-', '');
+        watchlistMinutes.touchMembers(todayCompact, enrichedItems.map(item => item.stk_cd)); // 밤 수집(amount-max-collect.js)이 채울 종목: 표에 보인 종목
+        // 거래대금 돌파(2026-12-29): 일봉 · 이평은 쓰지 않는다(정배열도 보지 않는다). 오늘(장이 열린 뒤) 또는 직전 거래일의 size분봉 하나가 앞선 거래일들의
+        // 분봉 하나 최고 거래대금보다 크고 양봉이면 통과. 새 증권사 호출 없음(이미 받은 ka10095를 분 단위로 남긴 자료와 거래일마다 뽑아 둔 최고값만 읽는다).
+        const amountDay = amountMode ? (liveSession === false ? watchlistMinutes.priorOpenDays(todayCompact, 1)[0] : todayCompact) : '';
+        const history = amountMode ? { bars: new Map(), pending: 0, network: 0, stored: 0, failed: 0 } : await watchlistScreen.read(enrichedItems.map(item => item.stk_cd), accessToken);
         const matched = [];
-        let checked = 0, noLive = 0, shortHistory = 0;
-        for (const item of enrichedItems) {
+        let checked = 0, noLive = 0, shortHistory = 0, noPrior = 0, noToday = 0, coveredMost = 0;
+        for (const item of amountMode ? enrichedItems : []) {
+            const batch = batchMap[item.stk_cd];
+            if (liveSession === true) {
+                const trade = batch ? tradeState({ volume: batch.vol, dt: batch.dt, today: todayCompact }) : 'unknown';
+                if (!batch || !(batch.cur > 0) || trade === 'stale' || trade === 'untraded') { noLive++; continue; }
+            }
+            const found = watchlistMinutes.amountBreak(item.stk_cd, amountDay, { size: candleSize, days: highDays });
+            if (found.reason === 'no-today') { noToday++; continue; }
+            if (found.reason === 'no-prior') { noPrior++; continue; }
+            checked++; coveredMost = Math.max(coveredMost, found.covered);
+            if (!found.pass) continue;
+            const at = Date.parse(`${amountDay.slice(0, 4)}-${amountDay.slice(4, 6)}-${amountDay.slice(6)}T00:00:00+09:00`) + found.bar.minute * 60000;
+            matched.push({ ...item, cntr_str: batch?.cntr_str ?? null, mkt_cap: batch?.mkt_cap ?? null, high_days: highDays, breakout_at: new Date(at).toISOString(),
+                amount_bar: { minute: found.bar.minute, size: Number(candleSize), amount: found.bar.amount, prior: found.prior, covered: found.covered } });
+        }
+        for (const item of amountMode ? [] : enrichedItems) {
             const bars = history.bars.get(item.stk_cd);
             if (!bars) continue;
             const batch = batchMap[item.stk_cd];
@@ -1872,7 +1941,7 @@ async function watchlistRankHandler(req, res) {
         // 순위: 전고돌파를 처음 본 시각 순서(먼저 돌파한 종목이 위). 장중에만 시각을 기록하고, 시각이 없는 종목(휴장일 · 서버 재시작 뒤 첫 조회 등)은 뒤에서 거래대금 큰 순서.
         const seenDay = kstNow.toISOString().slice(0, 10);
         for (const key of watchlistBreakoutSeen.keys()) if (!key.startsWith(seenDay)) watchlistBreakoutSeen.delete(key);
-        for (const item of matched) {
+        for (const item of amountMode ? [] : matched) { // 거래대금 돌파는 돌파한 분봉의 시각이 이미 들어 있다
             const key = `${seenDay}|${highDays}|${item.stk_cd}`;
             if (liveSession === true && !watchlistBreakoutSeen.has(key)) watchlistBreakoutSeen.set(key, Date.now());
             const at = watchlistBreakoutSeen.get(key);
@@ -1885,7 +1954,9 @@ async function watchlistRankHandler(req, res) {
         const { items: withConcentration } = await addConcentrationRates(matched, accessToken, 'trde_amt');
         const programs = await programNetBuy.read(withConcentration.map(item => item.stk_cd), accessToken, '_AL');
         const resultItems = stockThemes.attach(withConcentration.map(item => ({ ...item, prm_netprps_amt: programs.get(item.stk_cd) ?? null })), item => item.stk_cd);
-        fileLog(`[관심종목] 그룹 ${grpId}: ${enrichedItems.length}종목 중 판정 ${checked} · 통과 ${resultItems.length} (${highDays}일 신고가 · 일봉 키움 ${history.network} · 저장 ${history.stored} · 대기 ${history.pending})`);
+        fileLog(amountMode
+            ? `[관심종목] 그룹 ${grpId}: ${enrichedItems.length}종목 중 판정 ${checked} · 통과 ${resultItems.length} (${highDays}일 거래대금 돌파 · ${candleSize}분봉 · ${amountDay} · 기록 없음 ${noToday} · 비교 자료 없음 ${noPrior})`
+            : `[관심종목] 그룹 ${grpId}: ${enrichedItems.length}종목 중 판정 ${checked} · 통과 ${resultItems.length} (${highDays}일 신고가 · 일봉 키움 ${history.network} · 저장 ${history.stored} · 대기 ${history.pending})`);
 
         const payload = {
             success: true,
@@ -1893,12 +1964,14 @@ async function watchlistRankHandler(req, res) {
             high_days: highDays,
             items: resultItems,
             meta: { group_count: enrichedItems.length, checked, matched: resultItems.length, history_pending: history.pending, history_failed: history.failed,
-                history_network: history.network, history_stored: history.stored, no_live: noLive, short_history: shortHistory, live_session: liveSession },
+                history_network: history.network, history_stored: history.stored, no_live: noLive, short_history: shortHistory, live_session: liveSession,
+                ...(amountMode ? { amount: { candle: Number(candleSize), days: highDays, day: amountDay, no_today: noToday, no_prior: noPrior, covered_days: coveredMost } } : {}) },
             server_time: new Date().toISOString()
         };
         // 거래일 장이 열린 뒤의 표는 그날의 저장본으로 남긴다(그날 마지막 조회가 남는다). 일봉이 다 안 받아진 조회는 저장하지 않는다.
-        if (liveSession !== false || resultItems.length) breakoutState.live.set(watchlistSnapshotKey(grpId, highDays, includeEtf), { at: Date.now(), items: resultItems });
-        if (liveSession === true && history.pending === 0) watchlistSnapshots.save(seenDay.replaceAll('-', ''), watchlistSnapshotKey(grpId, highDays, includeEtf), payload);
+        const snapshotKey = watchlistSnapshotKey(grpId, highDays, includeEtf, amountMode, candleSize);
+        if (liveSession !== false || resultItems.length) breakoutState.live.set(snapshotKey, { at: Date.now(), items: resultItems });
+        if (liveSession === true && history.pending === 0) watchlistSnapshots.save(seenDay.replaceAll('-', ''), snapshotKey, payload);
         res.json(payload);
 
     } catch (error) {
@@ -1912,6 +1985,15 @@ async function watchlistRankHandler(req, res) {
     }
 }
 app.get('/api/watchlist_rank', watchlistRankHandler);
+// 거래대금 돌파용 앞선 날 최고값을 지금 한 번에 채운다(2026-12-29 배포한 날 한 번 · 이 서버 자신에서만). 평소에는 밤 수집이 알아서 채운다.
+let amountMaxCollectorRef = null;
+app.post('/api/watchlist_amount_max_backfill', (req, res) => {
+    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
+    if (!local) return res.status(403).json({ success: false, error: '이 서버 안에서만 쓸 수 있습니다' });
+    if (!amountMaxCollectorRef) return res.status(503).json({ success: false, error: '수집기가 아직 시작되지 않았습니다' });
+    amountMaxCollectorRef.tick({ force: true }).then(count => fileLog(`[거래대금 최고값 수집] 지금 한 번 채우기 끝: ${JSON.stringify(count)}`)).catch(error => fileLog('[거래대금 최고값 수집] 지금 한 번 채우기 실패: ' + error.message));
+    res.json({ success: true, started: true, members: watchlistMinutes.members().length });
+});
 
 /**
  * 관심종목 전체 디버깅용 엔드포인트
@@ -3679,6 +3761,7 @@ async function requestEfriendAccessToken(domain, appKey, secretKey, entry) {
 }
 
 app.listen(PORT, async () => {
+    breakoutChart.candle(); // 분봉 크기(멀티 차트와 전고 돌파 표가 공유)를 설정 파일에서 미리 읽어 둔다(표 조회가 먼저 와도 저장된 값을 쓰게)
     fileLog(brokerCalls.startupLine());
     for (const line of kisAccounts.accountLines(process.env)) fileLog(line);
     tradingSession.start();await tradingSession.refresh();
@@ -3723,6 +3806,12 @@ app.listen(PORT, async () => {
         openDate: day => tradingSession.openDate(day), log: message => fileLog(message) });
     const collectSupplyFiles = () => supplyCollector.tick().catch(error => fileLog('[등록 종목 수집] 실패: ' + error.message));
     collectSupplyFiles(); setInterval(collectSupplyFiles, 60000).unref();
+    // 거래대금 돌파용 앞선 날의 분봉 최고 거래대금: 장이 끝난 뒤(20:10~) 표에 보인 종목의 20거래일치를 1분봉에서 채운다(amount-max-collect.js).
+    const amountMaxCollector = require('./amount-max-collect').createAmountMaxCollector({ minutes: watchlistMinutes, fetchRows: (code, day) => concentrationChartService.fetchMinuteRows(code, day),
+        openDate: day => tradingSession.openDate(day), busy: () => supplyCollector.busy(), log: message => fileLog(message) });
+    amountMaxCollectorRef = amountMaxCollector;
+    const collectAmountMax = () => amountMaxCollector.tick().catch(error => fileLog('[거래대금 최고값 수집] 실패: ' + error.message));
+    collectAmountMax(); setInterval(collectAmountMax, 60000).unref();
     }
     // Keep the daily archive current even when no chart is open.
     const refreshVolatilityArchive = () => Promise.allSettled([volatilityService.query('all'), sentimentService.query('all')]).then(results => results.forEach(result => { if (result.status === 'rejected') console.warn('[Risk] Archive refresh failed:', result.reason.message); }));

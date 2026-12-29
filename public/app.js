@@ -968,9 +968,13 @@ const rankEtfQuery = () => rankEtfBox?.checked ? '&etf=1' : '';
 const watchlistBody = document.getElementById('watchlistBody');
 const watchlistGroupSelect = document.getElementById('watchlistGroupSelect');
 const watchlistGroupNameInput = document.getElementById('watchlistGroupNameInput');
-// 관심종목 '최근 N일 신고가' 기간(2026-12-23): 5 · 10(기본) · 20 · 60 · 120 · 240. 설정 파일 스냅샷의 watchlistHighDays에 저장한다.
+// 관심종목 '최근 N일 신고가' 기간(2026-12-23): 2 · 3 · 4 · 5 · 10(기본) · 20 · 60 · 120 · 240. 설정 파일 스냅샷의 watchlistHighDays에 저장한다.
+// '거래대금 돌파' 체크(2026-12-29)도 같은 스냅샷의 watchlistAmountBreak에 저장한다. 분봉 크기는 멀티 차트와 공유하는 서버 값(watchlist-date.js)이다.
 const watchlistHighDaysSelect = document.getElementById('watchlistHighDays');
-const WATCHLIST_HIGH_DAYS = ['5', '10', '20', '60', '120', '240'];
+const watchlistAmountBox = document.getElementById('watchlistAmountBreak');
+const watchlistAmountOn = () => !!watchlistAmountBox?.checked;
+const applyWatchlistAmount = value => { if (watchlistAmountBox) watchlistAmountBox.checked = value === true; };
+const WATCHLIST_HIGH_DAYS = ['2', '3', '4', '5', '10', '20', '60', '120', '240'];
 const watchlistHighDays = () => WATCHLIST_HIGH_DAYS.includes(watchlistHighDaysSelect?.value) ? watchlistHighDaysSelect.value : '10';
 const applyWatchlistHighDays = value => { if (watchlistHighDaysSelect && WATCHLIST_HIGH_DAYS.includes(String(value))) watchlistHighDaysSelect.value = String(value); };
 let watchlistRankRequest = 0;
@@ -1479,6 +1483,16 @@ function showWatchlistStatus(meta) {
     label.textContent = `(${meta.matched}/${meta.group_count}${meta.history_pending > 0 ? '…' : ''})`;
     label.title = `그룹 ${meta.group_count}종목 중 ${meta.matched}종목이 조건을 만족합니다.` + (meta.history_pending > 0 ? ` 일봉을 아직 받지 못한 ${meta.history_pending}종목은 다음 갱신에 판정합니다.` : '')
         + (meta.no_live > 0 ? ` 오늘 시세를 받지 못한 ${meta.no_live}종목은 판정하지 못했습니다.` : '');
+    // 거래대금 돌파(2026-12-29): 분봉 크기 · 비교한 날 수 · 판정하지 못한 종목을 알린다
+    const amount = meta.amount;
+    if (amount) {
+        const hint = [`거래대금 돌파 ${amount.candle}분봉 · 앞선 ${amount.days}거래일(기록이 있는 날만 비교${amount.covered_days ? `, 가장 많이 쓴 종목 ${amount.covered_days}일` : ''}).`];
+        if (amount.no_prior > 0) hint.push(`앞선 날의 거래대금 기록이 없어 비교하지 못한 ${amount.no_prior}종목은 보이지 않습니다.`);
+        if (amount.no_today > 0) hint.push(`오늘 분 기록이 없는 ${amount.no_today}종목은 판정하지 못했습니다.`);
+        if (amount.no_record) hint.push('이 날의 분 기록이 남아 있지 않습니다(분 기록은 7일치만 둡니다).');
+        label.title += ' ' + hint.join(' ');
+        label.textContent += ` · 거래대금 ${amount.candle}분${amount.no_prior > 0 ? ` · 비교 없음 ${amount.no_prior}` : ''}`;
+    }
 }
 
 /**
@@ -1530,9 +1544,10 @@ async function loadWatchlistRank() {
     try {
         const etfAtRequest = rankEtfQuery();
         const daysAtRequest = watchlistHighDays();
+        const amountAtRequest = watchlistAmountOn(), candleAtRequest = window.WatchlistDate?.candle?.() || ''; // 거래대금 돌파(2026-12-29): 분봉 크기는 서버가 같은 값을 쓴다
         const request = ++watchlistRankRequest;
         const dateAtRequest = window.WatchlistDate?.get?.() || ''; // 달력으로 고른 과거 날짜(2026-12-27)
-        const response = await fetch(`/api/watchlist_rank?grp_id=${encodeURIComponent(grpId)}&high_days=${daysAtRequest}${etfAtRequest}${dateAtRequest ? `&date=${dateAtRequest}` : ''}`);
+        const response = await fetch(`/api/watchlist_rank?grp_id=${encodeURIComponent(grpId)}&high_days=${daysAtRequest}${etfAtRequest}${dateAtRequest ? `&date=${dateAtRequest}` : ''}${amountAtRequest ? '&amount=1' : ''}`);
         
         if (!response.ok) {
             let errorMsg = `HTTP ${response.status}`;
@@ -1550,7 +1565,8 @@ async function loadWatchlistRank() {
 
         const result = await response.json();
         // 'ETF 포함' · 기간 · 그룹을 바꾸기 전에 보낸 늦은 응답은 버린다.
-        if (etfAtRequest !== rankEtfQuery() || daysAtRequest !== watchlistHighDays() || request !== watchlistRankRequest || dateAtRequest !== (window.WatchlistDate?.get?.() || '')) return;
+        if (etfAtRequest !== rankEtfQuery() || daysAtRequest !== watchlistHighDays() || request !== watchlistRankRequest || dateAtRequest !== (window.WatchlistDate?.get?.() || '')
+            || amountAtRequest !== watchlistAmountOn() || (amountAtRequest && candleAtRequest !== (window.WatchlistDate?.candle?.() || ''))) return;
 
         if (result.success) {
             const items = result.items || [];
@@ -1891,6 +1907,12 @@ if (watchlistHighDaysSelect) {
         loadWatchlistRank();
     });
 }
+if (watchlistAmountBox) {
+    watchlistAmountBox.addEventListener('change', () => {
+        saveAppData();
+        loadWatchlistRank();
+    });
+}
 
 if (watchlistGroupNameInput) {
     const handleWatchlistInputChange = () => {
@@ -2158,6 +2180,7 @@ function getSerializedState(sourceData = null) {
         rankSources: { market: mrktTpSelect?.value || '000', exchange: stexTpSelect?.value || '3', etf: !!rankEtfBox?.checked },
         watchlistGroupId: watchlistGroupId,
         watchlistHighDays: Number(watchlistHighDays()),
+        watchlistAmountBreak: watchlistAmountOn(),
         watchlistCustom: { hidden: [...watchlistCustom.hidden], marked: [...watchlistCustom.marked], order: [...watchlistCustom.order] },
         tabSidebar: { ...tabSidebarState },
         rankChartDisplay: window.getConcentrationDisplaySettings?.() || { debugOpen: false, candleOpen: false, mode: 'day', interval: 1 },
@@ -2343,6 +2366,7 @@ function applyData(data) {
         applyMemoState(data);
 
         applyWatchlistHighDays(data.watchlistHighDays);
+        applyWatchlistAmount(data.watchlistAmountBreak);
         applyWatchlistCustom(data.watchlistCustom, false);
         // Restore Watchlist Group ID
         if (data.watchlistGroupId) setWatchlistGroupSelection(data.watchlistGroupId);
@@ -6089,6 +6113,7 @@ function applyFullStateBackup(data) {
 
     // 5.1 관심종목 그룹 · 신고가 기간 복구
     applyWatchlistHighDays(data.watchlistHighDays);
+    applyWatchlistAmount(data.watchlistAmountBreak);
     applyWatchlistCustom(data.watchlistCustom, false);
     if (data.watchlistGroupId) setWatchlistGroupSelection(data.watchlistGroupId);
 

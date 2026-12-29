@@ -71,3 +71,93 @@ test('오늘 거래가 아직 없는 종목(거래량 0)은 어제 종가를 기
     assert.equal(store.read('100090', '20261228').candles.length, 1);
     fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// ---- 거래대금 돌파(2026-12-29) ----
+// 앞선 날의 최고값은 키움 1분봉에서 뽑아 setMaxima로 넣어 두고(밤 수집, amount-max-collect.js), 오늘 분봉은 표 조회 기록으로 판정한다.
+const holiday = date => date !== '2026-12-25'; // 12/25(금)은 휴장일, 주말은 모듈이 직접 쉬는 날로 본다
+const kiwoomRow = (time, price, qty) => ({ cntr_tm: '20261224' + time, cur_prc: '-' + price, trde_qty: String(qty), open_pric: String(price), high_pric: String(price), low_pric: String(price) });
+
+test('키움 1분봉 → 분봉 크기별 하루 최고 거래대금: 분마다 |종가| × 거래량(백만원), 08:00~20:00만, 크기별로 묶은 합의 최댓값', () => {
+    const store = createWatchlistMinutes({ directory: tmp() });
+    // 10:00 100만원 · 10:01 300만원 · 10:02 200만원 · 10:03 500만원 · 07:59(장 밖) 9000만원 · 20:01(장 밖)
+    const rows = [kiwoomRow('1000', 1000, 1000), kiwoomRow('1001', 1000, 3000), kiwoomRow('1002', 1000, 2000), kiwoomRow('1003', 1000, 5000), kiwoomRow('0759', 1000, 90000), kiwoomRow('2001', 1000, 90000)];
+    // 1분 500 · 2분 [600~601]=400 [602~603]=700 → 700 · 3분 [600~602]=600 [603]=500 → 600 · 5분 [600~604] 1100 · 10분 1100
+    assert.deepEqual(store.maximaOf(rows), [5, 7, 6, 11, 11]);
+    assert.deepEqual(store.maximaOf([]), [0, 0, 0, 0, 0]);
+    assert.deepEqual(store.maximaOf(null), [0, 0, 0, 0, 0]);
+    assert.deepEqual(store.maximaOf([{ cntr_tm: '20261224100000', cur_prc: 'x', trde_qty: '5' }]), [0, 0, 0, 0, 0], '숫자가 아닌 값은 건너뛴다');
+});
+
+test('거래대금 돌파: 최고값은 파일에 남고, 20거래일보다 오래된 값부터 지우며, 종목 · 날짜 형식이 틀리면 받지 않는다', () => {
+    const directory = tmp(), store = createWatchlistMinutes({ directory, openDate: holiday });
+    assert.equal(store.setMaxima('20261224', '000001', [1, 2, 3, 4, 5]), true);
+    assert.equal(store.hasMaxima('20261224', '000001'), true); assert.equal(store.hasMaxima('20261224', '000002'), false);
+    for (const bad of [['2026-12-24', '000001', [1, 2, 3, 4, 5]], ['20261224', 'abc', [1, 2, 3, 4, 5]], ['20261224', '000001', [1, 2]], ['20261224', '000001', [1, 2, 3, 4, NaN]]]) assert.equal(store.setMaxima(...bad), false);
+    assert.deepEqual(createWatchlistMinutes({ directory }).maxima('20261224'), { '000001': [1, 2, 3, 4, 5] }, '재시작 뒤에도 같은 값');
+    const long = createWatchlistMinutes({ directory: tmp() }), days = [];
+    for (let i = 0; days.length < 24; i++) { const dashed = new Date(Date.parse('2026-10-01T00:00:00Z') + i * 86400000).toISOString().slice(0, 10); if (![0, 6].includes(new Date(dashed + 'T00:00:00Z').getUTCDay())) days.push(dashed.replaceAll('-', '')); }
+    for (const day of days) long.setMaxima(day, '000001', [1, 1, 1, 1, 1]);
+    assert.deepEqual(days.slice(0, 4).map(day => long.maxima(day)), [null, null, null, null], '가장 오래된 4일은 지워진다');
+    assert.ok(days.slice(4).every(day => long.hasMaxima(day, '000001')), '최근 20거래일은 남는다');
+});
+
+test('거래대금 돌파: 밤 수집이 채울 종목(표에 보인 종목)을 파일에 남기고, 열흘 넘게 안 보인 종목은 뺀다', () => {
+    const directory = tmp(), store = createWatchlistMinutes({ directory });
+    store.touchMembers('20261224', ['000001', '000002', 'abc']);
+    assert.deepEqual(store.members().sort(), ['000001', '000002'], '형식이 틀린 코드는 받지 않는다');
+    const file = path.join(directory, 'amount-max.json'), before = fs.statSync(file).mtimeMs;
+    store.touchMembers('20261224', ['000001', '000002']);
+    assert.equal(fs.statSync(file).mtimeMs, before, '바뀐 것이 없으면 다시 쓰지 않는다(표 조회마다 호출한다)');
+    assert.deepEqual(createWatchlistMinutes({ directory }).members().sort(), ['000001', '000002'], '재시작 뒤에도');
+    store.touchMembers('20261230', ['000003']);
+    assert.deepEqual(store.members().sort(), ['000001', '000002', '000003'], '엿새 전에 본 종목은 남는다');
+    store.touchMembers('20270105', ['000003']);
+    assert.deepEqual(store.members(), ['000003'], '열흘 넘게 안 보인 종목은 빠진다');
+});
+
+test('거래대금 돌파: 오늘 분봉의 거래대금이 앞선 날의 최고보다 크고 양봉일 때만 통과한다(음봉 · 같은 값 · 시가와 같은 종가는 탈락)', () => {
+    const store = createWatchlistMinutes({ directory: tmp(), openDate: holiday });
+    for (const code of ['000001', '000002', '000003', '000004']) store.setMaxima('20261224', code, [120, 130, code === '000003' ? 300 : 200, 250, 250]);
+    // 000001: 3분봉 [600~602] 거래대금 300, 시가 2000 → 종가 2020(양봉) / 000002: 같은 300인데 2000 → 1980(음봉) / 000003: 앞선 날 최고 300과 같다 / 000004: 300인데 종가 = 시가(도지)
+    const today = { '000001': [2000, 2010, 2020], '000002': [2000, 1990, 1980], '000003': [2000, 2010, 2020], '000004': [2000, 2010, 2000] };
+    for (const code of Object.keys(today)) for (let i = 0; i < 3; i++) store.recordTicks('20261228', 600 + i, [tick(code, today[code][i], [1000, 1150, 1300][i])]);
+    const verdict = code => store.amountBreak(code, '20261228', { size: 3, days: 5 });
+    const first = verdict('000001');
+    assert.deepEqual([first.pass, first.reason, first.prior, first.covered], [true, 'ok', 200, 1]);
+    assert.deepEqual(first.bar, { minute: 600, open: 2000, close: 2020, amount: 300 });
+    assert.equal(verdict('000002').pass, false, '음봉');
+    assert.equal(verdict('000003').pass, false, '같은 값은 돌파가 아니다');
+    assert.equal(verdict('000004').pass, false, '종가 = 시가는 양봉이 아니다');
+    // 분봉 크기를 바꾸면 같은 날 자료로 다시 판정한다: 1분봉 최고는 120이고 오늘 1분봉은 150 → 000001 통과
+    assert.equal(store.amountBreak('000001', '20261228', { size: 1, days: 5 }).pass, true);
+    assert.equal(store.amountBreak('000001', '20261228', { size: 7, days: 5 }).pass, false, '목록에 없는 분봉 크기');
+});
+
+test('거래대금 돌파: 비교할 앞선 날의 값이 없으면 통과가 아니라 \'비교 자료 없음\', 오늘 기록이 없으면 \'기록 없음\'이다', () => {
+    const store = createWatchlistMinutes({ directory: tmp(), openDate: holiday });
+    store.setMaxima('20261224', '000001', [120, 130, 200, 250, 250]);
+    store.recordTicks('20261228', 600, [tick('000001', 2000, 1000), tick('000009', 2000, 1000)]);
+    store.recordTicks('20261228', 601, [tick('000001', 2010, 5000), tick('000009', 2010, 5000)]);
+    assert.equal(store.amountBreak('000009', '20261228', { size: 3, days: 5 }).reason, 'no-prior', '앞선 날 값이 없는 종목(막 편입한 종목 등)');
+    assert.equal(store.amountBreak('000009', '20261228', { size: 3, days: 5 }).pass, false);
+    assert.equal(store.amountBreak('000001', '20261228', { size: 3, days: 5 }).pass, true);
+    assert.equal(store.amountBreak('000008', '20261228', { size: 3, days: 5 }).reason, 'no-today');
+    assert.equal(store.amountBreak('000001', '20261229', { size: 3, days: 5 }).reason, 'no-today', '그날 기록이 없는 날');
+});
+
+test('거래대금 돌파: 기간(N거래일)은 휴장일 · 주말을 건너뛰고 세며, 20거래일까지만 쓴다', () => {
+    const store = createWatchlistMinutes({ directory: tmp(), openDate: holiday });
+    assert.deepEqual(store.priorOpenDays('20261228', 2), ['20261224', '20261223'], '12/25 휴장 · 12/26~27 주말');
+    assert.deepEqual(store.priorOpenDays('20261228', 240).length, 20, '비교는 최대 20거래일');
+    const open = createWatchlistMinutes({ directory: tmp() });
+    assert.deepEqual(open.priorOpenDays('20261228', 2), ['20261225', '20261224'], '달력을 모르면 주말만 쉰다');
+    // N=1이면 12/24만 비교한다. 12/23에 더 큰 값이 있어도 N=2 전까지는 보지 않는다.
+    store.setMaxima('20261224', '000001', [120, 120, 120, 120, 120]);
+    store.setMaxima('20261223', '000001', [2000, 2000, 2000, 2000, 2000]);
+    store.recordTicks('20261228', 600, [tick('000001', 2000, 1000)]);
+    store.recordTicks('20261228', 601, [tick('000001', 2010, 2500)]);                   // 오늘 1분 1500
+    assert.equal(store.amountBreak('000001', '20261228', { size: 1, days: 1 }).pass, true);
+    assert.equal(store.amountBreak('000001', '20261228', { size: 1, days: 2 }).pass, false, '2일이면 12/23의 2000을 넘어야 한다');
+    assert.equal(store.amountBreak('000001', '20261228', { size: 1, days: 2 }).covered, 2);
+    assert.equal(store.amountBreak('000001', '20261228', { size: 1, days: 3 }).covered, 2, '값이 없는 날은 건너뛰고 있는 날만 쓴다');
+});

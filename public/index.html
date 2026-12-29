@@ -32,7 +32,7 @@
     <script src="rank-table-fold.js?v=20261102_mid_arrow" defer></script>
     <script src="rank-table-sort.js?v=20261223_wl1" defer></script>
     <script src="stock-theme.js?v=20261223_wl1" defer></script>
-    <script src="watchlist-date.js?v=20261228_cal" defer></script>
+    <script src="watchlist-date.js?v=20261229_amt" defer></script>
     <script src="theme-manager.js?v=20261228_keep" defer></script>
     <script src="table-col-resize.js?v=20261223_wl1" defer></script>
     <script src="auth-session-status.js?v=20261024_v1" defer></script>
@@ -52,7 +52,7 @@
     <script src="us-links.js?v=20261018_v13" defer></script>
     <script src="memo-image-resize.js?v=20261117_copy" defer></script>
     <script src="economy-signals.js?v=20261129_economy15" defer></script>
-    <script src="app.js?v=20261227_wd1" defer></script>
+    <script src="app.js?v=20261229_amt" defer></script>
     <script src="tab-scroll-layout.js?v=20261018_v26" defer></script>
     <!-- Quill Editor -->
     <link href="https://cdn.quilljs.com/1.3.6/quill.snow.css" rel="stylesheet">
@@ -331,7 +331,17 @@
                                 <button type="button" id="watchlistRestoreHidden" class="interval-select" hidden title="숨긴 종목을 모두 다시 보입니다" style="cursor:pointer">숨김 0</button>
                                 <button type="button" id="watchlistCalendarBtn" style="cursor:pointer;border:0;background:none;padding:0 2px;font:inherit;font-size:17px;line-height:1" title="날짜를 골라 그날의 전고 돌파 표를 봅니다.">📅</button><input type="date" id="watchlistDate" class="interval-select" aria-label="전고 돌파 날짜" tabindex="-1" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"><button type="button" id="watchlistDateReset" class="interval-select" hidden style="cursor:pointer" title="오늘 표로 돌아갑니다">오늘</button>
                                 <button type="button" id="watchlistMultiChart" class="interval-select" style="cursor:pointer" title="이 표의 종목들을 멀티 트래킹과 같은 차트로 봅니다(독립창)">멀티 차트</button><span id="watchlistChartStatus" role="status"></span>
-                                <select id="watchlistHighDays" class="interval-select" aria-label="신고가 기준 기간" title="오늘 고가가 직전 N거래일 최고가를 넘은 종목만 보여 줍니다">
+                                <select id="watchlistCandle" class="interval-select" aria-label="분봉 크기" title="분봉 크기(멀티 차트와 같은 값, 늘 서로 맞춥니다). '거래대금 돌파'를 켜면 이 크기의 분봉 하나의 거래대금으로도 판정합니다.">
+                                    <option value="1">1분</option>
+                                    <option value="2">2분</option>
+                                    <option value="3" selected>3분</option>
+                                    <option value="5">5분</option>
+                                    <option value="10">10분</option>
+                                </select>
+                                <select id="watchlistHighDays" class="interval-select" aria-label="신고가 기준 기간" title="오늘 고가(또는 '거래대금 돌파'를 켠 때는 분봉 거래대금)가 직전 N거래일의 최고를 넘은 종목만 보여 줍니다">
+                                    <option value="2">2일</option>
+                                    <option value="3">3일</option>
+                                    <option value="4">4일</option>
                                     <option value="5">5일</option>
                                     <option value="10" selected>10일</option>
                                     <option value="20">20일</option>
@@ -339,6 +349,7 @@
                                     <option value="120">120일</option>
                                     <option value="240">240일</option>
                                 </select>
+                                <label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;white-space:nowrap;cursor:pointer" title="주가 신고가 대신 거래대금 신고를 찾습니다. 오늘 분봉 하나의 거래대금이 앞선 거래일들의 분봉 하나 최고 거래대금보다 크고 그 분봉이 양봉(종가 &gt; 시가)이면 통과합니다. 정배열은 보지 않습니다."><input type="checkbox" id="watchlistAmountBreak">거래대금 돌파</label>
                                 <select id="watchlistGroupSelect" class="interval-select" aria-label="관심종목 그룹">
                                     <option value="074" selected>074</option>
                                 </select>
@@ -352,7 +363,8 @@
                             <h4>조건</h4>
                             <dl class="supply-source-list">
                                 <dt>정배열</dt><dd>5일선 &gt; 10일선 &gt; 20일선(종가 평균, 현재가 포함). 일봉이 20개 미만인 종목은 뺍니다</dd>
-                                <dt>N일 신고가</dt><dd>오늘 고가가 직전 N거래일의 최고 고가를 넘은 종목(같으면 제외). N은 오른쪽 위 목록(5 · 10 · 20 · 60 · 120 · 240일)에서 고르며 기본 10일입니다. 상장한 지 N일이 안 된 종목은 있는 기간만 비교합니다</dd>
+                                <dt>N일 신고가</dt><dd>오늘 고가가 직전 N거래일의 최고 고가를 넘은 종목(같으면 제외). N은 오른쪽 위 목록(2 · 3 · 4 · 5 · 10 · 20 · 60 · 120 · 240일)에서 고르며 기본 10일입니다. 상장한 지 N일이 안 된 종목은 있는 기간만 비교합니다</dd>
+                                <dt>거래대금 돌파</dt><dd>체크하면 위 두 조건(정배열 · 신고가) 대신, 분봉(옆 목록 1 · 2 · 3 · 5 · 10분, 멀티 차트와 같은 값) 하나의 거래대금이 앞선 N거래일의 분봉 하나 최고 거래대금보다 크고 그 분봉이 양봉(종가 &gt; 시가)인 종목만 보여 줍니다. 앞선 날의 값은 장이 끝난 뒤(20:10~) 표에 보인 종목마다 키움 1분봉으로 20거래일치를 한 번에 채워 두는 최고 거래대금(분 거래량 × 종가)입니다. 처음 보인 종목은 그날 밤 수집이 끝난 다음 거래일부터 비교되고, 비교할 날이 하나도 없는 종목은 보이지 않습니다</dd>
                                 <dt>휴장일 · 장 시작 전</dt><dd>직전 거래일 봉을 오늘 봉으로 봅니다</dd>
                             </dl>
                             <h4>칸 · 순위</h4>

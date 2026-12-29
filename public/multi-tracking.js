@@ -988,7 +988,10 @@
         button.replaceChildren('📅', ...(chart.date ? [element('span', 'on', chart.date.slice(5).replace('-', '/'))] : []));
         button.title = chart.date ? chart.date + '의 전고 돌파 종목을 보는 중입니다. 눌러서 다른 날짜를 고릅니다.' : '날짜를 골라 그날의 전고 돌파 종목을 봅니다(전고 돌파 표와 같은 날짜)';
         $('chartDateReset').hidden = !chart.date;
-        $('chartSource').textContent = chart.date ? (chart.source === 'snapshot' ? '· 그날 저장된 표' : '· 저장된 일봉으로 다시 계산한 표(체결강도 · 프로그램 없음)') : '';
+        $('chartSource').textContent = (chart.date ? (chart.source === 'snapshot' ? '· 그날 저장된 표' : chart.amount ? '· 그날 분 기록으로 다시 계산한 표(체결강도 · 프로그램 없음)' : '· 저장된 일봉으로 다시 계산한 표(체결강도 · 프로그램 없음)') : '') + (chart.amount ? (chart.date ? ' ' : '') + '· 거래대금 돌파 ' + chart.candle + '분봉' : '');
+        // 분봉 크기(2026-12-29): 전고 돌파 표의 분봉 목록과 같은 값(서버가 설정 파일에 저장). 다른 쪽에서 바꾸면 여기서도 바뀐다.
+        const select = $('candle');
+        if (select && chart.candle && select.value !== chart.candle && [...select.options].some(option => option.value === chart.candle)) { select.value = chart.candle; localStorage.setItem(PREF + 'candle', chart.candle); hover = null; redraw(); }
     }
     async function setChartDate(value) {
         try { await request('/api/multi-tracking/chart-view', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: value }) }); void reload('view'); }
@@ -1091,7 +1094,11 @@
     const applyHeight = () => main.style.setProperty('--plot', $('height').value + 'px');
     for (const [id, apply] of [['cols', () => layout()], ['height', applyHeight], ['range', () => {}]])
         $(id).addEventListener('change', () => { remember(id, $(id).value); apply(); redraw(); });
-    if (CHART) $('candle').addEventListener('change', () => { remember('candle', $('candle').value); hover = null; redraw(); });
+    if (CHART) $('candle').addEventListener('change', () => {
+        remember('candle', $('candle').value); hover = null; redraw();
+        // 전고 돌파 표의 분봉 목록과 같은 값이라 서버에도 알린다(표가 '거래대금 돌파'일 때는 이 크기로 다시 판정한다)
+        request('/api/multi-tracking/chart-view', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ candle: $('candle').value }) }).then(() => reload('view')).catch(error => toast(error.message));
+    });
     $('filter').addEventListener('input', paint);
     $('strong').addEventListener('change', () => { strongChoice = $('strong').value; remember('strong', strongChoice); hover = null; scrollTo(0, 0); paint(); });
     $('trend').addEventListener('change', () => { remember('trend', $('trend').value); syncTrend(); hover = null; scrollTo(0, 0); paint(); });

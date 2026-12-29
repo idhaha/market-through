@@ -59,13 +59,14 @@ stocks.slice(0, 7).forEach((stock, i) => { // 마지막 종목은 자료 없음
 
 const session = req => /sid=admin/.test(req.headers.cookie || '') ? { email: 'admin@x' } : null;
 // 전고 돌파 표와 같은 상태를 흉내 낸다(서버의 breakoutChart와 같은 인터페이스)
-const state = { date: '', rev: 1, hidden: new Set(), manual: [], themes: {} };
+const state = { date: '', rev: 1, hidden: new Set(), manual: [], themes: {}, candle: '3', amount: false };
 const table = { '': ['100001', '100002', '100003', '100004'], '2026-12-07': ['100005', '100006'] };
 const nameOf = code => '시험종목' + (code - 100000);
 const themeOf = code => state.themes[code] ?? (code <= 100002 ? '반도체' : code <= 100004 ? '2차전지' : '');
 const calls = [];
 const breakout = {
-    view: () => ({ date: state.date, rev: state.rev, grp: '074', days: 10, etf: false }),
+    view: () => ({ date: state.date, rev: state.rev, grp: '074', days: 10, etf: false, amount: state.amount, candle: state.candle }),
+    setCandle: value => { calls.push(['candle', value]); if (value !== state.candle) { state.candle = value; state.rev++; } return breakout.view(); },
     setDate: date => { calls.push(['date', date]); if (date !== state.date) { state.date = date; state.rev++; } return breakout.view(); },
     list: async () => ({ stocks: [...table[state.date].filter(code => !state.hidden.has(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: themeOf(+code), manual: false })), ...state.manual.filter(code => !table[state.date].includes(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: '', manual: true }))],
         source: state.date ? 'snapshot' : 'live', message: '', hidden: state.hidden.size }),
@@ -253,6 +254,18 @@ const tracking = createMultiTracking({
         assert.match(registered, /프 .*외 .*기 /, '등록 종목은 외국인 · 기관도 보인다: ' + registered);
         assert.match(registered, /대금/, '등록 종목도 거래대금이 보인다: ' + registered);
         assert.notEqual(five, three, '분봉 크기를 바꾸면 거래대금 묶음이 달라진다: ' + three + ' / ' + five);
+        // 분봉 크기는 전고 돌파 표의 분봉 목록과 같은 값이다(2026-12-29): 여기서 바꾸면 서버에 알리고, 표 쪽에서 바꾸면 3초 안에 따라온다
+        assert.equal(state.candle, '5', '멀티 차트에서 고른 분봉 크기가 서버 상태에 들어간다');
+        assert.deepEqual(calls.filter(call => call[0] === 'candle').at(-1), ['candle', '5']);
+        breakout.setCandle('2');
+        await page.waitForFunction(() => document.getElementById('candle').value === '2' && localStorage.getItem('multi-tracking-candle') === '2', null, { timeout: 8000 });
+        const candleCalls = calls.filter(call => call[0] === 'candle').length;
+        await page.waitForTimeout(3500);
+        assert.equal(calls.filter(call => call[0] === 'candle').length, candleCalls, '표 쪽 값을 따라 바꾼 것을 다시 서버에 보내지 않는다(되돌이 없음)');
+        state.amount = true; state.rev++;
+        await page.waitForFunction(() => /거래대금 돌파 2분봉/.test(document.getElementById('chartSource').textContent), null, { timeout: 8000 });
+        state.amount = false; state.rev++;
+        await page.waitForFunction(() => !/거래대금 돌파/.test(document.getElementById('chartSource').textContent), null, { timeout: 8000 });
         // 5. 앱의 기본 창 크기(1250×800, 1400px 이하)에서도 입력칸 폭 · 머리말 · 창 크기가 글자를 칠 때 그대로다(2026-12-28 사용자 증상)
         {
             const narrowToken = (await (await fetch(base + '/api/multi-tracking/window', { method: 'POST', headers: { cookie: 'sid=admin', 'Content-Type': 'application/json' }, body: '{}' })).json()).token;

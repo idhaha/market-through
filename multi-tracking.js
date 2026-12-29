@@ -137,7 +137,7 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         const shown = view.date && !dates.includes(view.date) ? [...dates, view.date].sort() : dates;
         return { success: true, themeWords: themeList(), today, sessionDay, minute, trading, live: trading && minute >= OPEN && minute <= CLOSE + 1, revision: view.rev,
             stocks, rank: { turnoverAt: null, viewsAt: null, items: [] }, dates: shown, openDelays: openDelays([...shown, sessionDay, today]),
-            chart: { date: view.date, rev: view.rev, grp: view.grp, days: view.days, source: listed.source, message: listed.message, hidden: listed.hidden } };
+            chart: { date: view.date, rev: view.rev, grp: view.grp, days: view.days, candle: view.candle, amount: !!view.amount, source: listed.source, message: listed.message, hidden: listed.hidden } };
     }
     // ---- 한 종목의 하루: 파일만 읽는다
     const strengthRows = (code, day) => safe(() => strength.stored(code, day))
@@ -359,7 +359,7 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         // 멀티 차트 창(2026-12-27)
         app.get('/api/multi-tracking/chart-overview', route(async (req, res) => res.json(await chartOverview())));
         app.get('/api/multi-tracking/chart-view', route((req, res) => { if (!breakout) throw failure('멀티 차트를 쓸 수 없습니다.', 404); res.json({ success: true, ...breakout.view() }); }));
-        app.put('/api/multi-tracking/chart-view', route((req, res) => { if (!breakout) throw failure('멀티 차트를 쓸 수 없습니다.', 404); res.json({ success: true, ...breakout.setDate(req.body?.date) }); }));
+        app.put('/api/multi-tracking/chart-view', route((req, res) => { if (!breakout) throw failure('멀티 차트를 쓸 수 없습니다.', 404); res.json({ success: true, ...(req.body?.candle != null && breakout.setCandle ? breakout.setCandle(req.body.candle) : breakout.setDate(req.body?.date)) }); }));
         app.put('/api/multi-tracking/chart-theme', route((req, res) => { if (!breakout?.setTheme) throw failure('멀티 차트를 쓸 수 없습니다.', 404); res.json({ success: true, ...breakout.setTheme(String(req.body?.code || ''), String(req.body?.theme ?? '')) }); }));
         app.post('/api/multi-tracking/chart-hide', route((req, res) => { if (!breakout) throw failure('멀티 차트를 쓸 수 없습니다.', 404); res.json({ success: true, ...breakout.hide(String(req.body?.code || '')) }); }));
         app.post('/api/multi-tracking/chart-manual', route((req, res) => {

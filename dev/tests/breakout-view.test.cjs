@@ -9,12 +9,15 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf8');
 const from = source.indexOf('const breakoutState = {'), to = source.indexOf("app.get('/api/breakout-view'");
 assert.ok(from > 0 && to > from, 'server.js에서 breakoutChart 블록을 찾지 못했습니다');
+// 서버의 저장 키 함수를 그대로 쓴다(거래대금 돌파 모드는 분봉 크기가 키에 들어간다)
+const keyFrom = source.indexOf('const watchlistSnapshotKey =');
+const realKey = vm.runInNewContext(source.slice(keyFrom, source.indexOf('\n', keyFrom) + 1) + 'watchlistSnapshotKey');
 function make({ settings = {}, past = null } = {}) {
     const store = { settings: JSON.parse(JSON.stringify(settings)), themes: {} };
     const sandbox = { Date, JSON, Object, Array, Set, Math, Promise, Error, String,
         readSettingsFile: () => store.settings, writeJsonAtomically: (file, value) => { store.settings = JSON.parse(JSON.stringify(value)); }, SETTINGS_FILE: 'x',
         stockThemes: { all: () => store.themes, set: changes => { for (const [code, text] of Object.entries(changes)) { if (text) store.themes[code] = text; else delete store.themes[code]; } return Object.keys(changes); } }, // 종목 테마 저장소(stock-themes.js) 흉내
-        getAccessToken: async () => 't', process: { env: {} }, watchlistSnapshotKey: (g, d, e) => `${g}|${d}|${e ? 1 : 0}`,
+        getAccessToken: async () => 't', process: { env: {} }, watchlistSnapshotKey: realKey,
         watchlistPastResult: async args => { sandbox.pastArgs = args; return past || { items: [], source: 'recalculated' }; } };
     vm.createContext(sandbox);
     vm.runInContext(source.slice(from, to) + '\nthis.breakoutState = breakoutState; this.breakoutChart = breakoutChart;', sandbox);
@@ -86,4 +89,33 @@ test('멀티 차트의 테마 선택: 종목 테마 저장소를 바꾸고 rev�
     assert.equal((await themes())['000001'], '', '표를 받을 때 붙은 옛 테마가 아니라 지운 값이 바로 보인다');
     assert.throws(() => chart.setTheme('12', '반도체'), /종목코드/);
     assert.throws(() => chart.setTheme('000001', null), /테마가 필요/);
+});
+
+test('분봉 크기(2026-12-29): 설정 파일의 값을 읽고, 바꾸면 설정 파일에 저장되며 rev가 오르고, 같은 값이나 목록에 없는 값은 받지 않는다', () => {
+    const none = make({ settings: { multiTracking: { tab: 'rank' } } });
+    assert.equal(none.chart.view().candle, '3', '저장된 값이 없으면 3분');
+    const { chart, store } = make({ settings: { memoHtml: 'x', multiTracking: { candle: '5', tab: 'reg' } } });
+    assert.equal(chart.view().candle, '5', '멀티 차트가 저장해 둔 값을 읽는다');
+    const rev = chart.view().rev;
+    assert.equal(chart.setCandle('5').rev, rev, '같은 값이면 그대로');
+    const changed = chart.setCandle('1');
+    assert.equal(changed.candle, '1'); assert.equal(changed.rev, rev + 1);
+    assert.deepEqual(store.settings.multiTracking, { candle: '1', tab: 'reg' }, '다른 멀티 트래킹 설정은 그대로');
+    assert.equal(store.settings.memoHtml, 'x');
+    for (const bad of ['', '4', '30', 'abc']) assert.throws(() => chart.setCandle(bad), /분봉 크기/);
+    assert.equal(chart.view().candle, '1');
+});
+
+test('거래대금 돌파 표: 표 상태의 amount와 분봉 크기에 맞는 마지막 표를 읽고, 분봉을 바꾸면 그 크기로 다시 조회될 때까지 안내한다', async () => {
+    const { chart, state } = make({ settings: { multiTracking: { candle: '5' } } });
+    state.params = { grp: '074', days: 10, etf: false, amount: true };
+    state.live.set('074|10|0|a3', { at: 1, items: [item('000001', 'A', '')] });
+    state.live.set('074|10|0', { at: 1, items: [item('000009', 'Z', '')] });
+    assert.match((await chart.list()).message, /거래대금 돌파/, '5분봉 표가 아직 없으면 안내(3분봉 표나 평소 표를 보여 주지 않는다)');
+    assert.equal((await chart.list()).stocks.length, 0);
+    state.live.set('074|10|0|a5', { at: 2, items: [item('000002', 'B', '')] });
+    assert.deepEqual((await chart.list()).stocks.map(stock => stock.code), ['000002']);
+    state.params.amount = false;
+    assert.deepEqual((await chart.list()).stocks.map(stock => stock.code), ['000009'], '체크를 끄면 평소 표');
+    assert.equal(chart.view().amount, false);
 });

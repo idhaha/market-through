@@ -2,12 +2,17 @@
 //  - 달력: 날짜를 고르면 그날의 전고 돌파 표를 보여 준다(그날 저장본, 없으면 저장된 일봉으로 다시 계산). 오늘이면 평소 표.
 //  - 멀티 차트: 이 표의 종목들을 멀티 트래킹과 같은 차트로 보는 독립창(/multi-chart.html)을 연다. 날짜는 창과 서버를 거쳐 3초마다 서로 맞춘다.
 // 날짜 · 그룹 · 기간 상태는 서버 메모리(/api/breakout-view)가 하나로 들고 있고, 재시작하면 오늘로 돌아온다.
+// 분봉 크기(2026-12-29): 이 카드의 분봉 목록과 멀티 차트 창의 분봉은 같은 값이다. 서버가 설정 파일(multiTracking.candle)에 저장하고, 어느 쪽에서 바꾸든 3초 안에 서로 맞춘다.
+//  '거래대금 돌파'를 켠 때만 분봉 크기가 표 결과를 바꾸므로, 그때만 표를 다시 조회한다.
 (() => {
     'use strict';
     const $ = id => document.getElementById(id);
     const calendar = $('watchlistCalendarBtn'), input = $('watchlistDate'), reset = $('watchlistDateReset'), chart = $('watchlistMultiChart');
     if (!calendar || !input) return;
-    let date = '', rev = null;
+    const candleSelect = $('watchlistCandle'), amountBox = $('watchlistAmountBreak');
+    let date = '', rev = null, candle = '3';
+    const CANDLES = ['1', '2', '3', '5', '10'];
+    const applyCandle = value => { if (CANDLES.includes(String(value))) { candle = String(value); if (candleSelect) candleSelect.value = candle; } };
     const label = () => {
         calendar.textContent = date ? '📅 ' + date.slice(5).replace('-', '/') : '📅';
         calendar.setAttribute('aria-label', '달력');
@@ -35,25 +40,37 @@
         if (document.hidden) return;
         try {
             const view = await call('GET');
-            if (rev === null) { rev = view.rev; if (view.date !== date) { date = view.date; label(); } return; }
+            if (rev === null) { rev = view.rev; applyCandle(view.candle); if (view.date !== date) { date = view.date; label(); } return; }
             if (view.rev === rev) return;
             rev = view.rev;
+            const candleChanged = !!view.candle && view.candle !== candle;
+            if (candleChanged) applyCandle(view.candle);
             const dateChanged = view.date !== date;
             if (dateChanged) { date = view.date; label(); }
             const hidden = view.custom?.hidden;
             if (Array.isArray(hidden) && typeof watchlistCustom !== 'undefined' && JSON.stringify(hidden) !== JSON.stringify(watchlistCustom.hidden)
                 && typeof applyWatchlistCustom === 'function') applyWatchlistCustom({ ...watchlistCustom, hidden }, false);
-            if (dateChanged || Array.isArray(hidden)) refresh();
+            const candleOnly = candleChanged && !dateChanged && !amountBox?.checked; // 분봉만 바뀌고 거래대금 돌파가 꺼져 있으면 표 결과가 같다
+            if (!candleOnly && (dateChanged || candleChanged || Array.isArray(hidden))) refresh();
         } catch { /* 다음 주기에 다시 */ }
     }
     input.max = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
     calendar.addEventListener('click', () => { try { input.showPicker(); } catch { input.focus(); } });
     input.addEventListener('change', () => void choose(input.value));
+    candleSelect?.addEventListener('change', async () => {
+        const next = candleSelect.value, before = candle;
+        applyCandle(next);
+        try { const view = await call('PUT', { candle: next }); rev = view.rev; applyCandle(view.candle); }
+        catch (error) { applyCandle(before); window.alert?.(error.message); return; }
+        if (amountBox?.checked) refresh();
+    });
     reset.addEventListener('click', () => void choose(''));
-    window.WatchlistDate = { get: () => date, mark: result => {
+    window.WatchlistDate = { get: () => date, candle: () => candle, mark: result => {
         const status = $('watchlistScreenStatus');
         if (!status || !date || !result) return;
-        status.textContent += result.source === 'snapshot' ? ` · ${date} 저장본` : ` · ${date} 일봉 재계산`;
+        const byMinutes = !!result.meta?.amount && result.source !== 'snapshot'; // 거래대금 돌파는 일봉이 아니라 분 기록으로 다시 계산한다
+        status.textContent += result.source === 'snapshot' ? ` · ${date} 저장본` : byMinutes ? ` · ${date} 분 기록 재계산` : ` · ${date} 일봉 재계산`;
+        if (byMinutes) { status.title += ' 그날 저장된 표가 없어 그날의 분 기록(7일치)으로 다시 계산했습니다. 체결강도 · 프로그램 · 쏠림율 · 시가총액은 비어 있고, 순서는 돌파한 분봉의 시각 순서입니다. 종목은 지금의 관심그룹 구성입니다.'; return; }
         status.title += result.source === 'snapshot' ? ' 그날 마지막으로 조회한 표를 저장해 둔 것입니다.' : ' 그날 저장된 표가 없어 일봉으로 다시 계산했습니다. 체결강도 · 프로그램 · 쏠림율 · 시가총액은 저장된 값이 없어 비어 있고, 순서는 그날 거래대금 순서입니다. 종목은 지금의 관심그룹 구성입니다.';
     } };
     label(); void poll(); setInterval(poll, 3000);

@@ -189,3 +189,18 @@ test('야간 수집: 화면을 열지 않아도 종목과 업종 지수의 끝�
     assert.equal(calls.length, 2);
     assert.equal(await api.collectMinuteDay('005930', '20260930'), 'empty');
 });
+
+test('거래대금 돌파용 1분봉 읽기: 저장 파일이 있으면 키움을 부르지 않고, 없으면 받아서 돌려주되 저장하지 않는다', async t => {
+    const dir = tempDir(t), store = createKiwoomMinuteStore({ directory: dir }), calls = [];
+    const api = concentration(store, calls);
+    const fetched = await api.fetchMinuteRows('005930', '20261006');
+    assert.ok(fetched.length > 0 && fetched.every(row => String(row.cntr_tm).startsWith('20261006')), '그날 행만');
+    assert.equal(calls.filter(call => call.id === 'ka10080').length, 1); assert.deepEqual(files(dir), [], '표 종목의 1분봉 파일을 새로 만들지 않는다(정리 대상 밖)');
+    assert.equal(await api.collectMinuteDay('005930', '20261006'), 'saved');
+    const before = calls.length;
+    assert.deepEqual((await api.fetchMinuteRows('005930', '20261006')).length, fetched.length, '저장된 날은 같은 행');
+    assert.equal(calls.length, before, '저장 파일이 있으면 증권사를 부르지 않는다');
+    assert.deepEqual(await api.fetchMinuteRows('005930', '20260930'), [], '행이 없는 날은 빈 배열');
+    await assert.rejects(() => api.fetchMinuteRows('0059', '20261006'), /올바르지/);
+    await assert.rejects(() => api.fetchMinuteRows('005930', '2026-10-06'), /올바르지/);
+});
