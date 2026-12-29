@@ -10,10 +10,13 @@ const axios = require('axios');
 // KIWOOM_GATE_MAIN=2,4(2026-11-30): 기본 앱키 관문의 1초 한도(API별, 앱키 전체)를 낮춘다. 오라클과 같은 기본 앱키를 쓰는 로컬 시험에서
 // 오라클 호출(종목수급 · 시장수급 등)의 여유를 남기려는 것이다. 비우면 기본값(4, 12). 오라클에는 두지 않는다.
 const kiwoomGateMain = String(process.env.KIWOOM_GATE_MAIN || '').match(/^\s*(\d+)\s*,\s*(\d+)\s*$/);
-const kiwoomGates = require('./kiwoom-gate').createKiwoomGates({ log: message => fileLog(message),
+// 키움 한도 초과(429) 원인 진단(2026-12-30): 조회(ka…) 호출만 호출자 · 동시 건수를 기록한다. 주문(kt…)과 토큰 발급은 건드리지 않는다.
+const kiwoomLimitDiag = require('./kiwoom-limit-diag').createKiwoomLimitDiag({ log: message => fileLog(message) });
+const kiwoomGates = require('./kiwoom-gate').createKiwoomGates({ log: message => fileLog(message), diag: kiwoomLimitDiag,
     keyOptions: kiwoomGateMain ? { main: { perApi: Math.max(1, Number(kiwoomGateMain[1])), total: Math.max(1, Number(kiwoomGateMain[2])) } } : {} }).install(axios);
 // 키움이 기본 앱키 토큰을 거부하면(8005) 그 토큰을 버리고 다음 호출에서 한 번 새로 받는다(2026-11-22).
 kiwoomGates.onTokenRejected((key, token) => { if (key === 'main') rejectMainKiwoomToken(token); });
+kiwoomLimitDiag.install(axios);
 // TR별 전송 건수(2026-12-29): 최근 10분 동안 보낸 건수를 TR별로 남겨 ka90008 같은 호출량을 잰다(호출 이전 판단용, 동작에는 영향 없음).
 const kiwoomGateSentBefore = new Map();
 setInterval(() => {
@@ -171,6 +174,7 @@ function fileLog(message) {
 require('./supply-store').setReport(fileLog);
 
 const app = express();
+app.use(kiwoomLimitDiag.middleware);
 const PORT = process.env.PORT || 3001;
 const tradingSession = require('./trading-session').createTradingSession({
     directory:path.join(__dirname,'data','trading-session'),

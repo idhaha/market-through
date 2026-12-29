@@ -66,7 +66,7 @@ function createKiwoomGate({ key, perApi = 4, total = 12, cooldownMs = 1000, now 
 
 // 앱키별 관문 모음 + axios 가로채기.
 // keyOptions: 앱키별로 한도를 따로 줄 때(2026-11-30, 예: 로컬 시험에서 기본 앱키만 낮춤 { main: { perApi: 2, total: 4 } }).
-function createKiwoomGates({ options = {}, keyOptions = {}, log = () => {}, now = Date.now, retryDelayMs = 1000 } = {}) {
+function createKiwoomGates({ options = {}, keyOptions = {}, log = () => {}, now = Date.now, retryDelayMs = 1000, diag = null } = {}) {
     const gates = new Map(), tokens = new Map(), rejectedListeners = [];
     const gate = key => { if (!gates.has(key)) gates.set(key, createKiwoomGate({ key, now, ...options, ...(keyOptions[key] || {}) })); return gates.get(key); };
     gate('main');
@@ -89,13 +89,19 @@ function createKiwoomGates({ options = {}, keyOptions = {}, log = () => {}, now 
             const url = config.baseURL && !/^https?:/i.test(config.url || '') ? config.baseURL + config.url : config.url;
             if (!isKiwoom(url) || /\/oauth2\//i.test(url)) return config;
             const authorization = header(config.headers, 'authorization'), apiId = header(config.headers, 'api-id'), key = keyOf(authorization);
+            const askedAt = now();
             await gate(key).acquire(apiId);
             config.kiwoomGate = { key, api: apiId, token: authorization.replace(/^Bearer\s+/i, '').trim() };
+            // 진단 기록(2026-12-30): 조회(ka…)만, 실패해도 호출을 막지 않는다.
+            if (diag && /^ka/i.test(apiId)) { try { diag.sent({ key, api: apiId, info: config.kiwoomDiag, waitedMs: now() - askedAt, queued: gate(key).stats().queued }); } catch {} }
             return config;
         });
         const check = (config, status, data) => {
             const g = config?.kiwoomGate; if (!g) return;
-            if (gate(g.key).report(g.api, { status, code: limitCode(data) })) log(`[키움 관문] ${g.key} 앱키 ${g.api} 한도 초과(${status}${limitCode(data) ? ' ' + limitCode(data) : ''}) · 그 칸을 잠깐 쉼`);
+            if (gate(g.key).report(g.api, { status, code: limitCode(data) })) {
+                log(`[키움 관문] ${g.key} 앱키 ${g.api} 한도 초과(${status}${limitCode(data) ? ' ' + limitCode(data) : ''}) · 그 칸을 잠깐 쉼`);
+                if (diag && /^ka/i.test(g.api)) { try { diag.limited({ key: g.key, api: g.api, info: config.kiwoomDiag, status, data }); } catch {} }
+            }
             if (tokenRejected(data)) for (const listener of rejectedListeners) { try { listener(g.key, g.token); } catch {} }
         };
         // 502(키움 앞단 Bad Gateway)는 조회만 잠시 뒤 한 번 더 보낸다(2026-12-08 사용자 결정). 주문(kt10000대) · 토큰 발급은 접수됐을 수 있어 다시 보내지 않는다.
