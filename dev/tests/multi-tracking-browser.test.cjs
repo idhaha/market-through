@@ -122,6 +122,11 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         const colors = await page.locator('.group').evaluateAll(list => list.map(el => getComputedStyle(el).borderTopColor));
         assert.equal(new Set(colors).size, 4, '테마마다 다른 테두리 색');
         assert.equal(await page.locator('.group').first().evaluate(el => getComputedStyle(el).borderTopWidth), '5px', '테마 테두리 두께');
+        // 예전에 저장된 색이 겹쳐 있어도(2차전지와 신재생처럼) 한 화면에 같이 보이는 테마는 서로 다른 색으로 옮겨 준다(2026-12-29)
+        await page.evaluate(() => { const key = Object.keys(localStorage).find(name => name.endsWith('theme-colors')); localStorage.setItem(key, JSON.stringify({ '반도체': 1, '2차전지': 1, '조선': 1 })); });
+        await page.fill('#filter', '시험'); await page.fill('#filter', ''); await page.waitForTimeout(200);
+        const sameColors = await page.locator('.group').evaluateAll(list => list.map(el => getComputedStyle(el).borderTopColor));
+        assert.equal(new Set(sameColors).size, sameColors.length, '겹쳐 저장된 테마 색도 서로 다르게 옮긴다: ' + sameColors.join(' '));
         const reloadAll = () => page.evaluate(() => window.refreshNativeMultiTrackingCredentials('x')); // 앱에서 버튼을 다시 누른 것과 같은 전체 다시 읽기
         const dataCalls = () => requests.filter(r => r.path === '/multi-tracking/data');
         assert.deepEqual(dataCalls().map(r => r.query.codes.split(',').length), [20, 5], '20종목씩');

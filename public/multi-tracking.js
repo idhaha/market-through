@@ -2,7 +2,8 @@
     'use strict';
     // 멀티 트래킹 창(2026-12-08, docs/MULTI_TRACKING_POLICY.md). 서버는 저장 파일만 읽어 답하며 이 화면은 증권사를 부르는 API를 쓰지 않는다.
     const OPEN = 480, CLOSE = 1200, SPAN = CLOSE - OPEN, AXIS = 36, BATCH = 20, FULL_EVERY = 10 * 60000;
-    const PALETTE = ['#7c3aed', '#0891b2', '#d97706', '#15803d', '#db2777', '#4f46e5', '#a16207', '#0f766e', '#9f1239', '#475569'];
+    // 테마 테두리 색(2026-12-29): 10색에서 16색으로 늘리고, 앞쪽 색끼리 서로 멀리 떨어지게(색상 차이가 큰 순서) 늘어놓았다.
+    const PALETTE = ['#dc2626', '#2563eb', '#16a34a', '#ca8a04', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#4f46e5', '#ea580c', '#0d9488', '#a21caf', '#0284c7', '#e11d48', '#475569', '#92400e'];
     const $ = id => document.getElementById(id);
     // 멀티 차트 모드(2026-12-27, multi-chart.html): 같은 화면을 전고 돌파 표의 종목으로 보여 준다. 순위 · 추세 · 테마 이동은 없다.
     const CHART = document.body.dataset.mode === 'chart';
@@ -137,16 +138,32 @@
     }
     const qty = v => v == null ? '—' : Math.abs(v) >= 1000 ? Math.trunc(v / 1000).toLocaleString('ko-KR') + '천' : String(v);
 
+    function readColors() { try { return JSON.parse(localStorage.getItem('multi-tracking-theme-colors')) || {}; } catch { return {}; } }
     function colorOf(theme) {
         if (!theme) return '#94a3b8';
-        let colors = {};
-        try { colors = JSON.parse(localStorage.getItem('multi-tracking-theme-colors')) || {}; } catch {}
+        const colors = readColors();
         if (colors[theme] == null) {
             const used = PALETTE.map((_, i) => Object.values(colors).filter(value => value === i).length);
             colors[theme] = used.indexOf(Math.min(...used));
             remember('theme-colors', JSON.stringify(colors));
         }
         return PALETTE[colors[theme] % PALETTE.length];
+    }
+    // 지금 화면에 같이 보이는 테마끼리 색이 겹치면(예전 10색 때 저장된 값 · 먼저 정해진 값) 뒤쪽 테마를 안 쓰는 색으로 옮긴다. 색이 모자라면 그대로 둔다.
+    function separateColors(themes) {
+        const colors = readColors(), seen = new Map();
+        let changed = false;
+        for (const theme of themes) {
+            if (!theme) continue;
+            if (colors[theme] == null) continue; // 아직 색이 없는 테마는 colorOf가 안 쓰인 색부터 준다
+            const index = colors[theme] % PALETTE.length;
+            if (!seen.has(index)) { seen.set(index, theme); continue; }
+            const taken = new Set([...seen.keys(), ...themes.filter(name => name && colors[name] != null).map(name => colors[name] % PALETTE.length)]);
+            const free = PALETTE.findIndex((_, i) => !taken.has(i));
+            if (free < 0) continue;
+            colors[theme] = free; seen.set(free, theme); changed = true;
+        }
+        if (changed) remember('theme-colors', JSON.stringify(colors));
     }
 
     // ---- 지금 탭의 종목
@@ -908,7 +925,9 @@
         }
         else {
             const box = element('div', 'groups');
-            for (const { theme, list } of groupsOf(stocks)) {
+            const groups = groupsOf(stocks);
+            separateColors(groups.map(item => item.theme));
+            for (const { theme, list } of groups) {
                 const group = element('section', 'group'), title = element('h2'), grid = element('div', 'grid');
                 group.dataset.count = list.length; group.style.setProperty('--c', colorOf(theme));
                 title.append(element('span', '', theme || '테마 없음'), element('span', 'note', list.length + '종목'));
