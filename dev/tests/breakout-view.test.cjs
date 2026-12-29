@@ -20,8 +20,8 @@ function make({ settings = {}, past = null } = {}) {
         getAccessToken: async () => 't', process: { env: {} }, watchlistSnapshotKey: realKey,
         watchlistPastResult: async args => { sandbox.pastArgs = args; return past || { items: [], source: 'recalculated' }; } };
     vm.createContext(sandbox);
-    vm.runInContext(source.slice(from, to) + '\nthis.breakoutState = breakoutState; this.breakoutChart = breakoutChart;', sandbox);
-    return { chart: sandbox.breakoutChart, state: sandbox.breakoutState, store, sandbox };
+    vm.runInContext(source.slice(from, to) + '\nthis.breakoutState = breakoutState; this.breakoutChart = breakoutChart; this.breakoutParamsChanged = breakoutParamsChanged;', sandbox);
+    return { chart: sandbox.breakoutChart, state: sandbox.breakoutState, changed: sandbox.breakoutParamsChanged, store, sandbox };
 }
 const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
 const yesterday = new Date(Date.now() + 9 * 3600000 - 86400000 * 3).toISOString().slice(0, 10);
@@ -118,4 +118,16 @@ test('거래대금 돌파 표: 표 상태의 amount와 분봉 크기에 맞는 �
     state.params.amount = false;
     assert.deepEqual((await chart.list()).stocks.map(stock => stock.code), ['000009'], '체크를 끄면 평소 표');
     assert.equal(chart.view().amount, false);
+});
+
+test('표의 기간 · 그룹 · ETF · 거래대금 돌파가 바뀐 조회만 변화로 알린다(멀티 차트가 알아채게, 2026-12-29)', () => {
+    const { state, changed } = make();
+    const same = { ...state.params };
+    assert.equal(changed({ ...same }), false, '같은 설정은 변화가 아니다');
+    assert.equal(changed({ ...same, days: 5 }), true, '기간이 바뀌면 변화');
+    assert.equal(state.params.days, 5, '새 설정을 기억한다');
+    assert.equal(changed({ ...same, days: 5 }), false, '같은 설정을 다시 조회해도 변화가 아니다');
+    assert.equal(changed({ ...same, days: 5, grp: '075' }), true, '그룹이 바뀌면 변화');
+    assert.equal(changed({ ...same, days: 5, grp: '075', etf: true }), true, 'ETF 포함이 바뀌면 변화');
+    assert.equal(changed({ ...same, days: 5, grp: '075', etf: true, amount: true }), true, '거래대금 돌파가 바뀌면 변화');
 });

@@ -135,14 +135,15 @@ function buildHandler({ nowText, openDate, closes, minutes = null, candle = '3' 
     const dailyHttp = { post: async (url, body) => { const code = body.stk_cd.slice(0, 6); calls.ka10081.push(code); return { data: { return_code: 0, stk_dt_pole_chart_qry: dailyRows(closes[code]) }, headers: {} }; } };
     const watchlistScreen = createWatchlistScreen({ http: dailyHttp, now: () => fixed, gapMs: 0 });
     const programCalls = [], ticks = [], touched = [], hidden = [], marketCache = {}, snapshots = [], pastCalls = [], breakoutState = { date: '', rev: 0, candle, params: {}, live: new Map(), members: new Map(), manual: [], manualDay: '' };
-    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'programNetBuy', 'stockThemes', 'tradingSession', 'watchlistScreen', 'watchlistBreakoutSeen', 'Date', 'breakoutState', 'watchlistPastDay', 'watchlistPastResult', 'watchlistSnapshots', 'watchlistSnapshotKey', 'watchlistMinutes', 'readSettingsFile', 'tradeState',
+    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'programNetBuy', 'stockThemes', 'tradingSession', 'watchlistScreen', 'watchlistBreakoutSeen', 'Date', 'breakoutState', 'watchlistPastDay', 'watchlistPastResult', 'watchlistSnapshots', 'watchlistSnapshotKey', 'watchlistMinutes', 'readSettingsFile', 'tradeState', 'breakoutParamsChanged',
         code + '\nreturn watchlistRankHandler;')({ env: { KIWOOM_APPKEY: 'k', KIWOOM_SECRETKEY: 's' } }, async () => 't', axios, () => {}, marketCache, () => 'K',
         async items => ({ items: items.map(item => ({ ...item, concentration_rate: 7 })) }), () => {}, rankEtf, quiet,
         { read: async (codes, token, suffix) => { programCalls.push({ codes, suffix }); return new Map(codes.map(code => [code, 4321])); } },
         { attach: items => items.map(item => ({ ...item, theme: '반도체' })) }, { openDate }, watchlistScreen, new Map(), FixedDate,
         breakoutState, value => (/^\d{8}$/.test(String(value || '').replaceAll('-', '')) && String(value).replaceAll('-', '') < '20261201' ? String(value).replaceAll('-', '') : ''), async args => { pastCalls.push(args); return { success: true, items: [] }; },
         { save: (day, key, payload) => { snapshots.push({ day, key, payload }); return true; } }, snapshotKey,
-        minutes || { recordTicks: (day, minute, items) => { ticks.push({ day, minute, items }); return items.length; }, touchMembers: (day, codes) => { touched.push({ day, codes }); } }, () => ({ watchlistCustom: { hidden } }), require('../../quote-trade').tradeState);
+        minutes || { recordTicks: (day, minute, items) => { ticks.push({ day, minute, items }); return items.length; }, touchMembers: (day, codes) => { touched.push({ day, codes }); } }, () => ({ watchlistCustom: { hidden } }), require('../../quote-trade').tradeState,
+        new Function('breakoutState', source.slice(source.indexOf('function breakoutParamsChanged'), source.indexOf('const breakoutChart = (() => {')) + 'return breakoutParamsChanged;')(breakoutState));
     const run = async (query = {}) => { let out, status = 200; await handler({ query: { grp_id: '074', etf: '0', ...query } }, { status(code) { status = code; return this; }, json: value => { out = value; } }); assert.equal(status, 200, JSON.stringify(out)); return out; };
     return { run, calls, programCalls, lives, snapshots, pastCalls, breakoutState, ticks, hidden, touched };
 }
@@ -381,4 +382,20 @@ test('기간 목록: 2 · 3 · 4일이 더해졌고 그 밖의 값은 기본 10�
     assert.equal(evaluate({ bars, live: { close: 126, high: 126, vol: 1 }, days: 2, liveSession: true }).newHigh, true);
     assert.equal(evaluate({ bars: [...trend(100, 1, 24), bar(110, 200)], live: { close: 126, high: 130, vol: 1 }, days: 2, liveSession: true }).newHigh, false, '2일 안의 높은 고가(200)를 넘지 못하면 탈락');
     assert.equal(evaluate({ bars: [...trend(100, 1, 22), bar(110, 200), bar(124), bar(125)], live: { close: 126, high: 130, vol: 1 }, days: 2, liveSession: true }).newHigh, true, '3일 전의 고가는 2일 기준에서는 보지 않는다');
+});
+
+test('핸들러: 표의 기간(일수)을 바꾸면 새 목록이 준비된 뒤 멀티 차트가 알아채도록 rev가 오르고, 같은 설정을 다시 조회하면 오르지 않는다(2026-12-29)', async () => {
+    const closes = closesFor();
+    const { run, breakoutState } = buildHandler({ nowText: '2026-12-29T10:00:00+09:00', openDate: () => true, closes });
+    await run({ high_days: '5' });
+    const afterFirst = breakoutState.rev;
+    await run({ high_days: '5' });
+    assert.equal(breakoutState.rev, afterFirst, '같은 설정을 다시 조회해도 멀티 차트를 다시 읽게 하지 않는다');
+    await run({ high_days: '3' });
+    assert.equal(breakoutState.rev, afterFirst + 1, '기간을 바꾸면 멀티 차트가 다시 읽는다');
+    assert.ok(breakoutState.live.has('074|3|0'), '올라간 rev에 맞는 새 목록이 이미 준비돼 있다');
+    assert.equal(breakoutState.paramsPending, false);
+    await run({ high_days: '3', date: '2026-11-20' }); // 과거 날짜는 목록을 바로 계산하니 바로 올린다
+    await run({ high_days: '2', date: '2026-11-20' });
+    assert.equal(breakoutState.rev, afterFirst + 2, '과거 날짜에서 기간을 바꾸면 바로 오른다');
 });

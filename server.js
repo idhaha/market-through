@@ -1484,6 +1484,13 @@ const breakoutChart = (() => {
         return breakoutState.candle;
     }
     function setCandle(value) {
+// 표가 그룹 · 기간(일수) · ETF · 거래대금 돌파를 바꿔 조회하면 멀티 차트 창이 그 변화를 알아채도록 rev를 올린다(2026-12-29).
+// 과거 날짜는 목록을 바로 계산하니 바로 올리고, 오늘 표는 새 설정의 결과가 저장된 뒤에 올린다(그 전에는 "다시 조회하는 중" 안내만 보이므로).
+function breakoutParamsChanged(next) {
+    const old = breakoutState.params, changed = old.grp !== next.grp || old.days !== next.days || old.etf !== next.etf || old.amount !== next.amount;
+    breakoutState.params = next;
+    return changed;
+}
         const text = String(value || '');
         if (!CANDLES.includes(text)) throw Object.assign(new Error('분봉 크기가 올바르지 않습니다.'), { status: 400 });
         if (text !== candle()) {
@@ -1660,7 +1667,7 @@ async function watchlistRankHandler(req, res) {
         // 과거 날짜는 이미 받아 둔 그룹 구성이 있으면 키움 관심종목 조회(ka01301)를 다시 하지 않는다(표를 다시 읽을 때마다 호출이 늘지 않게, 2026-12-27).
         const earlyPast = watchlistPastDay(req.query.date);
         if (earlyPast && breakoutState.members.has(grpId)) {
-            breakoutState.params = { grp: grpId, days: highDays, etf: includeEtf, amount: amountMode };
+            if (breakoutParamsChanged({ grp: grpId, days: highDays, etf: includeEtf, amount: amountMode })) breakoutState.rev++;
             return res.json(await watchlistPastResult({ rawItems: breakoutState.members.get(grpId), grpId, highDays, includeEtf, day: earlyPast, accessToken, amount: amountMode, candle: candleSize }));
         }
 
@@ -1731,7 +1738,8 @@ async function watchlistRankHandler(req, res) {
         }
 
         // 과거 날짜(2026-12-27): 오늘이 아닌 날을 고르면 그날의 표를 저장본 또는 저장된 일봉 계산으로 돌려준다(시세 조회 없음).
-        breakoutState.members.set(grpId, rawItems); breakoutState.params = { grp: grpId, days: highDays, etf: includeEtf, amount: amountMode }; // 멀티 차트 창이 같은 그룹 · 기간 · 종목을 보게(2026-12-27)
+        breakoutState.members.set(grpId, rawItems); // 멀티 차트 창이 같은 그룹 · 기간 · 종목을 보게(2026-12-27)
+        const paramsChanged = breakoutParamsChanged({ grp: grpId, days: highDays, etf: includeEtf, amount: amountMode });
         const pastDay = watchlistPastDay(req.query.date);
         if (pastDay) return res.json(await watchlistPastResult({ rawItems, grpId, highDays, includeEtf, day: pastDay, accessToken, amount: amountMode, candle: candleSize }));
 
@@ -1749,6 +1757,8 @@ async function watchlistRankHandler(req, res) {
         for (let from = 0; from < batchCodes.length; from += 100) {
             try {
                 const part = batchCodes.slice(from, from + 100);
+        if (paramsChanged && pastDay) breakoutState.rev++;
+        else if (paramsChanged) breakoutState.paramsPending = true;
                 const batchCdString = part.map(c => `${c}_AL`).join('|');
                 fileLog(`Step 3-A: ka10095 관심종목 일괄 조회 시도 (${part.length}개 종목)...`);
                 const batchResponse = await axios.post(
@@ -2023,6 +2033,7 @@ app.get('/api/watchlist_rank', watchlistRankHandler);
 // 거래대금 돌파용 앞선 날 최고값을 지금 한 번에 채운다(2026-12-29 배포한 날 한 번 · 이 서버 자신에서만). 평소에는 밤 수집이 알아서 채운다.
 let amountMaxCollectorRef = null;
 app.post('/api/watchlist_amount_max_backfill', (req, res) => {
+        if (breakoutState.paramsPending) { breakoutState.paramsPending = false; breakoutState.rev++; } // 표 설정이 바뀐 새 목록이 준비됐으니 멀티 차트가 다시 읽게 한다
     if (!isServerLocalRequest(req)) return res.status(403).json({ success: false, error: '이 서버 안에서만 쓸 수 있습니다' });
     if (!amountMaxCollectorRef) return res.status(503).json({ success: false, error: '수집기가 아직 시작되지 않았습니다' });
     amountMaxCollectorRef.tick({ force: true }).then(count => fileLog(`[거래대금 최고값 수집] 지금 한 번 채우기 끝: ${JSON.stringify(count)}`)).catch(error => fileLog('[거래대금 최고값 수집] 지금 한 번 채우기 실패: ' + error.message));
