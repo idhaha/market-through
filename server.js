@@ -58,6 +58,8 @@ const { createSupplyService } = require('./supply-service');
 
 // 전역 시장구분 캐시 (종목코드: 'K'/'Q') - 429 에러 방지용
 const marketCache = {};
+// ka10100 호출 진단(2026-12-29): 장중 내내 10분에 130~250건 나가는 이유를 찾으려고 호출한 곳 · 코드 · 캐시 상태를 10분마다 한 줄로 남긴다. 동작은 바꾸지 않는다.
+require('./ka10100-diag').createKa10100Diag({ lookup: code => marketCache[code], log: message => fileLog(message) }).install(axios);
 const rankEtf = require('./rank-etf');
 
 function resolveKiwoomMarketType(basicInfo, fallback = 'Q') {
