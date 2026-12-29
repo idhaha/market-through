@@ -1468,6 +1468,13 @@ app.get('/api/watchlist_groups', async (req, res) => {
 // candle(분봉 크기 '1' · '2' · '3' · '5' · '10'): 멀티 차트 창의 분봉과 전고 돌파 표의 분봉 드롭다운이 같은 값을 쓴다(2026-12-29). 값은 설정 파일 multiTracking.candle에 저장된다.
 // params.amount: '거래대금 돌파' 체크 상태(표 조회가 알려 준다).
 const breakoutState = { date: '', rev: 0, candle: '', params: { grp: '074', days: 10, etf: false, amount: false }, live: new Map(), members: new Map(), manual: [], manualDay: '' };
+// 표가 그룹 · 기간(일수) · ETF · 거래대금 돌파를 바꿔 조회하면 멀티 차트 창이 그 변화를 알아채도록 rev를 올린다(2026-12-29).
+// 과거 날짜는 목록을 바로 계산하니 바로 올리고, 오늘 표는 새 설정의 결과가 저장된 뒤에 올린다(그 전에는 "다시 조회하는 중" 안내만 보이므로).
+function breakoutParamsChanged(next) {
+    const old = breakoutState.params, changed = old.grp !== next.grp || old.days !== next.days || old.etf !== next.etf || old.amount !== next.amount;
+    breakoutState.params = next;
+    return changed;
+}
 const breakoutChart = (() => {
     const today = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
     const bump = () => { breakoutState.rev++; };
@@ -1484,13 +1491,6 @@ const breakoutChart = (() => {
         return breakoutState.candle;
     }
     function setCandle(value) {
-// 표가 그룹 · 기간(일수) · ETF · 거래대금 돌파를 바꿔 조회하면 멀티 차트 창이 그 변화를 알아채도록 rev를 올린다(2026-12-29).
-// 과거 날짜는 목록을 바로 계산하니 바로 올리고, 오늘 표는 새 설정의 결과가 저장된 뒤에 올린다(그 전에는 "다시 조회하는 중" 안내만 보이므로).
-function breakoutParamsChanged(next) {
-    const old = breakoutState.params, changed = old.grp !== next.grp || old.days !== next.days || old.etf !== next.etf || old.amount !== next.amount;
-    breakoutState.params = next;
-    return changed;
-}
         const text = String(value || '');
         if (!CANDLES.includes(text)) throw Object.assign(new Error('분봉 크기가 올바르지 않습니다.'), { status: 400 });
         if (text !== candle()) {
