@@ -2,10 +2,8 @@
     'use strict';
     // 멀티 트래킹 창(2026-12-08, docs/MULTI_TRACKING_POLICY.md). 서버는 저장 파일만 읽어 답하며 이 화면은 증권사를 부르는 API를 쓰지 않는다.
     const OPEN = 480, CLOSE = 1200, SPAN = CLOSE - OPEN, AXIS = 36, BATCH = 20, FULL_EVERY = 10 * 60000;
-    // 테마 테두리 색(2026-12-29): 색상(hue)이 고르게 떨어진 11색 + 회색. 화면에서 이웃한 테마끼리는 색상이 60도 이상 떨어지게 고른다(separateColors).
-    const PALETTE = ['#dc2626', '#2563eb', '#16a34a', '#ca8a04', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#0d9488', '#a21caf', '#475569'];
-    const HUES = [0, 221, 142, 45, 263, 190, 330, 84, 25, 173, 295, null]; // PALETTE와 같은 순서, 회색은 색상 없음
-    const hueGap = (x, y) => x == null || y == null ? (x === y ? 0 : 90) : Math.min(Math.abs(x - y), 360 - Math.abs(x - y));
+    // 테마 테두리 색의 팔레트와 고르는 규칙은 theme-palette.js(순위 표의 테마 칸과 같은 색을 쓰려고 공용으로 뺐다, 2026-12-29).
+    const PALETTE = window.ThemePalette.PALETTE;
     const $ = id => document.getElementById(id);
     // 멀티 차트 모드(2026-12-27, multi-chart.html): 같은 화면을 전고 돌파 표의 종목으로 보여 준다. 순위 · 추세 · 테마 이동은 없다.
     const CHART = document.body.dataset.mode === 'chart';
@@ -142,33 +140,15 @@
 
     function readColors() { try { return JSON.parse(localStorage.getItem('multi-tracking-theme-colors')) || {}; } catch { return {}; } }
     function colorOf(theme) {
-        if (!theme) return '#94a3b8';
+        if (!theme) return window.ThemePalette.NONE;
         const colors = readColors();
-        if (colors[theme] == null) {
-            const used = PALETTE.map((_, i) => Object.values(colors).filter(value => value === i).length);
-            colors[theme] = used.indexOf(Math.min(...used));
-            remember('theme-colors', JSON.stringify(colors));
-        }
+        if (colors[theme] == null) { colors[theme] = window.ThemePalette.assign(colors, theme); remember('theme-colors', JSON.stringify(colors)); }
         return PALETTE[colors[theme] % PALETTE.length];
     }
-    // 화면에 같이 보이는 테마들의 색(2026-12-29): 저장된 색을 우선하되, 앞 테마와 색상이 60도 미만으로 비슷하거나 이미 쓴 색이면 안 쓴 색 중 앞 · 뒤 테마와 가장 멀리 떨어진 색으로 옮긴다.
+    // 화면에 같이 보이는 테마들의 색(2026-12-29): 겹치거나 이웃끼리 비슷하면 옮긴다(규칙은 theme-palette.js).
     function separateColors(themes) {
-        const colors = readColors(), order = themes.filter(Boolean), chosen = new Map();
-        let changed = false, previous = null;
-        const keep = theme => colors[theme] == null ? null : colors[theme] % PALETTE.length;
-        order.forEach((theme, position) => {
-            let index = keep(theme);
-            const used = new Set(chosen.values()), after = position + 1 < order.length ? keep(order[position + 1]) : null;
-            const bad = index == null || used.has(index) || (previous != null && hueGap(HUES[index], HUES[previous]) < 60);
-            if (bad) {
-                const score = i => Math.min(previous == null ? 180 : hueGap(HUES[i], HUES[previous]), after == null ? 180 : hueGap(HUES[i], HUES[after]) * 1.01);
-                const pool = PALETTE.map((_, i) => i).filter(i => !used.has(i));
-                const best = (pool.length ? pool : PALETTE.map((_, i) => i)).sort((x, y) => score(y) - score(x) || x - y)[0];
-                if (best !== index) { index = best; colors[theme] = best; changed = true; }
-            }
-            chosen.set(theme, index); previous = index;
-        });
-        if (changed) remember('theme-colors', JSON.stringify(colors));
+        const result = window.ThemePalette.separate(readColors(), themes);
+        if (result.changed) remember('theme-colors', JSON.stringify(result.colors));
     }
 
     // ---- 지금 탭의 종목

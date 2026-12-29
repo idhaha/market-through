@@ -3561,6 +3561,29 @@ app.put('/api/stock-themes', (req, res) => {
         res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '테마를 저장하지 못했습니다.' });
     }
 });
+// 테마 색(2026-12-29): 순위 표의 테마 칸 배경이 멀티 트래킹 · 멀티 차트의 테마 테두리와 같은 색을 쓰게, 같은 저장값(설정 파일 multiTracking['theme-colors'], { 테마: 색 번호 })을 읽고 새 테마만 더한다.
+// 이미 있는 테마의 색은 바꾸지 않는다(색 바꿈은 멀티 트래킹 창이 이웃 색을 맞추며 한다).
+const themeColorsRead = () => { try { const value = JSON.parse(readSettingsFile()?.multiTracking?.['theme-colors'] || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; } catch { return {}; } };
+app.get('/api/theme-colors', (req, res) => {
+    res.set('Cache-Control', 'no-store').json({ success: true, colors: themeColorsRead() });
+});
+app.put('/api/theme-colors', (req, res) => {
+    const input = req.body?.colors;
+    const entries = input && typeof input === 'object' && !Array.isArray(input) ? Object.entries(input) : [];
+    if (!entries.length || entries.length > 200 || entries.some(([theme, index]) => !theme || theme.length > 40 || !Number.isInteger(index) || index < 0 || index > 11))
+        return res.status(400).json({ success: false, error: '테마 색 값이 올바르지 않습니다.' });
+    try {
+        const settings = readSettingsFile();
+        if (!settings || !Object.keys(settings).length) return res.status(409).json({ success: false, error: '설정 파일이 아직 없어 저장하지 못했습니다.' });
+        const colors = themeColorsRead();
+        let added = 0;
+        for (const [theme, index] of entries) if (colors[theme] == null && Object.keys(colors).length < 500) { colors[theme] = index; added++; }
+        if (added) writeJsonAtomically(SETTINGS_FILE, { ...settings, multiTracking: { ...(settings.multiTracking || {}), 'theme-colors': JSON.stringify(colors) } });
+        res.set('Cache-Control', 'no-store').json({ success: true, colors });
+    } catch (error) {
+        res.status(500).json({ success: false, error: '테마 색을 저장하지 못했습니다.' });
+    }
+});
 
 app.get('/api/settings', (req, res) => {
     console.log("📥 GET /api/settings 요청됨");

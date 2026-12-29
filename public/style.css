@@ -778,6 +778,8 @@ input:checked+.slider:before {
 /* 테마 칸(2026-12-22): 대표 테마만 말줄임으로 보이고, 누르면 고르는 창이 열린다. */
 .theme-cell { cursor: pointer; white-space: nowrap; text-align: center; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary, inherit); }
 .theme-cell:hover { text-decoration: underline; }
+/* 테마 칸 배경(2026-12-29): 멀티 트래킹 · 멀티 차트의 테마 테두리와 같은 색(theme-colors.js가 --tc를 넣는다) */
+.theme-cell.themed { background: var(--tc); color: #fff; font-weight: 600; text-shadow: 0 0 1px rgba(0,0,0,.25); }
 .theme-cell.theme-empty { color: var(--text-muted); opacity: .55; text-align: center; }
 .theme-popover { position: fixed; z-index: 10050; min-width: 170px; max-width: 280px; padding: 8px; border: 1px solid var(--border-color, #cbd5e1); border-radius: 8px;
     background: var(--panel-bg, var(--bg-card, #fff)); color: var(--text-primary, #0f172a); box-shadow: 0 8px 24px rgba(0,0,0,.25); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }

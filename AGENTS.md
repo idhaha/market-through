@@ -53,6 +53,7 @@
   - 키움 ka10095 값을 "오늘 값"으로 쓸 때(거래량 0 · 어제 날짜 거르기): `quote-trade.js`의 `tradeState`.
   - 종목명·코드 자동완성 상자(한글 조합 처리 포함): `public/stock-suggest.js`의 `StockSuggest`. `<datalist>`는 쓰지 않는다.
   - 쉼표로 여러 테마를 쓰는 입력칸(맨 앞 대표 굵게): `public/theme-input.js`의 `ThemeInput`.
+  - 테마 색(멀티 차트 테두리 · 순위 표 테마 칸 배경): `public/theme-palette.js`의 `ThemePalette` + `public/theme-colors.js` + `/api/theme-colors`.
 - 새 공용 모듈을 만들면 `docs/SHARED_MODULES.md`에 항목을 더하고 이 절에도 한 줄을 적는다.
 
 ## 증권사 API 공식 가이드

@@ -28,3 +28,11 @@
 - **쓰는 법:** `window.ThemeInput.create({ value, placeholder, maxLength, label, className })`가 `input`처럼 `value` · `disabled` · `change`를 쓰는 칸을 돌려준다. 파일이 없으면 보통 `<input>`으로 대신한다(쓰는 쪽에 대체 코드가 있다).
 - **지금 쓰는 곳:** 수급 "종목 추가" 창(`rank-supply-chart.js`), 메인창 테마 편집 창(`theme-manager.js`).
 - **시험:** `dev/tests/theme-manager-browser.test.cjs`.
+
+## 4. 테마 색(테두리 · 칸 배경) — `public/theme-palette.js` · `public/theme-colors.js` (화면) · `/api/theme-colors` (서버)
+
+- **필요할 때:** 테마마다 같은 색을 보여야 하는 곳(멀티 차트 · 멀티 트래킹의 테마 테두리, 순위 표의 테마 칸 배경). 새 화면에서 테마 색이 필요하면 색을 새로 정하지 말고 이 모듈을 쓴다.
+- **쓰는 법:** `window.ThemePalette`(색 12개, `hexOf(colors, theme)`, 새 테마 번호 `assign(colors, theme)`, 이웃 색상이 60도 이상 떨어지게 고르는 `separate(colors, themes)`)는 계산만 한다. 색 번호는 서버 설정 파일 `multiTracking['theme-colors']`({ 테마: 번호 })에 한 곳으로 저장되고 `GET/PUT /api/theme-colors`(PUT은 새 테마만 더함)로 읽고 쓴다. 표의 테마 칸(`td.theme-cell`, `data-sort-value`=대표 테마)은 `theme-colors.js`가 표가 바뀔 때마다 `--tc`와 `themed` 클래스를 넣어 칠한다.
+- **하지 말 것:** 팔레트 · 색 고르는 규칙을 다른 파일에 복사. 색 번호를 다른 저장소에 두기.
+- **지금 쓰는 곳:** `multi-tracking.js`(테두리, 멀티 차트 포함), 메인 화면 순위 표 4개(`index.html`의 `theme-colors.js`). 독립창(`rank-independent.html`)은 서버를 직접 부르지 못해 아직 안 쓴다.
+- **시험:** `dev/tests/theme-colors-browser.test.cjs` · `dev/tests/theme-colors-api.test.cjs` · `dev/tests/multi-tracking-browser.test.cjs`.
