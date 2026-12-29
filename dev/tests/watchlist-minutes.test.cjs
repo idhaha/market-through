@@ -177,3 +177,29 @@ test('거래대금 돌파 판정: 표를 조회하지 않아 비어 있던 분�
     const hit2 = store.amountBreak('000001', '20261228', { size: 1, days: 10 });
     assert.equal(hit2.pass, true); assert.equal(hit2.bar.minute, 603); assert.equal(hit2.bar.amount, 600);
 });
+
+test('기록이 비어 있는 분은 다른 저장 자료(등록 종목의 체결강도 가격 · 거래량)로 채워 거래대금 돌파를 제때 잡는다(2026-12-29)', () => {
+    const day = '20261228';
+    // 표를 닫아 둔 10:00~10:10(600~610분)은 기록이 없고, 12:15에야 기록이 다시 시작한다.
+    const extra = [];
+    for (let minute = 600; minute <= 610; minute++) extra.push({ minute, price: 1000 + (minute >= 604 ? 20 : 0), volume: 1000 + (minute - 600) * 10 + (minute >= 604 ? 2000 : 0) }); // 누적 거래량: 604분에 2,000주가 한꺼번에 체결
+    const store = createWatchlistMinutes({ directory: tmp(), supplement: (code, when) => code === '000001' && when === day ? extra : [] });
+    store.setMaxima('20261224', '000001', [500, 500, 500, 500, 500]);
+    store.setMaxima('20261224', '000002', [500, 500, 500, 500, 500]);
+    store.recordTicks(day, 735, [tick('000001', 1100, 9000), tick('000002', 1100, 9000)]);
+    store.recordTicks(day, 736, [tick('000001', 1110, 9100), tick('000002', 1110, 9100)]);
+    const read = store.read('000001', day);
+    assert.equal(read.candles.filter(row => row[0] >= 601 && row[0] <= 610).length, 10, '비어 있던 601~610분 봉이 채워진다');
+    const filled = read.amount.find(row => row[0] === 604);
+    assert.ok(filled && Math.abs(filled[1] - 2010 * 1020 / 1e6) < 1e-9, '604분 거래대금 = 거래량 차이(2,010주) × 가격(1,020): ' + JSON.stringify(filled));
+    // 1분봉 판정: 604분(약 2.05백만원)만 앞선 날 최고(2백만원)를 넘는다
+    store.setMaxima('20261224', '000001', [2, 2, 2, 2, 2]);
+    const hit = store.amountBreak('000001', day, { size: 1, days: 10 });
+    assert.equal(hit.pass, true); assert.equal(hit.bar.minute, 604, '12:15가 아니라 거래가 터진 10:04분에 잡힌다');
+    // 다른 종목(보충 자료 없음)은 지금까지처럼 기록된 분만 본다
+    assert.deepEqual(store.read('000002', day).candles.map(row => row[0]), [735, 736]);
+    // 이미 기록된 분은 보충 자료가 덮지 않는다
+    const store2 = createWatchlistMinutes({ directory: tmp(), supplement: () => [{ minute: 600, price: 900, volume: 100 }, { minute: 601, price: 900, volume: 900 }] });
+    store2.recordTicks(day, 600, [tick('000001', 1000, 100)]); store2.recordTicks(day, 601, [tick('000001', 1010, 130)]);
+    assert.deepEqual(store2.read('000001', day).amount, [[601, 30]], '실제 기록의 값 그대로');
+});

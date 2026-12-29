@@ -32,11 +32,12 @@
             credit.textContent = `출처: ${source}`;
             panel.append(credit);
         }
-        if(source && panel.querySelector('canvas')) {
+        // 전고 돌파 표(2026-12-29): 차트가 없어도 종목수 요약을 '출처' 줄 왼쪽에 같이 둔다(표 높이가 늘지 않게).
+        if(source && (panel.querySelector('canvas') || panel.querySelector('#watchlistScreenStatus'))) {
             let footer=panel.querySelector(':scope > .rank-card-footer');
             if(!footer){footer=document.createElement('div');footer.className='rank-card-footer';const messages=document.createElement('div');messages.className='rank-card-messages';footer.append(messages);panel.append(footer);}
             const messages=footer.querySelector('.rank-card-messages');
-            for(const node of panel.querySelectorAll('.rank-adr-status,#concentrationPeriod,.concentration-period,.concentration-status,.rank-history-notice,.rank-selection-history-notice'))if(node.parentElement!==messages)messages.append(node);
+            for(const node of panel.querySelectorAll('.rank-adr-status,#concentrationPeriod,.concentration-period,.concentration-status,.rank-history-notice,.rank-selection-history-notice,#watchlistScreenStatus,#watchlistChartStatus'))if(node.parentElement!==messages)messages.append(node);
             const credit=panel.querySelector('.rank-card-source');if(credit && credit.parentElement!==footer)footer.append(credit);
         }
         let dot = panel.querySelector(':scope > .rank-connection-dot');

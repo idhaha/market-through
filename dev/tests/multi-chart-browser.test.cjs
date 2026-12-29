@@ -79,6 +79,8 @@ const breakout = {
 const minutes = createWatchlistMinutes({ directory: path.join(root, 'watchlist-minutes') });
 for (let m = 540; m <= 870; m++) minutes.recordTicks('20261208', m, [{ code: '100008', price: 30000 + Math.round(300 * wave(m, 5)), high: 30500, low: 29500, qty: (m - 539) * 1000, amount: (m - 539) * 30, strength: 100 + Math.round(20 * wave(m, 6)) }]);
 minutes.recordProgram('20261208', '100008', [{ tm: '143000', prm_netprps_amt: '+500' }, { tm: '120000', prm_netprps_amt: '-300' }], 870);
+// 등록 종목(100001)도 오늘 08:00~14:30 분 기록이 하루치 쌓여 있다(분 기록 이어 받기 이후, 2026-12-29). 저장 자료의 선(391점)과 같은 길이다.
+for (let m = 480; m <= 870; m++) minutes.recordTicks('20261208', m, [{ code: '100001', price: 50000 + Math.round(900 * wave(m, 1)), high: 51000, low: 49000, qty: (m - 479) * 1000, amount: (m - 479) * 30, strength: 100 }]);
 const userSettings = path.join(root, 'user_settings_autosaved.json');
 fs.writeFileSync(userSettings, JSON.stringify({ tabs: [], contents: {} }));
 const tracking = createMultiTracking({
@@ -237,6 +239,13 @@ const tracking = createMultiTracking({
         assert.ok(fraction > .2 && fraction < .35, '10:00(08:00부터 120분 · 3분봉 가운데) 근처: ' + fraction);
         assert.equal((await orange('100002')).xs.length, 0, '감지하지 않은 종목에는 표시가 없다');
         if (process.env.MT_SHOT) await page.locator('.tile[data-code="100001"]').screenshot({ path: path.join(process.env.MT_SHOT, 'multi-chart-detected.png') });
+        // 5-3. 오늘 자료를 일부만 다시 받아도(since) 가격 종류(선 · 캔들)가 바뀌지 않는다(2026-12-29): 바뀌면 화면이 아침부터의 선을 버리고 최근 몇 분의 캔들만 남겼다
+        const part = async since => (await tracking.data({ date: '2026-12-08', codes: '100001', since: String(since), chart: '1' })).stocks['100001'];
+        const whole = await part(0), recent = await part(840);
+        assert.equal(whole.price.type, 'candle', '오늘 가격도 선이 아니라 캔들로 온다(2026-12-29)');
+        assert.equal(whole.price.type, recent.price.type, '처음 받은 것과 바뀐 분만 받은 것의 가격 종류가 같다: ' + whole.price.type + ' / ' + recent.price.type);
+        assert.ok(whole.price.rows.length > 300 && recent.price.rows.length < 40 && recent.price.rows.every(row => row[0] >= 840), '바뀐 분만 받으면 그 뒤 분만 온다');
+        assert.ok(recent.strength.length < 40 && recent.strength.every(row => row[0] >= 840), '체결강도도 마찬가지');
         // 6. 분봉 크기(2026-12-28): 기본 3분, 바꾸면 기억하고 자료는 chart=1로 받는다
         assert.equal(await page.inputValue('#candle'), '3');
         assert.equal(requests.filter(r => r.path === '/multi-tracking/data').every(r => r.query.chart === '1'), true, '멀티 차트는 chart=1로 받는다');

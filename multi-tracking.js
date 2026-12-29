@@ -271,8 +271,13 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         if (!chart) return result;
         // 멀티 차트: 전고 돌파 표를 조회하며 남긴 분 기록(오늘 하루)이 더 촘촘하면 그것을 쓴다. 등록 종목의 저장 자료는 그대로 우선한다.
         const rec = minutes ? minutes.read(code, day.replaceAll('-', '')) : { candles: [], strength: [], amount: [], program: [] };
-        if (result.price.type === 'line' && rec.candles.length > result.price.rows.length) result.price = { type: 'candle', rows: rec.candles.filter(from) };
-        if (rec.strength.length > result.strength.length) result.strength = rec.strength.filter(from);
+        // 어느 쪽 자료를 쓸지는 하루 전체의 개수로 정한다(2026-12-29). 바뀐 분만 받을 때(since) 이미 잘린 개수로 비교하면 매번 분 기록으로 갈아타
+        // 클라이언트가 아침부터의 선을 버리고 최근 몇 분의 캔들만 남겼다.
+        const strengthAll = strong.filter(point => Number.isFinite(point.value)).length;
+        // 오늘도 선이 아니라 캔들로 그린다(2026-12-29 사용자 지시): 분 기록(빈 분은 체결강도 가격으로 채운 것)이 선의 절반 이상이면 캔들. 지난날은 예전처럼 더 촘촘한 쪽.
+        const candleWins = day === today ? rec.candles.length > 0 && rec.candles.length * 2 >= line.length : rec.candles.length > line.length;
+        if (result.price.type === 'line' && candleWins) result.price = { type: 'candle', rows: rec.candles.filter(from) };
+        if (rec.strength.length > strengthAll) result.strength = rec.strength.filter(from);
         const programRows = supplied.filter(row => row[3] != null && row[3] !== 0).length;
         result.supplyKind = 'shares';
         if (rec.program.length > programRows) { result.supply = rec.program.map(([minute, value]) => [minute, null, null, value]).filter(from); result.supplyKind = 'amount'; }

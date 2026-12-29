@@ -192,7 +192,7 @@ const shortStopLossWindow = require('./short-stoploss-window').createShortStopLo
 // 멀티 트래킹 독립창(2026-12-08, docs/MULTI_TRACKING_POLICY.md): 저장 파일만 읽는다. 서비스들은 아래에서 만들어지므로 늦게 가져다 쓴다.
 // 전고 돌파 표를 조회할 때 받는 ka10095 · ka90008 응답의 분 기록(2026-12-28, 최근 7일). 멀티 차트가 등록되지 않은 종목의 분봉 · 거래대금 · 체결강도 · 프로그램을 그린다.
 const { tradeState } = require('./quote-trade');
-const watchlistMinutes = require('./watchlist-minutes').createWatchlistMinutes({ directory: path.join(__dirname, 'data', 'watchlist-minutes'), log: message => fileLog(message), openDate: date => tradingSession.openDate(date) });
+const watchlistMinutes = require('./watchlist-minutes').createWatchlistMinutes({ supplement: (code, day) => strengthService.stored(code, `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`).map(point => ({ minute: Number(String(point.time).slice(8, 10)) * 60 + Number(String(point.time).slice(10, 12)), price: Number(point.price), volume: Number(point.volume) })), directory: path.join(__dirname, 'data', 'watchlist-minutes'), log: message => fileLog(message), openDate: date => tradingSession.openDate(date) });
 const multiTracking = require('./multi-tracking').createMultiTracking({
     supply: { get store() { return supplyService.store; }, configure: (...args) => supplyService.configure(...args) },
     supplyMinute: query => kisStockSupplyService.query(query), supplyDays: code => kisStockSupplyService.store.dates(code),

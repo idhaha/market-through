@@ -3447,7 +3447,11 @@ body.col-resizing { cursor:col-resize; user-select:none; }
 /* 관심종목 카드(2026-12-23): 제목 옆 요약은 짧게, 그룹 목록이 길어도 머리글 한 줄에 들어가게 한다. */
 /* 종목수 · 거래대금 돌파 요약은 표 아래 한 줄(2026-12-29). 마우스를 올리면 자세한 설명이 나온다. */
 #watchlistScreenStatus { padding: 6px 8px 2px; font-size: 12px; font-weight: 500; color: var(--text-muted); cursor: help; }
-#watchlistScreenStatus:empty { display: none; }
+#watchlistScreenStatus:empty, #watchlistChartStatus:empty { display: none; }
+#watchlistChartStatus { padding: 0 8px; font-size: 12px; color: var(--text-muted); }
+/* '출처' 줄로 옮겨진 뒤(rank-connection-status.js)에는 그 줄의 왼쪽 글자와 같은 모양 */
+.rank-card-messages > #watchlistChartStatus { padding: 0; font-size: 12px; line-height: 18px; white-space: nowrap; flex: 0 0 auto; color: var(--text-muted); }
+.rank-card-messages > #watchlistScreenStatus { padding: 0; font-size: 12px; font-weight: 400; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
 /* 머리글 목록은 좁게(2026-12-29): 글자가 짧은 목록이라 안쪽 여백과 폭을 줄인다. */
 #watchlistRankPanel #watchlistCandle, #watchlistRankPanel #watchlistHighDays { padding-left: 0.4rem; padding-right: 0.2rem; }
 #watchlistRankPanel #watchlistCandle { width: 4.3rem; }

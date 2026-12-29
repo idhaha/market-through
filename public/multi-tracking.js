@@ -180,18 +180,22 @@
         if (!cache.has(day)) cache.set(day, new Map());
         const old = since ? dataOf(code, day) : null;
         const join = (before, after) => [...(before || []).filter(row => row[0] < since), ...after];
+        const changed = !!old && old.price.type !== part.price.type; // 선 ↔ 캔들이 바뀌면 바뀐 분만 받은 자료로는 하루를 이을 수 없다(아래에서 하루치를 다시 받는다)
         cache.get(day).set(code, old ? {
             price: old.price.type === part.price.type ? { type: part.price.type, rows: join(old.price.rows, part.price.rows) } : part.price,
             strength: join(old.strength, part.strength), supply: join(old.supply, part.supply), cell: part.cell, axis: part.axis, base: part.base,
             amount: part.amount ? join(old.amount, part.amount) : undefined, supplyKind: part.supplyKind
         } : part);
+        return changed;
     }
     async function fetchCodes(day, codes, since) {
         for (let i = 0; i < codes.length; i += BATCH) {
             const part = codes.slice(i, i + BATCH);
             const body = await request('/api/multi-tracking/data?' + new URLSearchParams({ date: day, codes: part.join(','), since: String(since), ...(CHART ? { chart: '1' } : {}) }));
-            for (const [code, value] of Object.entries(body.stocks)) merge(code, day, value, since);
+            const redo = [];
+            for (const [code, value] of Object.entries(body.stocks)) if (merge(code, day, value, since)) redo.push(code);
             if (body.curve) curve = body.curve;
+            if (redo.length && since) await fetchCodes(day, redo, 0);
         }
     }
     // recheck: 탭 전환 · 창을 다시 볼 때. 지난날인데 아직 선으로 남은 종목(캔들이 저장되기 전에 읽음)을 다시 읽는다.

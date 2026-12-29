@@ -22,7 +22,8 @@ const bucketOf = (minute, size) => size === 1 ? minute : OPEN + Math.floor((minu
 const compactDay = dashed => dashed.replaceAll('-', '');
 
 // openDate: 'YYYY-MM-DD' → true · false · null(달력 모름). 주말은 항상 쉬는 날로 본다.
-function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, openDate = null }) {
+// supplement(code, 'YYYYMMDD'): [{ minute, price, volume(누적) }] — 표를 조회하지 않아 비어 있는 분을 채우는 다른 저장 자료(등록 종목은 체결강도 수집이 매분 남긴 가격 · 거래량).
+function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, openDate = null, supplement = null }) {
     const fileOf = day => path.join(directory, `${day}.jsonl`);
     const stores = new Map(); // day → { ticks: Map(code → Map(minute → [...])), program: Map(code → Map(minute → 백만원)) }
     const tracked = new Set(); // 오늘 ka10095로 기록한 종목(프로그램은 이 종목만 남긴다)
@@ -131,6 +132,23 @@ function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, o
                 for (let at = before.minute + 1; at <= minute; at++) { amount.push([at, part]); if (gap > 1) estimated.push(at); }
             }
             before = { minute, price, high, low, total };
+        }
+        // 기록이 비어 있는 분을 다른 저장 자료로 채운다(2026-12-29): 등록 종목은 체결강도 수집이 08:00부터 매분 가격 · 누적 거래량을 남기므로, 표를 닫아 둔 시간에도
+        // 그 분의 가격 봉과 거래대금(거래량 차이 × 가격)을 알 수 있다. 앞 분과 이어진(1분 차이) 분만, 이미 있는 분은 건드리지 않는다.
+        // 거래대금 최고값(앞선 날)도 종가 × 거래량으로 뽑으므로 같은 방식이다.
+        if (supplement) {
+            let extra = [];
+            try { extra = (supplement(code, day) || []).filter(point => Number.isFinite(point.minute) && point.price > 0 && Number.isFinite(point.volume)).sort((a, b) => a.minute - b.minute); } catch { extra = []; }
+            const haveCandle = new Set(candles.map(row => row[0])), haveAmount = new Set(amount.map(row => row[0]));
+            let last = null;
+            for (const point of extra) {
+                if (last && point.minute - last.minute === 1 && point.volume >= last.volume && point.minute >= OPEN && point.minute <= CLOSE) {
+                    if (!haveCandle.has(point.minute)) { candles.push([point.minute, last.price, Math.max(last.price, point.price), Math.min(last.price, point.price), point.price]); haveCandle.add(point.minute); }
+                    if (!haveAmount.has(point.minute)) { amount.push([point.minute, (point.volume - last.volume) * point.price / 1e6]); haveAmount.add(point.minute); }
+                }
+                last = point;
+            }
+            candles.sort((a, b) => a[0] - b[0]); amount.sort((a, b) => a[0] - b[0]);
         }
         const program = [...(store.program.get(code) || new Map())].sort((a, b) => a[0] - b[0]).map(([minute, value]) => [minute, Math.round(value * 1000000)]);
         return { candles, strength, amount, estimated, program };
