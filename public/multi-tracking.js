@@ -2,8 +2,10 @@
     'use strict';
     // 멀티 트래킹 창(2026-12-08, docs/MULTI_TRACKING_POLICY.md). 서버는 저장 파일만 읽어 답하며 이 화면은 증권사를 부르는 API를 쓰지 않는다.
     const OPEN = 480, CLOSE = 1200, SPAN = CLOSE - OPEN, AXIS = 36, BATCH = 20, FULL_EVERY = 10 * 60000;
-    // 테마 테두리 색(2026-12-29): 10색에서 16색으로 늘리고, 앞쪽 색끼리 서로 멀리 떨어지게(색상 차이가 큰 순서) 늘어놓았다.
-    const PALETTE = ['#dc2626', '#2563eb', '#16a34a', '#ca8a04', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#4f46e5', '#ea580c', '#0d9488', '#a21caf', '#0284c7', '#e11d48', '#475569', '#92400e'];
+    // 테마 테두리 색(2026-12-29): 색상(hue)이 고르게 떨어진 11색 + 회색. 화면에서 이웃한 테마끼리는 색상이 60도 이상 떨어지게 고른다(separateColors).
+    const PALETTE = ['#dc2626', '#2563eb', '#16a34a', '#ca8a04', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#0d9488', '#a21caf', '#475569'];
+    const HUES = [0, 221, 142, 45, 263, 190, 330, 84, 25, 173, 295, null]; // PALETTE와 같은 순서, 회색은 색상 없음
+    const hueGap = (x, y) => x == null || y == null ? (x === y ? 0 : 90) : Math.min(Math.abs(x - y), 360 - Math.abs(x - y));
     const $ = id => document.getElementById(id);
     // 멀티 차트 모드(2026-12-27, multi-chart.html): 같은 화면을 전고 돌파 표의 종목으로 보여 준다. 순위 · 추세 · 테마 이동은 없다.
     const CHART = document.body.dataset.mode === 'chart';
@@ -149,20 +151,23 @@
         }
         return PALETTE[colors[theme] % PALETTE.length];
     }
-    // 지금 화면에 같이 보이는 테마끼리 색이 겹치면(예전 10색 때 저장된 값 · 먼저 정해진 값) 뒤쪽 테마를 안 쓰는 색으로 옮긴다. 색이 모자라면 그대로 둔다.
+    // 화면에 같이 보이는 테마들의 색(2026-12-29): 저장된 색을 우선하되, 앞 테마와 색상이 60도 미만으로 비슷하거나 이미 쓴 색이면 안 쓴 색 중 앞 · 뒤 테마와 가장 멀리 떨어진 색으로 옮긴다.
     function separateColors(themes) {
-        const colors = readColors(), seen = new Map();
-        let changed = false;
-        for (const theme of themes) {
-            if (!theme) continue;
-            if (colors[theme] == null) continue; // 아직 색이 없는 테마는 colorOf가 안 쓰인 색부터 준다
-            const index = colors[theme] % PALETTE.length;
-            if (!seen.has(index)) { seen.set(index, theme); continue; }
-            const taken = new Set([...seen.keys(), ...themes.filter(name => name && colors[name] != null).map(name => colors[name] % PALETTE.length)]);
-            const free = PALETTE.findIndex((_, i) => !taken.has(i));
-            if (free < 0) continue;
-            colors[theme] = free; seen.set(free, theme); changed = true;
-        }
+        const colors = readColors(), order = themes.filter(Boolean), chosen = new Map();
+        let changed = false, previous = null;
+        const keep = theme => colors[theme] == null ? null : colors[theme] % PALETTE.length;
+        order.forEach((theme, position) => {
+            let index = keep(theme);
+            const used = new Set(chosen.values()), after = position + 1 < order.length ? keep(order[position + 1]) : null;
+            const bad = index == null || used.has(index) || (previous != null && hueGap(HUES[index], HUES[previous]) < 60);
+            if (bad) {
+                const score = i => Math.min(previous == null ? 180 : hueGap(HUES[i], HUES[previous]), after == null ? 180 : hueGap(HUES[i], HUES[after]) * 1.01);
+                const pool = PALETTE.map((_, i) => i).filter(i => !used.has(i));
+                const best = (pool.length ? pool : PALETTE.map((_, i) => i)).sort((x, y) => score(y) - score(x) || x - y)[0];
+                if (best !== index) { index = best; colors[theme] = best; changed = true; }
+            }
+            chosen.set(theme, index); previous = index;
+        });
         if (changed) remember('theme-colors', JSON.stringify(colors));
     }
 
