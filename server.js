@@ -60,7 +60,6 @@ const { createSupplyService } = require('./supply-service');
 const marketCache = {};
 // 시장구분 저장(2026-12-29): 서버를 다시 켜도 알려진 종목은 ka10100을 다시 묻지 않는다(data/market-cache/market-cache.json).
 const { isStockCode } = require('./market-cache-store');
-{ const marketCacheStore = require('./market-cache-store').createMarketCacheStore({ file: require('path').join(__dirname, 'data', 'market-cache', 'market-cache.json'), cache: marketCache, log: message => fileLog(message) }); marketCacheStore.load(); marketCacheStore.start(); }
 // ka10100 호출 진단(2026-12-29): 장중 내내 10분에 130~250건 나가는 이유를 찾으려고 호출한 곳 · 코드 · 캐시 상태를 10분마다 한 줄로 남긴다. 동작은 바꾸지 않는다.
 require('./ka10100-diag').createKa10100Diag({ lookup: code => marketCache[code], log: message => fileLog(message) }).install(axios);
 const rankEtf = require('./rank-etf');
@@ -167,6 +166,8 @@ function fileLog(message) {
     console.log(message);
     retainedLogs.append('server_debug.log', message);
 }
+// 시장구분 저장 읽기 · 주기 저장(2026-12-29). fileLog(retainedLogs)가 준비된 뒤에 해야 한다: 저장 파일이 있을 때 읽으면서 로그를 남기는데, 위쪽에서 하면 서버가 시작하다 죽는다(2026-12-29 오라클 재시작 반복).
+{ const marketCacheStore = require('./market-cache-store').createMarketCacheStore({ file: require('path').join(__dirname, 'data', 'market-cache', 'market-cache.json'), cache: marketCache, log: message => fileLog(message) }); marketCacheStore.load(); marketCacheStore.start(); }
 require('./supply-store').setReport(fileLog);
 
 const app = express();

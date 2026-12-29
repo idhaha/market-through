@@ -50,3 +50,11 @@ test('저장 시각 기록(at)은 처음 본 날짜로 유지되고, 읽고 다�
     assert.equal(later.save(), false, '내용이 같으면 다시 쓰지 않는다');
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).items['005930'].at, '20261229');
 });
+
+test('server.js는 시장구분 저장을 로그 준비(retainedLogs · fileLog) 뒤에 읽는다(2026-12-29 오라클 시작 실패 재발 방지)', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', '..', 'server.js'), 'utf8');
+    const logReady = source.indexOf('function fileLog(message)'), loaded = source.indexOf('marketCacheStore.load()');
+    assert.ok(logReady > 0 && loaded > 0, '두 곳이 모두 있어야 한다');
+    assert.ok(loaded > source.indexOf('const retainedLogs'), 'retainedLogs 뒤');
+    assert.ok(loaded > logReady, 'fileLog 정의 뒤');
+});
