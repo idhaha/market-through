@@ -444,6 +444,18 @@
             }));
             dotsAt(t => t.p, i => flowData[i], 3, y, areas.supply);
         } else empty(areas.supply);
+        // 감지 지점(멀티 차트만, 2026-12-29): 전고 돌파 표가 이 종목을 처음 잡은 분(거래대금 돌파는 그 분봉의 시작)에 주황 세로 점선과 ▼ 표시
+        const found = CHART ? overview.stocks.find(stock => stock.code === code)?.detected : null;
+        if (found && Number.isFinite(found.minute)) {
+            const di = Math.max(0, days.indexOf(overview.chart?.date || overview.sessionDay)), dx = x(di, found.minute) + (found.size > 1 ? found.size * perMinute / 2 : 0);
+            if (seen(di, found.minute) && dx >= 0 && dx <= pw) {
+                c.save(); c.strokeStyle = c.fillStyle = '#f59e0b'; c.lineWidth = 1; c.setLineDash([3, 2]);
+                c.beginPath(); c.moveTo(Math.round(dx) + .5, 8); c.lineTo(Math.round(dx) + .5, plot); c.stroke(); c.setLineDash([]);
+                c.beginPath(); c.moveTo(dx - 4, 1); c.lineTo(dx + 4, 1); c.lineTo(dx, 8); c.closePath(); c.fill();
+                c.font = '10px sans-serif'; const label = hhmm(found.minute); c.textAlign = dx > pw - 34 ? 'right' : 'left';
+                c.fillText(label, dx > pw - 34 ? dx - 6 : dx + 6, 9); c.restore();
+            }
+        }
         tile.drawn = true;
     }
     function idleText(stock) {

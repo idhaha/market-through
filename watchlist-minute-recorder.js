@@ -11,7 +11,7 @@ const kst = t => new Date(t + 9 * 3600000);
 const OPEN = 480, CLOSE = 1200;
 
 function createMinuteRecorder({ minutes, fetchQuotes, extraCodes = () => [], hiddenCodes = () => [], skipCodes = () => [], openDate, enabled = () => true, now = Date.now, log = () => {} }) {
-    let running = null;
+    let running = null, passes = 0, asked = 0, recordedTotal = 0;
     async function pass() {
         const at = kst(now()), day = at.toISOString().slice(0, 10), compact = day.replaceAll('-', '');
         const minute = at.getUTCHours() * 60 + at.getUTCMinutes();
@@ -27,6 +27,9 @@ function createMinuteRecorder({ minutes, fetchQuotes, extraCodes = () => [], hid
             const nowMinute = kst(now()).getUTCHours() * 60 + kst(now()).getUTCMinutes();
             recorded += minutes.recordTicks(compact, nowMinute, ticks);
         }
+        // 10번(10분)마다 한 줄: 이 수집기가 부른 종목 수와 남긴 기록 수(등록 종목은 체결강도 수집이 넘겨 주므로 여기에 없다).
+        passes++; asked += codes.length; recordedTotal += recorded;
+        if (passes % 10 === 0) { log(`[분 기록 이어 받기] 최근 ${passes}분 누적: 부른 종목 ${asked} · 남긴 기록 ${recordedTotal}`); }
         return { skipped: false, recorded, asked: codes.length };
     }
     // 1분마다 불러도 되고, 앞의 한 번이 끝나기 전에는 다시 시작하지 않는다.

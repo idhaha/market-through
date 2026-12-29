@@ -1511,7 +1511,9 @@ const breakoutChart = (() => {
         const table = items.filter(item => !hide.has(item.stk_cd)).map((item, index) => ({ item, index })).sort((a, b) => position(a.item.stk_cd) - position(b.item.stk_cd) || a.index - b.index).map(({ item }) => item);
         // 테마는 표를 받을 때 붙은 값이 아니라 지금 저장된 값을 쓴다(멀티 차트에서 바꾼 테마가 바로 보이게, 2026-12-28)
         const themes = stockThemes.all();
-        const stocks = table.map(item => ({ code: item.stk_cd, name: item.stk_nm || item.stk_cd, market: item.mkt_type || '', theme: themes[item.stk_cd] || '', manual: false }));
+        // detected: 표가 이 종목을 처음 잡은 분(KST 분, 거래대금 돌파는 돌파한 분봉의 시작 분과 크기). 멀티 차트가 그 지점을 표시한다(2026-12-29).
+        const detectedOf = item => { if (item.amount_bar && Number.isFinite(item.amount_bar.minute)) return { minute: item.amount_bar.minute, size: item.amount_bar.size || 1, kind: 'amount' }; const at = Date.parse(item.breakout_at || ''); if (!Number.isFinite(at)) return null; const kst = new Date(at + 9 * 3600000); return { minute: kst.getUTCHours() * 60 + kst.getUTCMinutes(), size: 1, kind: 'high' }; };
+        const stocks = table.map(item => ({ code: item.stk_cd, name: item.stk_nm || item.stk_cd, market: item.mkt_type || '', theme: themes[item.stk_cd] || '', manual: false, detected: detectedOf(item) }));
         for (const manual of breakoutState.manual) if (!stocks.some(stock => stock.code === manual.code)) stocks.push({ code: manual.code, name: manual.name, market: '', theme: themes[manual.code] || '', manual: true });
         return { stocks, source, message, hidden: hidden.length };
     }

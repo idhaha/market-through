@@ -68,7 +68,7 @@ const breakout = {
     view: () => ({ date: state.date, rev: state.rev, grp: '074', days: 10, etf: false, amount: state.amount, candle: state.candle }),
     setCandle: value => { calls.push(['candle', value]); if (value !== state.candle) { state.candle = value; state.rev++; } return breakout.view(); },
     setDate: date => { calls.push(['date', date]); if (date !== state.date) { state.date = date; state.rev++; } return breakout.view(); },
-    list: async () => ({ stocks: [...table[state.date].filter(code => !state.hidden.has(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: themeOf(+code), manual: false })), ...state.manual.filter(code => !table[state.date].includes(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: '', manual: true }))],
+    list: async () => ({ stocks: [...table[state.date].filter(code => !state.hidden.has(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: themeOf(+code), manual: false, detected: code === '100001' && !state.date ? { minute: 600, size: 3, kind: 'amount' } : null })), ...state.manual.filter(code => !table[state.date].includes(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: '', manual: true }))],
         source: state.date ? 'snapshot' : 'live', message: '', hidden: state.hidden.size }),
     hide: code => { calls.push(['hide', code]); state.hidden.add(code); state.manual = state.manual.filter(item => item !== code); state.rev++; return breakout.view(); },
     setTheme: (code, theme) => { calls.push(['theme', code, theme]); state.themes[code] = theme; state.rev++; return breakout.view(); },
@@ -224,6 +224,19 @@ const tracking = createMultiTracking({
         breakout.setDate('');
         await page.waitForFunction(() => document.getElementById('chartDate').value === '' && document.querySelectorAll('.tile').length >= 3, null, { timeout: 8000 });
         assert.equal(await page.isVisible('#chartDateReset'), false);
+        // 5-2. 감지 지점(2026-12-29): 표가 잡은 분(10:00, 3분봉)에 주황 세로 점선이 그려지고, 잡지 않은 종목에는 없다
+        const orange = code => page.evaluate(code => {
+            const canvas = document.querySelector(`.tile[data-code="${code}"] canvas`), data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data, xs = new Set();
+            for (let i = 0; i < data.length; i += 4) if (data[i] > 235 && data[i + 1] > 145 && data[i + 1] < 175 && data[i + 2] < 40 && data[i + 3] > 200) xs.add((i / 4) % canvas.width);
+            return { xs: [...xs], width: canvas.width / devicePixelRatio, ratio: devicePixelRatio };
+        }, code);
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] canvas')?.width > 0);
+        const mark = await orange('100001');
+        assert.ok(mark.xs.length > 0, '감지 지점 표시가 그려진다');
+        const fraction = mark.xs[Math.floor(mark.xs.length / 2)] / mark.ratio / (mark.width - 36);
+        assert.ok(fraction > .2 && fraction < .35, '10:00(08:00부터 120분 · 3분봉 가운데) 근처: ' + fraction);
+        assert.equal((await orange('100002')).xs.length, 0, '감지하지 않은 종목에는 표시가 없다');
+        if (process.env.MT_SHOT) await page.locator('.tile[data-code="100001"]').screenshot({ path: path.join(process.env.MT_SHOT, 'multi-chart-detected.png') });
         // 6. 분봉 크기(2026-12-28): 기본 3분, 바꾸면 기억하고 자료는 chart=1로 받는다
         assert.equal(await page.inputValue('#candle'), '3');
         assert.equal(requests.filter(r => r.path === '/multi-tracking/data').every(r => r.query.chart === '1'), true, '멀티 차트는 chart=1로 받는다');

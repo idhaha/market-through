@@ -14,7 +14,7 @@ const KEEP_DAYS = 20, RETRY_MS = 10 * 60000, AFTER_CLOSE = 20 * 60 + 10, BEFORE_
 // busy(): 등록 종목 수집(체결강도 · 쏠림율 분봉 · 일봉)이 도는 동안 true. 그동안은 호출하지 않고 양보한다(사용자 지시 2026-12-29, 겹치지 않게).
 function createAmountMaxCollector({ minutes, fetchRows, openDate, busy = () => false, now = Date.now, log = () => {} }) {
     const retryAt = new Map(), empties = new Map();
-    let running = null;
+    let running = null, yielded = false;
     const isOpen = day => { const open = openDate(day); return open === true || (open !== false && !weekend(day)); };
     const inWindow = () => { const m = minuteOfDay(now()); return m >= AFTER_CLOSE || m < BEFORE_OPEN || openDate(dayKey(now())) === false; };
     // 채울 날(최근 것부터): 오늘은 마감 뒤(20:10~)에만 넣는다.
@@ -36,7 +36,11 @@ function createAmountMaxCollector({ minutes, fetchRows, openDate, busy = () => f
             for (const code of codes) {
                 if (!force && !inWindow()) return count;
                 if (minutes.hasMaxima(day, code)) continue;
-                if (busy()) return count; // 체결강도 · 쏠림율 분봉 수집이 끝난 뒤 다음 1분 주기에 이어 받는다
+                if (busy()) { // 체결강도 · 쏠림율 분봉 수집이 끝난 뒤 다음 1분 주기에 이어 받는다
+                    if (!yielded) { yielded = true; log('[거래대금 최고값 수집] 등록 종목 수집(체결강도 · 쏠림율 분봉 · 일봉)이 돌고 있어 양보합니다.'); }
+                    return count;
+                }
+                if (yielded) { yielded = false; log('[거래대금 최고값 수집] 등록 종목 수집이 끝나 이어 받습니다.'); }
                 const key = `${code}:${day}`;
                 if (retryAt.get(key) > now()) continue;
                 try {
