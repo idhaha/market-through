@@ -1,7 +1,7 @@
 require('dotenv').config({quiet:true});
 const WebSocket=require('ws');
 async function main(){
- const response=await fetch('https://openapi.ls-sec.co.kr:8080/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'client_credentials',appkey:process.env.LS_APPKEY||'',appsecretkey:process.env.LS_SECRETKEY||'',scope:'oob'}),signal:AbortSignal.timeout(15000)});
+ const response=await fetch('https://openapi.ls-sec.co.kr:8080/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'client_credentials',appkey:process.env.LS_APPKEY_73||'',appsecretkey:process.env.LS_SECRETKEY_73||'',scope:'oob'}),signal:AbortSignal.timeout(15000)});
  const data=await response.json();if(!data.access_token)throw Error('LS 인증 실패');
  if(process.argv.includes('--masters')) {
   const rest=async(tr,params)=>{

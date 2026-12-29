@@ -13,7 +13,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const kst = t => new Date(t + 9 * 3600000).toISOString().replace('T', ' ').slice(0, 23);
 async function token() {
     const r = await fetch('https://openapi.ls-sec.co.kr:8080/oauth2/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ grant_type: 'client_credentials', appkey: process.env.LS_APPKEY || '', appsecretkey: process.env.LS_SECRETKEY || '', scope: 'oob' }), signal: AbortSignal.timeout(15000) });
+        body: new URLSearchParams({ grant_type: 'client_credentials', appkey: process.env.LS_APPKEY_73 || '', appsecretkey: process.env.LS_SECRETKEY_73 || '', scope: 'oob' }), signal: AbortSignal.timeout(15000) });
     const j = await r.json();
     if (!j.access_token) throw Error('LS 토큰 발급 실패');
     return j.access_token;

@@ -104,7 +104,7 @@
 
 ## 장중 수신 간격 측정
 
-프로젝트 루트에서 다음 명령을 실행한다. 인증은 루트 `.env`의 `LS_APPKEY`, `LS_SECRETKEY`를 사용하며 인증값은 출력하지 않는다.
+프로젝트 루트에서 다음 명령을 실행한다. 인증은 루트 `.env`의 `LS_APPKEY_73`, `LS_SECRETKEY_73`를 사용하며 인증값은 출력하지 않는다.
 
 ```powershell
 node dev/ls-quote-cadence.cjs --stock 005930 --market KOSPI --future auto --seconds 600

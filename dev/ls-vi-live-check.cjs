@@ -11,11 +11,11 @@ const out = path.resolve(arg('out','dev/output/vi-live-check'));
 const kinds = {'0':'해제','1':'정적','2':'동적','3':'동적,정적'};
 async function main() {
     if(!Number.isFinite(seconds)||seconds<1||seconds>14400) throw Error('--seconds는 1~14400');
-    if(!process.env.LS_APPKEY||!process.env.LS_SECRETKEY) throw Error('프로젝트 .env의 LS_APPKEY / LS_SECRETKEY가 필요합니다.');
+    if(!process.env.LS_APPKEY_73||!process.env.LS_SECRETKEY_73) throw Error('프로젝트 .env의 LS_APPKEY_73 / LS_SECRETKEY_73가 필요합니다.');
     fs.mkdirSync(out,{recursive:true});
     const log = fs.createWriteStream(path.join(out,'vi-events.jsonl'),{flags:'a'});
     const summary = {startedAt:new Date().toISOString(),seconds,acks:{},errors:[],closes:[],events:{VI_:0,NVI:0},byKind:{},stocks:{VI_:new Set(),NVI:new Set()},releasesWithStart:0,firstEventAt:null,lastEventAt:null};
-    const response = await fetch('https://openapi.ls-sec.co.kr:8080/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'client_credentials',appkey:process.env.LS_APPKEY,appsecretkey:process.env.LS_SECRETKEY,scope:'oob'}),signal:AbortSignal.timeout(15000)});
+    const response = await fetch('https://openapi.ls-sec.co.kr:8080/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'client_credentials',appkey:process.env.LS_APPKEY_73,appsecretkey:process.env.LS_SECRETKEY_73,scope:'oob'}),signal:AbortSignal.timeout(15000)});
     const auth = await response.json();
     if(!auth.access_token) throw Error('LS 토큰 발급 실패 (인증값은 출력하지 않음)');
     const started = new Map();

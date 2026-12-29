@@ -73,7 +73,7 @@ async function kiwoom() {
 }
 
 async function ls() {
-    const auth = await post('https://openapi.ls-sec.co.kr:8080/oauth2/token', new URLSearchParams({ grant_type: 'client_credentials', appkey: process.env.LS_APPKEY || '', appsecretkey: process.env.LS_SECRETKEY || '', scope: 'oob' }).toString(), { 'Content-Type': 'application/x-www-form-urlencoded' }, 'LS 토큰');
+    const auth = await post('https://openapi.ls-sec.co.kr:8080/oauth2/token', new URLSearchParams({ grant_type: 'client_credentials', appkey: process.env.LS_APPKEY_73 || '', appsecretkey: process.env.LS_SECRETKEY_73 || '', scope: 'oob' }).toString(), { 'Content-Type': 'application/x-www-form-urlencoded' }, 'LS 토큰');
     if (!auth.data.access_token) throw Error('LS 토큰 발급 실패 HTTP ' + auth.status);
     const call = async (tr, body, cont = '', key = '') => {
         await sleep(1200);
@@ -115,7 +115,7 @@ async function batch() {
         const list = r.data.atn_stk_infr || [];
         log(`키움 ka10095 ${size}종목 한 번: HTTP ${r.status} 코드 ${r.data.return_code} · ${list.length}행 · 체결강도 있는 행 ${list.filter(x => String(x.cntr_str ?? '').trim() !== '').length} · cont ${r.headers['cont-yn']} · ${r.ms}ms`);
     }
-    const auth = await post('https://openapi.ls-sec.co.kr:8080/oauth2/token', new URLSearchParams({ grant_type: 'client_credentials', appkey: process.env.LS_APPKEY || '', appsecretkey: process.env.LS_SECRETKEY || '', scope: 'oob' }).toString(), { 'Content-Type': 'application/x-www-form-urlencoded' }, 'LS 토큰');
+    const auth = await post('https://openapi.ls-sec.co.kr:8080/oauth2/token', new URLSearchParams({ grant_type: 'client_credentials', appkey: process.env.LS_APPKEY_73 || '', appsecretkey: process.env.LS_SECRETKEY_73 || '', scope: 'oob' }).toString(), { 'Content-Type': 'application/x-www-form-urlencoded' }, 'LS 토큰');
     for (const group of [all.slice(0, 50), all.slice(50, 80)].filter(g => g.length)) {
         await sleep(1200);
         const r = await post('https://openapi.ls-sec.co.kr:8080/stock/market-data', { t8407InBlock: { nrec: group.length, shcode: group.join('') } }, { authorization: 'Bearer ' + auth.data.access_token, 'Content-Type': 'application/json; charset=utf-8', tr_cd: 't8407', tr_cont: 'N', tr_cont_key: '' }, 't8407');

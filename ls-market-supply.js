@@ -90,7 +90,7 @@ function createLsMarketSupply({ directory, http, credentials, supply, now = Date
         if (tokenTask) return tokenTask;
         tokenTask = (async () => {
             const { appKey, secretKey } = credentials();
-            if (!appKey || !secretKey) throw new Error('LS API 설정이 필요합니다.');
+            if (!appKey || !secretKey) throw new Error('LS API 설정이 필요합니다. (.env의 LS_APPKEY_73 · LS_SECRETKEY_73를 읽는다. 예전 이름 LS_APPKEY · LS_SECRETKEY는 더 이상 읽지 않는다)');
             try {
                 const response = await http.post('https://openapi.ls-sec.co.kr:8080/oauth2/token',
                     new URLSearchParams({ grant_type: 'client_credentials', appkey: appKey, appsecretkey: secretKey, scope: 'oob' }).toString(),
@@ -102,7 +102,7 @@ function createLsMarketSupply({ directory, http, credentials, supply, now = Date
                 return token;
             } catch (error) {
                 throw new Error(error.response?.data?.error_code === 'IGW00105'
-                    ? 'LS 인증 실패: LS_SECRETKEY가 유효하지 않습니다 (IGW00105)'
+                    ? 'LS 인증 실패: LS_SECRETKEY_73가 유효하지 않습니다 (IGW00105)'
                     : 'LS 접근토큰 발급 실패');
             }
         })().finally(() => { tokenTask = null; });

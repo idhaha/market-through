@@ -58,6 +58,9 @@ const { createSupplyService } = require('./supply-service');
 
 // 전역 시장구분 캐시 (종목코드: 'K'/'Q') - 429 에러 방지용
 const marketCache = {};
+// 시장구분 저장(2026-12-29): 서버를 다시 켜도 알려진 종목은 ka10100을 다시 묻지 않는다(data/market-cache/market-cache.json).
+const { isStockCode } = require('./market-cache-store');
+{ const marketCacheStore = require('./market-cache-store').createMarketCacheStore({ file: require('path').join(__dirname, 'data', 'market-cache', 'market-cache.json'), cache: marketCache, log: message => fileLog(message) }); marketCacheStore.load(); marketCacheStore.start(); }
 // ka10100 호출 진단(2026-12-29): 장중 내내 10분에 130~250건 나가는 이유를 찾으려고 호출한 곳 · 코드 · 캐시 상태를 10분마다 한 줄로 남긴다. 동작은 바꾸지 않는다.
 require('./ka10100-diag').createKa10100Diag({ lookup: code => marketCache[code], log: message => fileLog(message) }).install(axios);
 const rankEtf = require('./rank-etf');
@@ -77,13 +80,25 @@ function resolveKiwoomMarketType(basicInfo, fallback = 'Q') {
 const kiwoomQuotes = require('./kiwoom-quotes').createKiwoomQuotes({ http: axios });
 
 // 순위표 프로그램 순매수 금액(백만원, 2026-12-22): 종목별 ka90008 + 30초 재사용. program-net-buy.js 참고.
+// 프로그램 순매수 원천(2026-12-29): PROGRAM_SOURCE=ls이면 통합(_AL) 종목을 LS t1637(두 번째 앱키 LS_APPKEY_50)에서 받고, 그 밖에는 키움 ka90008이다(docs/BROKER_LOAD_OFFLOAD_DESIGN.md).
+// LS 기본 앱키는 2026-12-29부터 LS_APPKEY_73 · LS_SECRETKEY_73 이름만 읽는다(두 번째 키는 _50). 예전 이름만 남은 .env를 놓치지 않게 알린다.
+if ((process.env.LS_APPKEY || process.env.LS_SECRETKEY) && !(process.env.LS_APPKEY_73 && process.env.LS_SECRETKEY_73)) console.warn('[Warning] .env에 예전 이름 LS_APPKEY · LS_SECRETKEY만 있습니다. LS_APPKEY_73 · LS_SECRETKEY_73로 이름을 바꿔야 LS 기능이 동작합니다.');
+const programLsKey = { appKey: (process.env.LS_APPKEY_50 || '').trim(), secretKey: (process.env.LS_SECRETKEY_50 || '').trim() };
+const programLs = programLsKey.appKey && programLsKey.secretKey ? require('./program-ls').createProgramLsFetcher({ http: axios,
+    token: require('./ls-key-token').createLsKeyToken({ ...programLsKey, file: path.join(__dirname, 'data', 'ls-token', 'token-50.json'), http: axios, log: message => fileLog(message) }) }) : null;
 const programNetBuy = require('./program-net-buy').createProgramNetBuyReader({ http: axios, log: message => fileLog(message),
+    source: () => ((process.env.PROGRAM_SOURCE || 'kiwoom').trim().toLowerCase() === 'ls' ? 'ls' : 'kiwoom'), ls: programLs,
+    fallbackPerMinute: Math.max(0, Number(process.env.PROGRAM_KIWOOM_FALLBACK_PER_MIN ?? 10) || 0), isTrading: () => { try { return tradingSession.spotAt() === true; } catch { return true; } },
     // 응답의 시간별 줄을 멀티 차트의 프로그램 선으로 남긴다(2026-12-28). 거래일 장 중에 전고 돌파 표가 기록한 종목만 남긴다.
     onRows: (key, rows) => {
         const now = new Date(Date.now() + 9 * 3600000), minute = now.getUTCHours() * 60 + now.getUTCMinutes();
         if (tradingSession.openDate(now.toISOString().slice(0, 10)) !== true) return;
         watchlistMinutes.recordProgram(now.toISOString().slice(0, 10).replaceAll('-', ''), String(key).replace(/_(AL|NX)$/i, ''), rows, minute);
     } });
+setInterval(() => {
+    const s = programNetBuy.takeStats();
+    if (s.ls || s.lsFail || s.kiwoom || s.fallback || s.queue) fileLog(`[프로그램 원천] 최근 10분 LS ${s.ls}(오늘 줄 없음 ${s.noToday}) · LS 실패 ${s.lsFail} · 키움 ${s.kiwoom}(예비 ${s.fallback}) · LS 대기 ${s.queue}`);
+}, 10 * 60000).unref();
 
 // 시가총액 확인용 표본(2026-12-23): 순위표가 쓰는 ka10095의 mac(억원)을 주식수 × 현재가와 맞춰 보도록 처음 6건만 서버 기록에 남긴다.
 let marketCapSamples = 0;
@@ -429,7 +444,7 @@ const lsMarketSupplyProvider = require('./ls-market-supply').createLsMarketSuppl
     validationDefaults: require('./ls-market-validation'),
     // REST polling by default, which frees an LS websocket session. LS_MARKET_SUPPLY_MODE=websocket restores the socket.
     mode: () => (process.env.LS_MARKET_SUPPLY_MODE || 'rest').trim(),
-    credentials: () => ({ appKey: (process.env.LS_APPKEY || '').trim(), secretKey: (process.env.LS_SECRETKEY || '').trim() })
+    credentials: () => ({ appKey: (process.env.LS_APPKEY_73 || '').trim(), secretKey: (process.env.LS_SECRETKEY_73 || '').trim() })
 });
 // Every LS REST caller shares this axios and one LS token. A token rejection clears it so the next
 // call issues a new one; before 2026-11-07 a rejected token was kept until it expired (11/6 outage).
@@ -966,6 +981,7 @@ app.get('/api/stock', async (req, res) => {
                         }
 
                         try {
+                            if (!isStockCode(stockCode)) throw new Error('종목 코드 모양이 아니라 시장구분(ka10100)을 묻지 않음: ' + stockCode);
                             const basicInfoResponse = await axios.post(
                                 'https://api.kiwoom.com/api/dostk/stkinfo',
                                 { stk_cd: stockCode },
@@ -1073,6 +1089,7 @@ app.get('/api/stock', async (req, res) => {
                     } else {
                         called = true;
                         try {
+                            if (!isStockCode(String(stock.stk_cd || '').replace(/_(AL|NX)$/i, ''))) throw new Error('종목 코드 모양이 아니라 시장구분(ka10100)을 묻지 않음: ' + String(stock.stk_cd || '').replace(/_(AL|NX)$/i, ''));
                             const basicInfoResponse = await axios.post(
                                 "https://api.kiwoom.com/api/dostk/stkinfo",
                                 { "stk_cd": stock.stk_cd },
@@ -1157,7 +1174,7 @@ app.get('/api/stock', async (req, res) => {
 
         const { items: watchStocksWithConcentration } = includeRanking ? await addConcentrationRates(enrichedStocks, accessToken, 'trde_amt') : { items: null };
         if (Array.isArray(watchStocksWithConcentration) && watchStocksWithConcentration.length) {
-            const programs = await programNetBuy.read(watchStocksWithConcentration.map(item => String(item.stk_cd || '').replace(/_(AL|NX)$/i, '')), accessToken, '_AL');
+            const programs = await programNetBuy.read(watchStocksWithConcentration.map(item => String(item.stk_cd || '').replace(/_(AL|NX)$/i, '')), accessToken, '_AL', 0, 1);
             for (const item of watchStocksWithConcentration) item.prm_netprps_amt = programs.get(String(item.stk_cd || '').replace(/_(AL|NX)$/i, '')) ?? null;
             stockThemes.attach(watchStocksWithConcentration, item => String(item.stk_cd || '').replace(/_(AL|NX)$/i, ''));
         }
@@ -1280,6 +1297,7 @@ async function transactionRankHandler(req, res) {
                         // (KODEX 등이 marketCode 0으로 들어오는 경우를 거르기 위함)
                         called = true;
                         try {
+                            if (!isStockCode(stockCode)) throw new Error('종목 코드 모양이 아니라 시장구분(ka10100)을 묻지 않음: ' + stockCode);
                             const basicInfoResponse = await axios.post(
                                 "https://api.kiwoom.com/api/dostk/stkinfo",
                                 { "stk_cd": stockCode },
@@ -1345,7 +1363,7 @@ async function transactionRankHandler(req, res) {
             return strengths;
         };
         const [{ items: withConcentration, marketTurnover }, strengths, programs] = await Promise.all([addConcentrationRates(enrichedItems, accessToken, 'trde_amt'), readStrengths(),
-            programNetBuy.read(enrichedItems.map(item => bareCode(item.stk_cd)), accessToken, exchangeSuffix)]);
+            programNetBuy.read(enrichedItems.map(item => bareCode(item.stk_cd)), accessToken, exchangeSuffix, 0, 1)]);
         const dataWithConcentration = stockThemes.attach(withConcentration.map(item => ({ ...item, cntr_str: strengths.get(bareCode(item.stk_cd)) ?? null, mkt_cap: marketCaps.get(bareCode(item.stk_cd)) ?? null, prm_netprps_amt: programs.get(bareCode(item.stk_cd)) ?? null })), item => bareCode(item.stk_cd));
         // NH trade value unit check: 삼성전자 in this table (million KRW) against NH, once per 10 minutes.
         void viMonitorService.checkSamsungAmount(dataWithConcentration.find(item => String(item.stk_cd).startsWith('005930'))?.trde_prica);
@@ -1840,6 +1858,7 @@ async function watchlistRankHandler(req, res) {
                     } else {
                         called = true;
                         try {
+                            if (!isStockCode(stockCode)) throw new Error('종목 코드 모양이 아니라 시장구분(ka10100)을 묻지 않음: ' + stockCode);
                             const basicInfoResponse = await axios.post(
                                 "https://api.kiwoom.com/api/dostk/stkinfo",
                                 { "stk_cd": stockCode },
@@ -1997,7 +2016,7 @@ async function watchlistRankHandler(req, res) {
 
         // 거래대금 상위 표와 같은 칸: 쏠림율(ka20001, 시장당 1번) · 프로그램 순매수(ka90008, 30초 재사용) · 테마
         const { items: withConcentration } = await addConcentrationRates(matched, accessToken, 'trde_amt');
-        const programs = await programNetBuy.read(withConcentration.map(item => item.stk_cd), accessToken, '_AL');
+        const programs = await programNetBuy.read(withConcentration.map(item => item.stk_cd), accessToken, '_AL', 0, 0); // 전고 돌파 표는 프로그램 값을 기다리지 않고(2026-12-29) LS 대기열에서도 먼저 처리한다
         const resultItems = stockThemes.attach(withConcentration.map(item => ({ ...item, prm_netprps_amt: programs.get(item.stk_cd) ?? null })), item => item.stk_cd);
         fileLog(amountMode
             ? `[관심종목] 그룹 ${grpId}: ${enrichedItems.length}종목 중 판정 ${checked} · 통과 ${resultItems.length} (${highDays}일 거래대금 돌파 · ${candleSize}분봉 · ${amountDay} · 기록 없음 ${noToday} · 비교 자료 없음 ${noPrior})`

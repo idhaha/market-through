@@ -37,7 +37,7 @@ function topNxtCodes() {
         ...codes.map(c => ['NVI', 'N' + c + '   ']), ...codes.map(c => ['UVI', 'U' + c + '   '])];
     write('runner.jsonl', { state: 'started', codes, subscriptions: subs.length, until: kst(until) });
     const r = await fetch('https://openapi.ls-sec.co.kr:8080/oauth2/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(15000),
-        body: new URLSearchParams({ grant_type: 'client_credentials', appkey: process.env.LS_APPKEY || '', appsecretkey: process.env.LS_SECRETKEY || '', scope: 'oob' }) });
+        body: new URLSearchParams({ grant_type: 'client_credentials', appkey: process.env.LS_APPKEY_73 || '', appsecretkey: process.env.LS_SECRETKEY_73 || '', scope: 'oob' }) });
     const token = (await r.json()).access_token;
     if (!token) { write('runner.jsonl', { state: 'auth_failed' }); process.exit(1); }
     const summary = { acks: {}, events: {}, codes: {}, closes: [] };

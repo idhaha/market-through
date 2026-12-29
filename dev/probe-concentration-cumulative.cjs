@@ -4,7 +4,7 @@ require('dotenv').config({quiet:true});
 const {createBrokerTurnoverData}=require('../broker-turnover-data');
 async function run(){
  const date=process.argv[2]||'20261030';if(!/^\d{8}$/.test(date))throw Error('Use YYYYMMDD');
- const auth=await axios.post('https://openapi.ls-sec.co.kr:8080/oauth2/token',new URLSearchParams({grant_type:'client_credentials',appkey:process.env.LS_APPKEY||'',appsecretkey:process.env.LS_SECRETKEY||'',scope:'oob'}).toString(),{timeout:15000,headers:{'Content-Type':'application/x-www-form-urlencoded'}});
+ const auth=await axios.post('https://openapi.ls-sec.co.kr:8080/oauth2/token',new URLSearchParams({grant_type:'client_credentials',appkey:process.env.LS_APPKEY_73||'',appsecretkey:process.env.LS_SECRETKEY_73||'',scope:'oob'}).toString(),{timeout:15000,headers:{'Content-Type':'application/x-www-form-urlencoded'}});
  const token=auth.data?.access_token;if(!token)throw Error('LS authentication unavailable');
  const data=createBrokerTurnoverData({broker:'ls',directory:path.resolve('outputs/cumulative-probe-20261101/cache'),transport:{setStreams(){},streamStatus(){}},http:axios,getToken:async()=>token});
  const format=t=>t==null?null:new Date(t+32400000).toISOString().slice(0,19);
