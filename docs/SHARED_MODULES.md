@@ -36,3 +36,11 @@
 - **하지 말 것:** 팔레트 · 색 고르는 규칙을 다른 파일에 복사. 색 번호를 다른 저장소에 두기.
 - **지금 쓰는 곳:** `multi-tracking.js`(테두리, 멀티 차트 포함), 메인 화면 순위 표 4개(`index.html`의 `theme-colors.js`). 독립창(`rank-independent.html`)은 서버를 직접 부르지 못해 아직 안 쓴다.
 - **시험:** `dev/tests/theme-colors-browser.test.cjs` · `dev/tests/theme-colors-api.test.cjs` · `dev/tests/multi-tracking-browser.test.cjs`.
+
+## 5. 새로 잡힌 종목 깜박임 — `new-alert.js` (서버) · `/api/watchlist_alert_ack` · `/api/multi-tracking/chart-alert-ack`
+
+- **필요할 때:** 목록(표 · 카드)에 "이번에 새로 들어온 종목"을 눈에 띄게 하고, 한 화면에서 눌러 확인하면 다른 화면도 같이 멈추게 할 때.
+- **쓰는 법:** 판정과 확인 상태는 서버가 한 곳(`server.js`의 `breakoutState.alerts`, `new-alert.js`의 `createBoard`)에서 기억한다. 표를 계산할 때 `alerts.update(표 조건 key, 날짜, 종목코드들)`를 부르면 같은 key로 처음 받은 목록은 기준으로만 삼고 그 뒤에 새로 들어온 종목만 켜진다. 표(`/api/watchlist_rank`의 `alerts`)와 멀티 차트(`chart-overview`의 종목별 `alert`)는 서버가 알려 준 종목만 깜박이고, 눌러서 확인하면 위 두 `*-ack` 주소로 서버에 알린다(모든 표 조건에서 그 종목이 꺼지고 `rev`가 올라 다른 화면이 다시 읽는다). 모양은 CSS `.alert-new`(표 행 `style.css`의 `alertBlink`, 멀티 차트 카드 `multi-tracking.css`의 `tileBlink`)이며 색은 `--tc`/`--c`(테마 색)를 쓴다.
+- **하지 말 것:** 새 종목 판정을 화면마다 따로 구현. 확인 상태를 화면에만 두기(서버를 재시작하면 그때 목록이 새 기준이 된다).
+- **지금 쓰는 곳:** 메인 화면 전고 돌파 표(`app.js`의 `window.watchlistAlerts`는 서버 값을 받아 그리기만 한다), 멀티 차트(`public/multi-tracking.js`).
+- **시험:** `dev/tests/watchlist-screen.test.cjs`(서버 판정) · `dev/tests/new-alert-browser.test.cjs` · `dev/tests/multi-chart-browser.test.cjs`.

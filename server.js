@@ -1486,7 +1486,9 @@ app.get('/api/watchlist_groups', async (req, res) => {
 // 두 화면이 몇 초마다 읽어 맞춘다. 표 결과는 마지막으로 계산한 것을 서버가 기억해 멀티 차트 창이 증권사를 따로 부르지 않는다.
 // candle(분봉 크기 '1' · '2' · '3' · '5' · '10'): 멀티 차트 창의 분봉과 전고 돌파 표의 분봉 드롭다운이 같은 값을 쓴다(2026-12-29). 값은 설정 파일 multiTracking.candle에 저장된다.
 // params.amount: '거래대금 돌파' 체크 상태(표 조회가 알려 준다).
-const breakoutState = { date: '', rev: 0, candle: '', params: { grp: '074', days: 10, etf: false, amount: false }, live: new Map(), members: new Map(), manual: [], manualDay: '' };
+const breakoutState = { date: '', rev: 0, candle: '', params: { grp: '074', days: 10, etf: false, amount: false }, live: new Map(), members: new Map(), manual: [], manualDay: '',
+    // 새로 잡힌 종목(2026-12-29): 표를 계산할 때 서버가 한 곳에서 판정 · 기억해 전고 돌파 표와 멀티 차트가 같이 깜박이고 같이 멈춘다(new-alert.js)
+    alerts: require('./new-alert').createBoard(() => { breakoutState.rev++; }) };
 // 표가 그룹 · 기간(일수) · ETF · 거래대금 돌파를 바꿔 조회하면 멀티 차트 창이 그 변화를 알아채도록 rev를 올린다(2026-12-29).
 // 과거 날짜는 목록을 바로 계산하니 바로 올리고, 오늘 표는 새 설정의 결과가 저장된 뒤에 올린다(그 전에는 "다시 조회하는 중" 안내만 보이므로).
 function breakoutParamsChanged(next) {
@@ -1529,7 +1531,7 @@ const breakoutChart = (() => {
     }
     async function list() {
         const current = view(), { grp, days, etf, amount } = breakoutState.params, size = candle();
-        let items = [], source = 'live', message = '';
+        let items = [], source = 'live', message = '', alerts = [];
         if (current.date) {
             const members = breakoutState.members.get(grp);
             if (!members) message = '전고 돌파 표를 한 번 조회한 뒤에 볼 수 있습니다.';
@@ -1539,7 +1541,8 @@ const breakoutChart = (() => {
                 items = result.items || []; source = result.source;
             }
         } else {
-            const live = breakoutState.live.get(watchlistSnapshotKey(grp, days, etf, amount, size));
+            const key = watchlistSnapshotKey(grp, days, etf, amount, size), live = breakoutState.live.get(key);
+            alerts = breakoutState.alerts?.codes(key, today().replaceAll('-', '')) || []; // 새로 잡힌 종목(2026-12-29): 표가 판정해 둔 것을 그대로 쓴다
             if (live) items = live.items; else message = amount ? '거래대금 돌파 표를 이 분봉 크기로 다시 조회하는 중입니다(전고 돌파 표가 열려 있어야 합니다).' : '전고 돌파 표를 한 번 조회한 뒤에 볼 수 있습니다.';
         }
         const { hidden, order } = custom(), hide = new Set(hidden);
@@ -1551,7 +1554,7 @@ const breakoutChart = (() => {
         const detectedOf = item => { if (item.amount_bar && Number.isFinite(item.amount_bar.minute)) return { minute: item.amount_bar.minute, size: item.amount_bar.size || 1, kind: 'amount' }; const at = Date.parse(item.breakout_at || ''); if (!Number.isFinite(at)) return null; const kst = new Date(at + 9 * 3600000); return { minute: kst.getUTCHours() * 60 + kst.getUTCMinutes(), size: 1, kind: 'high' }; };
         const stocks = table.map(item => ({ code: item.stk_cd, name: item.stk_nm || item.stk_cd, market: item.mkt_type || '', theme: themes[item.stk_cd] || '', manual: false, detected: detectedOf(item) }));
         for (const manual of breakoutState.manual) if (!stocks.some(stock => stock.code === manual.code)) stocks.push({ code: manual.code, name: manual.name, market: '', theme: themes[manual.code] || '', manual: true });
-        return { stocks, source, message, hidden: hidden.length };
+        return { stocks, source, message, hidden: hidden.length, alerts };
     }
     function hide(code) { // 멀티 차트에서 숨김: 전고 돌파 표의 숨김(watchlistCustom.hidden)과 같은 값을 바꾼다
         if (!/^[0-9A-Za-z]{6}$/.test(code)) throw Object.assign(new Error('종목코드가 올바르지 않습니다.'), { status: 400 });
@@ -1575,7 +1578,7 @@ const breakoutChart = (() => {
         if (!/^[0-9A-Za-z]{6}$/.test(code) || typeof theme !== 'string') throw Object.assign(new Error('종목코드와 테마가 필요합니다.'), { status: 400 });
         stockThemes.set({ [code]: theme }); bump(); return view();
     }
-    return { view, setDate, setCandle, candle, list, hide, addManual, removeManual, setTheme, custom };
+    return { view, setDate, setCandle, candle, list, ack: code => !!breakoutState.alerts?.ack(code), hide, addManual, removeManual, setTheme, custom };
 })();
 app.get('/api/breakout-view', (req, res) => res.set('Cache-Control', 'no-store').json({ success: true, ...breakoutChart.view(), custom: breakoutChart.custom() }));
 app.put('/api/breakout-view', (req, res) => {
@@ -2038,7 +2041,10 @@ async function watchlistRankHandler(req, res) {
         if (liveSession !== false || resultItems.length) breakoutState.live.set(snapshotKey, { at: Date.now(), items: resultItems });
         if (breakoutState.paramsPending) { breakoutState.paramsPending = false; breakoutState.rev++; } // 표 설정이 바뀐 새 목록이 준비됐으니 멀티 차트가 다시 읽게 한다
         if (liveSession === true && history.pending === 0) watchlistSnapshots.save(seenDay.replaceAll('-', ''), snapshotKey, payload);
-        res.json(payload);
+        // 새로 잡힌 종목: 장중에 계산한 표만 판정한다(저장본 · 장 마감 뒤 조회는 켜진 것만 그대로 보여 준다). payload는 저장본에도 들어가므로 복사해서 붙인다.
+        const alertDay = String(seenDay).replaceAll('-', '');
+        const alerts = liveSession === true ? breakoutState.alerts?.update(snapshotKey, alertDay, resultItems.map(item => item.stk_cd)) : breakoutState.alerts?.codes(snapshotKey, alertDay);
+        res.json({ ...payload, alerts: alerts || [] });
 
     } catch (error) {
         fileLog(`❌ ka01301 에러: ${error.message}`);
@@ -2051,6 +2057,12 @@ async function watchlistRankHandler(req, res) {
     }
 }
 app.get('/api/watchlist_rank', watchlistRankHandler);
+// 새로 잡힌 종목을 눌러 확인(2026-12-29): 서버에 기억해 멀티 차트도 같이 멈추게 한다
+app.post('/api/watchlist_alert_ack', (req, res) => {
+    const code = String(req.body?.code || '');
+    if (!/^[0-9A-Za-z]{6}$/.test(code)) return res.status(400).json({ success: false, error: '종목코드가 올바르지 않습니다.' });
+    res.json({ success: true, cleared: !!breakoutState.alerts.ack(code) });
+});
 // 거래대금 돌파용 앞선 날 최고값을 지금 한 번에 채운다(2026-12-29 배포한 날 한 번 · 이 서버 자신에서만). 평소에는 밤 수집이 알아서 채운다.
 let amountMaxCollectorRef = null;
 app.post('/api/watchlist_amount_max_backfill', (req, res) => {

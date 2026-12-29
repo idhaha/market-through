@@ -707,6 +707,11 @@
         const el = element('div', 'tile'), head = element('div', 'th'), info = element('div', 'info'), plot = element('div', 'plot');
         const canvas = element('canvas'), cross = element('div', 'cross'), selection = element('div', 'selection'), price = element('span', 'price');
         el.dataset.code = stock.code;
+        // 새로 잡힌 종목(2026-12-29): 서버가 판정해 보낸 stock.alert만 깜박인다. 눌러서 확인하면 서버에 알려 전고 돌파 표도 같이 멈춘다.
+        if (CHART && stock.alert) {
+            el.classList.add('alert-new');
+            el.addEventListener('pointerdown', () => { stock.alert = false; el.classList.remove('alert-new'); void request('/api/multi-tracking/chart-alert-ack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: stock.code }) }).catch(() => {}); });
+        }
         if (CHART) { /* 멀티 차트: 끌어서 옮기는 손잡이 · 순번 없음 */ }
         else if (tab === 'reg') head.append(Object.assign(element('span', 'grip', '⠿'), { title: '끌어서 이동' }));
         else head.append(Object.assign(element('span', 'no', stock.no), { title: '순번' }));
@@ -1068,7 +1073,7 @@
         const word = filterWord(), meets = code => strengthMatch(code) && trendMatch(code), base = stocksOfTab();
         const stocks = base.filter(stock => (!word || (stock.name || '').includes(word) || (stock.theme || '').includes(word)) && (pins.has(stock.code) || meets(stock.code))); // 핀은 체결강도 · 추세 조건만 이긴다(찾기에는 지면 숨는다)
         refreshAddPin(base.filter(stock => !pins.has(stock.code) && !meets(stock.code)));
-        const key = JSON.stringify([tab, word, [...pins].sort().join(), $('strong').value, $('trend').value, overview.stocks.map(s => s.theme), tab === 'reg' ? overview.stocks.map(groupNamer(overview.stocks)) : '', tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
+        const key = JSON.stringify([tab, word, [...pins].sort().join(), $('strong').value, $('trend').value, overview.stocks.map(s => s.theme), CHART ? overview.stocks.filter(s => s.alert).map(s => s.code) : '', tab === 'reg' ? overview.stocks.map(groupNamer(overview.stocks)) : '', tab === 'rank' ? rankView : '', stocks.map(s => [s.code, s.list, s.name, s.theme, s.keep, s.no, s.turnover, s.views, s.registered])]);
         const rebuild = key !== structureKey;
         if (rebuild && document.activeElement?.closest?.('.tile select')) return;
         const resized = fitCols(stocksOfTab()); // 거르는 중에도 열 수는 등록 전체 기준(카드 폭이 거름 때문에 커지지 않게, 2026-12-09)

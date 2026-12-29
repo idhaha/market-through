@@ -28,6 +28,7 @@ const publicDir = path.join(__dirname, '..', '..', 'public');
         assert.equal(await bg('#body tr:nth-child(1) td.theme-cell'), rgb(hex[1]), '저장된 색 번호 1(반도체)의 색');
         assert.equal(await bg('#body tr:nth-child(2) td.theme-cell'), rgb(hex[0]), '저장된 색 번호 0(2차전지)의 색');
         assert.equal(await bg('#body2 tr td.theme-cell'), rgb(hex[1]), '다른 표의 같은 테마도 같은 색');
+        assert.equal(await page.locator('#body tr:nth-child(1)').evaluate(el => el.style.getPropertyValue('--tc')), hex[1], '깜박이는 행(.alert-new)이 쓰도록 행에도 같은 색을 둔다');
         assert.equal(await page.locator('#body tr:nth-child(3) td.theme-cell').evaluate(el => el.classList.contains('themed')), false, '테마가 없는 칸은 칠하지 않는다');
         assert.deepEqual(puts, [], '이미 색이 있으면 서버에 쓰지 않는다');
         // 새 테마: 번호를 정해 서버에 더하고(기존 색은 그대로), 표가 다시 그려져도 칠해 둔다

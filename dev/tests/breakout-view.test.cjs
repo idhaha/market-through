@@ -14,7 +14,7 @@ const keyFrom = source.indexOf('const watchlistSnapshotKey =');
 const realKey = vm.runInNewContext(source.slice(keyFrom, source.indexOf('\n', keyFrom) + 1) + 'watchlistSnapshotKey');
 function make({ settings = {}, past = null } = {}) {
     const store = { settings: JSON.parse(JSON.stringify(settings)), themes: {} };
-    const sandbox = { Date, JSON, Object, Array, Set, Math, Promise, Error, String,
+    const sandbox = { Date, JSON, Object, Array, Set, Math, Promise, Error, String, require: name => require(path.join(__dirname, '..', '..', name)),
         readSettingsFile: () => store.settings, writeJsonAtomically: (file, value) => { store.settings = JSON.parse(JSON.stringify(value)); }, SETTINGS_FILE: 'x',
         stockThemes: { all: () => store.themes, set: changes => { for (const [code, text] of Object.entries(changes)) { if (text) store.themes[code] = text; else delete store.themes[code]; } return Object.keys(changes); } }, // 종목 테마 저장소(stock-themes.js) 흉내
         getAccessToken: async () => 't', process: { env: {} }, watchlistSnapshotKey: realKey,

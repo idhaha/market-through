@@ -134,7 +134,7 @@ function buildHandler({ nowText, openDate, closes, minutes = null, candle = '3' 
     } };
     const dailyHttp = { post: async (url, body) => { const code = body.stk_cd.slice(0, 6); calls.ka10081.push(code); return { data: { return_code: 0, stk_dt_pole_chart_qry: dailyRows(closes[code]) }, headers: {} }; } };
     const watchlistScreen = createWatchlistScreen({ http: dailyHttp, now: () => fixed, gapMs: 0 });
-    const programCalls = [], ticks = [], touched = [], hidden = [], marketCache = {}, snapshots = [], pastCalls = [], breakoutState = { date: '', rev: 0, candle, params: {}, live: new Map(), members: new Map(), manual: [], manualDay: '' };
+    const programCalls = [], ticks = [], touched = [], hidden = [], marketCache = {}, snapshots = [], pastCalls = [], breakoutState = { date: '', rev: 0, candle, params: {}, live: new Map(), members: new Map(), manual: [], manualDay: '', alerts: require('../../new-alert').createBoard(() => { breakoutState.rev++; }) };
     const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'programNetBuy', 'stockThemes', 'tradingSession', 'watchlistScreen', 'watchlistBreakoutSeen', 'Date', 'breakoutState', 'watchlistPastDay', 'watchlistPastResult', 'watchlistSnapshots', 'watchlistSnapshotKey', 'watchlistMinutes', 'readSettingsFile', 'tradeState', 'breakoutParamsChanged',
         code + '\nreturn watchlistRankHandler;')({ env: { KIWOOM_APPKEY: 'k', KIWOOM_SECRETKEY: 's' } }, async () => 't', axios, () => {}, marketCache, () => 'K',
         async items => ({ items: items.map(item => ({ ...item, concentration_rate: 7 })) }), () => {}, rankEtf, quiet,
@@ -398,4 +398,27 @@ test('핸들러: 표의 기간(일수)을 바꾸면 새 목록이 준비된 뒤 
     await run({ high_days: '3', date: '2026-11-20' }); // 과거 날짜는 목록을 바로 계산하니 바로 올린다
     await run({ high_days: '2', date: '2026-11-20' });
     assert.equal(breakoutState.rev, afterFirst + 2, '과거 날짜에서 기간을 바꾸면 바로 오른다');
+});
+
+test('핸들러: 새로 잡힌 종목은 서버가 판정해 alerts로 보내고, 처음 받은 목록 · 다시 조회 · 확인한 종목은 켜지 않는다(전고 돌파 표와 멀티 차트가 같이 쓴다)', async () => {
+    const { run, lives, breakoutState } = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes: closesFor() });
+    Object.assign(lives['000002'], { cur: 119, high: 119 }); // 처음에는 신고가가 아니라 통과하지 못한다
+    const first = await run({ high_days: '10' });
+    assert.deepEqual(first.items.map(item => item.stk_cd), ['000001']);
+    assert.deepEqual(first.alerts, [], '처음 받은 목록은 기준이라 깜박이지 않는다');
+    assert.deepEqual((await run({ high_days: '10' })).alerts, [], '같은 목록을 다시 조회해도 그대로');
+    Object.assign(lives['000002'], { cur: 125, high: 125 }); // 이제 통과: 새로 잡힌 종목
+    const rev = breakoutState.rev, second = await run({ high_days: '10' });
+    assert.deepEqual(second.items.map(item => item.stk_cd).sort(), ['000001', '000002']);
+    assert.deepEqual(second.alerts, ['000002'], '새로 들어온 종목만 켜진다');
+    assert.ok(breakoutState.rev > rev, '멀티 차트가 다시 읽게 rev가 오른다');
+    assert.deepEqual((await run({ high_days: '10' })).alerts, ['000002'], '확인하기 전에는 다시 조회해도 계속 켜져 있다');
+    assert.deepEqual(breakoutState.alerts.codes('x', '20261222'), [], '모르는 표 조건은 비어 있다');
+    const rev2 = breakoutState.rev;
+    assert.equal(breakoutState.alerts.ack('000002'), true, '멀티 차트에서 눌러 확인하면');
+    assert.ok(breakoutState.rev > rev2, '다른 화면이 알아채도록 rev가 오른다');
+    assert.deepEqual((await run({ high_days: '10' })).alerts, [], '전고 돌파 표에서도 꺼진다');
+    assert.equal(breakoutState.alerts.ack('000002'), false, '이미 확인한 종목은 아무것도 바꾸지 않는다');
+    const other = await run({ high_days: '5' });
+    assert.deepEqual(other.alerts, [], '기간을 바꾼 표는 새 기준에서 시작한다');
 });

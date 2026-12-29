@@ -10,8 +10,9 @@
     const mainOf = cell => (cell.dataset.sortValue || '').trim();
     function paint(cell) {
         const main = mainOf(cell), hex = main && colors[main] != null ? window.ThemePalette.hexOf(colors, main) : '';
-        if (hex) { if (cell.style.getPropertyValue('--tc') !== hex) cell.style.setProperty('--tc', hex); cell.classList.add('themed'); }
-        else { if (cell.style.getPropertyValue('--tc')) cell.style.removeProperty('--tc'); cell.classList.remove('themed'); }
+        const row = cell.parentElement; // 깜박이는 행(.alert-new)이 같은 색을 쓰도록 행에도 둔다
+        if (hex) { if (cell.style.getPropertyValue('--tc') !== hex) cell.style.setProperty('--tc', hex); if (row && row.style.getPropertyValue('--tc') !== hex) row.style.setProperty('--tc', hex); cell.classList.add('themed'); }
+        else { if (cell.style.getPropertyValue('--tc')) cell.style.removeProperty('--tc'); if (row?.style.getPropertyValue('--tc')) row.style.removeProperty('--tc'); cell.classList.remove('themed'); }
     }
     async function ensure() {
         if (!loaded || failed || saving) return;

@@ -41,6 +41,10 @@ main{padding:8px}
 .tile{background:#fff;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;min-width:0}
 .group .tile{border-color:var(--c)}
 .tile.dragging{opacity:.35}
+/* 새로 잡힌 종목(2026-12-29): 머리줄과 한 줄 정보가 테마 색으로 깜박이고, 카드를 누르면 멈춘다 */
+@keyframes tileBlink{0%,100%{background:var(--c);color:#fff}50%{background:transparent}}
+.tile.alert-new .th,.tile.alert-new .info{animation:tileBlink 1s ease-in-out infinite}
+.tile.alert-new .th .name,.tile.alert-new .th .price{color:inherit}
 .tile.before{box-shadow:-4px 0 0 #0f172a}
 .th{display:flex;gap:5px;align-items:center;padding:3px 5px;white-space:nowrap}
 .pin{flex:none;margin-left:auto;width:22px;height:20px;padding:0;border:0;background:transparent;color:#94a3b8;cursor:pointer;display:flex;align-items:center;justify-content:center}

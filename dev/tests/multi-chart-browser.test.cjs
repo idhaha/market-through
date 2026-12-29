@@ -59,7 +59,7 @@ stocks.slice(0, 7).forEach((stock, i) => { // 마지막 종목은 자료 없음
 
 const session = req => /sid=admin/.test(req.headers.cookie || '') ? { email: 'admin@x' } : null;
 // 전고 돌파 표와 같은 상태를 흉내 낸다(서버의 breakoutChart와 같은 인터페이스)
-const state = { date: '', rev: 1, hidden: new Set(), manual: [], themes: {}, candle: '3', amount: false };
+const state = { date: '', rev: 1, hidden: new Set(), manual: [], themes: {}, candle: '3', amount: false, alerts: new Set() };
 const table = { '': ['100001', '100002', '100003', '100004'], '2026-12-07': ['100005', '100006'] };
 const nameOf = code => '시험종목' + (code - 100000);
 const themeOf = code => state.themes[code] ?? (code <= 100002 ? '반도체' : code <= 100004 ? '2차전지' : '');
@@ -69,7 +69,8 @@ const breakout = {
     setCandle: value => { calls.push(['candle', value]); if (value !== state.candle) { state.candle = value; state.rev++; } return breakout.view(); },
     setDate: date => { calls.push(['date', date]); if (date !== state.date) { state.date = date; state.rev++; } return breakout.view(); },
     list: async () => ({ stocks: [...table[state.date].filter(code => !state.hidden.has(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: themeOf(+code), manual: false, detected: code === '100001' && !state.date ? { minute: 600, size: 3, kind: 'amount' } : null })), ...state.manual.filter(code => !table[state.date].includes(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: '', manual: true }))],
-        source: state.date ? 'snapshot' : 'live', message: '', hidden: state.hidden.size }),
+        source: state.date ? 'snapshot' : 'live', message: '', hidden: state.hidden.size, alerts: state.date ? [] : [...state.alerts] }),
+    ack: code => { calls.push(['ack', code]); const had = state.alerts.delete(code); if (had) state.rev++; return had; }, // 서버가 기억하는 "새로 잡힌 종목"(전고 돌파 표도 같이 쓴다)
     hide: code => { calls.push(['hide', code]); state.hidden.add(code); state.manual = state.manual.filter(item => item !== code); state.rev++; return breakout.view(); },
     setTheme: (code, theme) => { calls.push(['theme', code, theme]); state.themes[code] = theme; state.rev++; return breakout.view(); },
     addManual: code => { calls.push(['manual', code]); if (!state.manual.includes(code)) state.manual.push(code); state.rev++; return breakout.view(); },
@@ -239,6 +240,26 @@ const tracking = createMultiTracking({
         assert.ok(fraction > .2 && fraction < .35, '10:00(08:00부터 120분 · 3분봉 가운데) 근처: ' + fraction);
         assert.equal((await orange('100002')).xs.length, 0, '감지하지 않은 종목에는 표시가 없다');
         if (process.env.MT_SHOT) await page.locator('.tile[data-code="100001"]').screenshot({ path: path.join(process.env.MT_SHOT, 'multi-chart-detected.png') });
+        // 5-2b. 새로 잡힌 종목 깜박임(2026-12-29): 처음 보이는 목록은 깜박이지 않고, 표에 새로 들어온 종목 카드만 테마 색으로 깜박이다가 누르면 멈춘다
+        assert.equal(await page.locator('.tile.alert-new').count(), 0, '서버가 알려 주지 않은 종목은 깜박이지 않는다');
+        table[''].push('100007'); state.alerts.add('100007'); state.rev++;
+        await page.waitForSelector('.tile[data-code="100007"].alert-new', { timeout: 8000 });
+        assert.equal(await page.locator('.tile.alert-new').count(), 1, '새로 들어온 종목 한 곳만 깜박인다');
+        assert.equal(await page.locator('.tile[data-code="100007"] .th').evaluate(el => getComputedStyle(el).animationName), 'tileBlink');
+        assert.equal(await page.locator('.tile[data-code="100001"] .th').evaluate(el => getComputedStyle(el).animationName), 'none', '기존 종목은 깜박이지 않는다');
+        await page.locator('.tile[data-code="100007"] .th').dispatchEvent('pointerdown');
+        assert.equal(await page.locator('.tile.alert-new').count(), 0, '카드를 누르면 멈춘다');
+        await page.waitForFunction(() => true); await page.waitForTimeout(300);
+        assert.deepEqual(calls.filter(call => call[0] === 'ack'), [['ack', '100007']], '눌렀다고 서버에 알려 전고 돌파 표도 같이 멈춘다');
+        assert.equal(state.alerts.has('100007'), false);
+        state.rev++; await page.waitForTimeout(1500);
+        assert.equal(await page.locator('.tile.alert-new').count(), 0, '다시 불러와도 확인한 종목은 깜박이지 않는다');
+        // 다른 화면(전고 돌파 표)에서 확인해 서버가 끄면 이 창도 따라 멈춘다
+        state.alerts.add('100002'); state.rev++;
+        await page.waitForSelector('.tile[data-code="100002"].alert-new', { timeout: 8000 });
+        state.alerts.delete('100002'); state.rev++;
+        await page.waitForFunction(() => !document.querySelector('.tile.alert-new'), null, { timeout: 8000 });
+        table[''].pop(); state.rev++; await page.waitForFunction(() => !document.querySelector('.tile[data-code="100007"]'), null, { timeout: 8000 });
         // 5-3. 오늘 자료를 일부만 다시 받아도(since) 가격 종류(선 · 캔들)가 바뀌지 않는다(2026-12-29): 바뀌면 화면이 아침부터의 선을 버리고 최근 몇 분의 캔들만 남겼다
         const part = async since => (await tracking.data({ date: '2026-12-08', codes: '100001', since: String(since), chart: '1' })).stocks['100001'];
         const whole = await part(0), recent = await part(840);

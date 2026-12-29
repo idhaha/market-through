@@ -1429,6 +1429,12 @@ async function loadTransactionRank({ refreshMarketCharts = true, reportStatus = 
 /**
  * 관심종목 테이블 렌더링(2026-12-23): 서버가 정배열 · N일 신고가 조건을 통과한 종목만 거래대금 큰 순서로 보낸다. 칸은 거래대금 상위 표와 같다.
  */
+// 새로 잡힌 종목(2026-12-29): 표에 새로 들어온 종목 행을 테마 색으로 깜박이고, 행을 누르면 멈춘다(공용 new-alert.js)
+// 서버가 표를 계산하며 판정해 보낸 목록(payload.alerts)만 깜박인다. 멀티 차트에서 확인해도 서버가 기억해 다음 조회에서 꺼진다.
+// 눌러서 확인한 종목은 서버가 끌 때까지 이 화면에서 다시 켜지 않는다(서버에 알리는 요청보다 다음 조회가 먼저 도착해도 깜박임이 되살아나지 않게).
+window.watchlistAlerts = { on: new Set(), acked: new Set(),
+    set(codes) { const list = Array.isArray(codes) ? codes : []; this.acked = new Set([...this.acked].filter(code => list.includes(code))); this.on = new Set(list.filter(code => !this.acked.has(code))); },
+    has(code) { return this.on.has(code); }, clear(code) { this.acked.add(code); return this.on.delete(code); } };
 function renderWatchlistTable(stocks) {
     const tbody = document.getElementById('watchlistBody');
     if (!tbody) return;
@@ -1459,7 +1465,7 @@ function renderWatchlistTable(stocks) {
         const marked = custom.marked.includes(stock.stk_cd);
 
         return `
-            <tr class="fade-in${marked ? ' watchlist-marked' : ''}" draggable="true" data-watch-code="${stock.stk_cd}" ${window.rankChartRowAttributes(stock)}>
+            <tr class="fade-in${marked ? ' watchlist-marked' : ''}${window.watchlistAlerts?.has(stock.stk_cd) ? ' alert-new' : ''}" draggable="true" data-watch-code="${stock.stk_cd}" ${window.rankChartRowAttributes(stock)}>
                 <td class="align-right watchlist-rank-cell" data-code="${stock.stk_cd}" data-name="${encodeURIComponent(name)}" title="눌러서 표시 · 삭제 · 순서 바꾸기">${marked ? '★' : ''}${index + 1}</td>
                 <td class="market-type">${marketLabel}</td>
                 ${themeCellHtml(stock.stk_cd, stock.theme)}
@@ -1572,6 +1578,7 @@ async function loadWatchlistRank() {
             const items = result.items || [];
             console.log(`[Watchlist] Items loaded: ${items.length}`);
             lastWatchlistItems = items;
+            window.watchlistAlerts?.set(dateAtRequest ? [] : result.alerts);
             renderWatchlistTable(items);
             showWatchlistStatus(result.meta);
             window.WatchlistDate?.mark?.(result);
@@ -1835,6 +1842,13 @@ if (watchlistGroupSelect) {
         [codes[from], codes[to]] = [codes[to], codes[from]];
         watchlistCustom.order = codes;
     };
+    watchlistBody?.addEventListener('click', event => {
+        const alertRow = event.target.closest?.('tr.alert-new');
+        if (alertRow) {
+            window.watchlistAlerts?.clear(alertRow.dataset.watchCode); alertRow.classList.remove('alert-new');
+            fetch('/api/watchlist_alert_ack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: alertRow.dataset.watchCode }) }).catch(() => {}); // 서버에 알려 멀티 차트도 멈추게
+        }
+    });
     watchlistBody?.addEventListener('click', event => {
         const cell = event.target.closest?.('.watchlist-rank-cell');
         if (!cell) return;

@@ -779,6 +779,9 @@ input:checked+.slider:before {
 .theme-cell { cursor: pointer; white-space: nowrap; text-align: center; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary, inherit); }
 .theme-cell:hover { text-decoration: underline; }
 /* 테마 칸 배경(2026-12-29): 멀티 트래킹 · 멀티 차트의 테마 테두리와 같은 색(theme-colors.js가 --tc를 넣는다) */
+/* 새로 잡힌 종목 행(2026-12-29): 테마 칸만 빼고 모든 칸 배경이 테마 색으로 깜박이다가, 행을 누르면 멈추고 테마 칸 색만 남는다 */
+@keyframes alertBlink { 0%, 100% { background-color: var(--tc, #f59e0b); color: #fff; } 50% { background-color: transparent; } }
+tr.alert-new > td:not(.theme-cell) { animation: alertBlink 1s ease-in-out infinite; }
 .theme-cell.themed { background: var(--tc); color: #fff; font-weight: 600; text-shadow: 0 0 1px rgba(0,0,0,.25); }
 .theme-cell.theme-empty { color: var(--text-muted); opacity: .55; text-align: center; }
 .theme-popover { position: fixed; z-index: 10050; min-width: 170px; max-width: 280px; padding: 8px; border: 1px solid var(--border-color, #cbd5e1); border-radius: 8px;
@@ -3469,6 +3472,8 @@ body.col-resizing { cursor:col-resize; user-select:none; }
 #watchlistBody tr.watchlist-drop-after { box-shadow: 0 2px 0 #2563eb inset; }
 
 /* 메인창 테마 편집 창(2026-12-24) */
+/* 종목을 찾을 때 창 높이가 변해도 윗부분은 그대로 두고 아래만 변하게 한다(2026-12-29): 위에서 일정한 거리에 붙인다 */
+.theme-mgr-modal { align-items: flex-start !important; padding-top: 7vh; box-sizing: border-box; }
 .theme-mgr-content { max-width: 560px; max-height: 86vh; }
 .theme-mgr-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .theme-mgr-list { overflow-y: auto; max-height: 62vh; border: 1px solid var(--border-color); border-radius: 8px; }

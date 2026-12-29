@@ -130,7 +130,7 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         if (!breakout) throw failure('멀티 차트를 쓸 수 없습니다.', 404);
         const view = breakout.view(), listed = await breakout.list();
         const today = kstDay(now()), minute = kstMinute(now());
-        const stocks = listed.stocks.map(stock => ({ code: stock.code, name: stock.name, market: stock.market, theme: stock.theme || '', keep: false, manual: !!stock.manual, detected: stock.detected || null }));
+        const stocks = listed.stocks.map(stock => ({ code: stock.code, name: stock.name, market: stock.market, theme: stock.theme || '', keep: false, manual: !!stock.manual, detected: stock.detected || null, alert: !stock.manual && !!listed.alerts?.includes(stock.code) }));
         const codes = stocks.map(stock => stock.code);
         const dates = savedDates(codes, today), trading = openDay(today);
         const sessionDay = view.date || shownDay(codes, today, minute);
@@ -316,7 +316,7 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
     const expired = '멀티 트래킹 창 연결이 끝났습니다(서버 재시작 등). 메인 화면에서 멀티 트래킹 버튼을 다시 누르세요.';
     const tidy = () => { const t = now(); for (const map of [launches, grants]) for (const [key, value] of map) if (value.expiresAt <= t) map.delete(key); };
     const exchangePath = '/multi-tracking/window-exchange';
-    const windowPaths = ['/multi-tracking/overview', '/multi-tracking/data', '/multi-tracking/arrange', '/multi-tracking/settings', '/multi-tracking/day-ma', '/multi-tracking/chart-overview', '/multi-tracking/chart-view', '/multi-tracking/chart-hide', '/multi-tracking/chart-manual', '/multi-tracking/chart-theme', '/multi-tracking/stock-search', '/market-alerts', '/market-alerts/acknowledge']; // 창 토큰으로 쓸 수 있는 곳
+    const windowPaths = ['/multi-tracking/overview', '/multi-tracking/data', '/multi-tracking/arrange', '/multi-tracking/settings', '/multi-tracking/day-ma', '/multi-tracking/chart-overview', '/multi-tracking/chart-view', '/multi-tracking/chart-hide', '/multi-tracking/chart-manual', '/multi-tracking/chart-theme', '/multi-tracking/chart-alert-ack', '/multi-tracking/stock-search', '/market-alerts', '/market-alerts/acknowledge']; // 창 토큰으로 쓸 수 있는 곳
     const handles = req => (req.path === exchangePath && !!req.headers['x-mt-launch']) || (!!req.headers['x-mt-token'] && windowPaths.includes(req.path));
     function authorize(req, res, next) {
         if (req.path === exchangePath) {
@@ -366,6 +366,7 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         app.get('/api/multi-tracking/chart-view', route((req, res) => { if (!breakout) throw failure('멀티 차트를 쓸 수 없습니다.', 404); res.json({ success: true, ...breakout.view() }); }));
         app.put('/api/multi-tracking/chart-view', route((req, res) => { if (!breakout) throw failure('멀티 차트를 쓸 수 없습니다.', 404); res.json({ success: true, ...(req.body?.candle != null && breakout.setCandle ? breakout.setCandle(req.body.candle) : breakout.setDate(req.body?.date)) }); }));
         app.put('/api/multi-tracking/chart-theme', route((req, res) => { if (!breakout?.setTheme) throw failure('멀티 차트를 쓸 수 없습니다.', 404); res.json({ success: true, ...breakout.setTheme(String(req.body?.code || ''), String(req.body?.theme ?? '')) }); }));
+        app.post('/api/multi-tracking/chart-alert-ack', route((req, res) => { if (!breakout?.ack) throw failure('멀티 차트를 쓸 수 없습니다.', 404); const code = String(req.body?.code || ''); if (!/^[0-9A-Za-z]{6}$/.test(code)) throw failure('종목코드가 올바르지 않습니다.', 400); res.json({ success: true, cleared: !!breakout.ack(code) }); })); // 새로 잡힌 종목을 눌러 확인(2026-12-29): 전고 돌파 표도 같이 멈춘다
         app.post('/api/multi-tracking/chart-hide', route((req, res) => { if (!breakout) throw failure('멀티 차트를 쓸 수 없습니다.', 404); res.json({ success: true, ...breakout.hide(String(req.body?.code || '')) }); }));
         app.post('/api/multi-tracking/chart-manual', route((req, res) => {
             if (!breakout) throw failure('멀티 차트를 쓸 수 없습니다.', 404);
