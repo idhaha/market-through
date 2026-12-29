@@ -14,7 +14,15 @@ const kiwoomGates = require('./kiwoom-gate').createKiwoomGates({ log: message =>
     keyOptions: kiwoomGateMain ? { main: { perApi: Math.max(1, Number(kiwoomGateMain[1])), total: Math.max(1, Number(kiwoomGateMain[2])) } } : {} }).install(axios);
 // 키움이 기본 앱키 토큰을 거부하면(8005) 그 토큰을 버리고 다음 호출에서 한 번 새로 받는다(2026-11-22).
 kiwoomGates.onTokenRejected((key, token) => { if (key === 'main') rejectMainKiwoomToken(token); });
+// TR별 전송 건수(2026-12-29): 최근 10분 동안 보낸 건수를 TR별로 남겨 ka90008 같은 호출량을 잰다(호출 이전 판단용, 동작에는 영향 없음).
+const kiwoomGateSentBefore = new Map();
 setInterval(() => {
+    for (const g of kiwoomGates.stats()) {
+        const before = kiwoomGateSentBefore.get(g.key) || {}, now = {}, delta = [];
+        for (const [id, v] of Object.entries(g.byApi)) { now[id] = v.sent; const d = v.sent - (before[id] || 0); if (d > 0) delta.push([id, d]); }
+        kiwoomGateSentBefore.set(g.key, now);
+        if (delta.length) fileLog(`[키움 관문 전송] ${g.key} 앱키 · 최근 10분 ${delta.reduce((s, [, d]) => s + d, 0)}건 · ` + delta.sort((a, b) => b[1] - a[1]).map(([id, d]) => `${id} ${d}`).join(', '));
+    }
     for (const g of kiwoomGates.stats()) if (g.waited || g.limited) fileLog(`[키움 관문] ${g.key} 앱키 · 보냄 ${g.sent} · 기다림 ${g.waited}(평균 ${Math.round(g.waitMs / Math.max(1, g.waited))}ms) · 한도 초과 ${g.limited} · ` + Object.entries(g.byApi).filter(([, v]) => v.waited || v.limited).map(([id, v]) => `${id} 기다림 ${v.waited} 초과 ${v.limited}`).join(', '));
 }, 10 * 60000).unref();
 const kisHttp = require('./kis-http').createKisHttp({ http: axios });
