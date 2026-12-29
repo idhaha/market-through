@@ -524,10 +524,15 @@
             }
         }
         window.RankChartAxis.todayButton(panel,'[data-chart-mode="minute"]',()=>state.mode,()=>{todayOnly=true;draw();void load(false,true);});
-        async function load(append = false, refresh = false) {
+        // 2026-12-30: 키움 분봉 한도 초과(429)로 조회가 실패하면 쏠림율이 0으로 남고 다음 사용자 조작까지 회복하지 않았다(오라클 12/29 측정).
+        // 429만 짧은 간격으로 최대 3번 자동으로 다시 조회한다. 사용자가 종목 · 모드 · 더 불러오기를 새로 시작하면(state.request가 바뀜) 취소한다.
+        const retryDelays = () => window.rankChartRetryDelays || [3000, 8000, 15000];
+        let retryTimer = null, retryCount = 0;
+        async function load(append = false, refresh = false, retrying = false) {
             if(window.rankManagedChartRefresh && !window.rankChartRefreshStarted)return;
             if (!state.selection || (append && state.busy)) return;
             let recover = false;
+            clearTimeout(retryTimer); if (!retrying) retryCount = 0;
             if(append){window.RankChartAxis.showHistory();todayOnly=false;}else if(!refresh){todayOnly=true;}
             state.historyError='';
             const previous = { points: state.points, start: state.start, visible: state.visible };
@@ -564,6 +569,7 @@
                 }
                 // 자동 갱신(refresh)은 첫 쪽만 다시 받는다. 이미 더 과거 쪽까지 받아 두었으면 다음 쪽 커서를 첫 쪽 것으로 되돌리지 않는다
                 // (2026-11-23 오라클 측정: 과거 구간을 다 채운 뒤 갱신이 커서를 구간 끝 날짜로 되돌려, 더 불러오기가 구간 11쪽을 다시 받았다).
+                retryCount = 0;
                 const keepCursor = refresh && previous.points.length && result.points.length && previous.points[0].time < result.points[0].time;
                 if (!keepCursor) { state.cursor = result.cursor; state.hasMore = result.has_more; }
                 state.historyProgress=result.history_progress;state.historyError=result.partial ? result.notice || '거래대금 일부 조회 실패' : '';
@@ -597,9 +603,12 @@
             } catch (error) {
                 if (request !== state.request || error.name === 'AbortError') return;
                 state.historyError=error.message;
+                const rateLimited = error.status === 429 || /status code 429/.test(error.message);
+                const retryDelay = rateLimited && (!refresh || retrying) ? retryDelays()[retryCount] : undefined;
                 window.setRankCardConnection?.('#' + chartKey + 'ChartPanel', false);
                 if (!append && !refresh) { state.points = state.points.filter(p=>Number.isFinite(p.stock_price)); state.start = 0; state.visible = state.points.length; }
-                status.textContent = `${error.message} · ${refresh ? '다음 갱신 주기에 다시 조회합니다.' : append ? '추가 조회 버튼으로 다시 시도하세요.' : '일/분 버튼으로 다시 시도하세요.'}`;
+                status.textContent = `${error.message} · ${retryDelay !== undefined ? `증권사 호출 한도 초과 · ${Math.round(retryDelay / 1000 * 10) / 10}초 뒤 자동으로 다시 조회합니다(${retryCount + 1}/${retryDelays().length}).` : refresh ? '다음 갱신 주기에 다시 조회합니다.' : append ? '추가 조회 버튼으로 다시 시도하세요.' : '일/분 버튼으로 다시 시도하세요.'}`;
+                if (retryDelay !== undefined) { retryCount++; retryTimer = setTimeout(() => { if (request === state.request && !state.busy) void load(append, !append, true); }, retryDelay); }
                 if (error.message.includes('만료')) { state.cursor = null; state.hasMore = false; }
                 // 2026-11-16: the server forgot the history cursor (30 minutes or a restart). Read the first page again for a new
                 // session (keeping the minutes already shown); the history read then continues from it.
