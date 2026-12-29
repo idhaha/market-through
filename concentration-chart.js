@@ -401,6 +401,11 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
     }
     // 거래대금 돌파용(2026-12-29, amount-max-collect.js): 한 종목의 끝난 하루 1분봉 행. 저장 파일이 있으면 그대로 읽고(증권사 호출 없음), 없으면 키움에서 받되 새로 저장하지는 않는다
     // (등록 종목이 아닌 표 종목의 1분봉 파일이 정리 대상 없이 쌓이지 않게).
+    // 저장된 지난날 1분봉만 읽는다(증권사 호출 없음). 없으면 null.
+    function storedMinuteRows(code, day) {
+        if (!/^[0-9A-Za-z]{6}$/.test(code) || !/^\d{8}$/.test(day) || day >= kstToday()) return null;
+        return minuteStore.read(`${code}_AL`, day)?.rows || null;
+    }
     async function fetchMinuteRows(code, day) {
         if (!/^[0-9A-Za-z]{6}$/.test(code) || !/^\d{8}$/.test(day)) throw new Error('종목코드 또는 날짜가 올바르지 않습니다.');
         const token = await getAccessToken((process.env.KIWOOM_APPKEY || '').trim(), (process.env.KIWOOM_SECRETKEY || '').trim());
@@ -510,7 +515,7 @@ function createConcentrationChartService({ axios, getAccessToken, marketCache, n
             };
         } finally { session.busy = false; }
     }
-    return { query, collectMinuteDay, fetchMinuteRows, resolveStock, searchStocks, searchStocksReady, isEtf, marketsOf, namesOf, refreshStockDirectory, startStockDirectorySchedule };
+    return { query, collectMinuteDay, fetchMinuteRows, storedMinuteRows, resolveStock, searchStocks, searchStocksReady, isEtf, marketsOf, namesOf, refreshStockDirectory, startStockDirectorySchedule };
 }
 
 module.exports = { createConcentrationChartService, calculatePoints, dailyTurnover, barKey, MINUTE_SCOPES, recentCompletedFiveBars, alignedFiveBarDebug };

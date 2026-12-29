@@ -210,6 +210,36 @@ function createBrokerTurnoverData({ broker, directory, transport, http, getToken
     }
     function start(){if(timer)return;syncStreams();const run=()=>{try{flush();syncStreams();const m=Math.floor(now()/60000);if(m!==archiveMinute){store.archiveCompleted();archiveMinute=m;}}catch{}};timer=setInterval(run,1000);timer.unref?.();}
     function setBackgroundStocks(codes){const next=[...new Set(codes.filter(validCode))];if(JSON.stringify(next)!==JSON.stringify(backgroundStocks)){backgroundStocks=next;syncStreams();}}
-    return {store,receive,flush,watchStock,setBackgroundStocks,amounts,start,stop:()=>{clearInterval(timer);timer=null;transport.setStreams('turnover',[]);},streamStatus:transport.streamStatus};
+    // 거래대금 돌파용(2026-12-29, amount-max-collect.js): 한 종목의 끝난 하루 1분봉 거래대금을 LS t8452로 받는다(통합 거래소, 저장하지 않음).
+    // 키움 호출이 429로 막힐 때 키움 대신 쓴다. 호출 줄은 위 post 큐(1.1초)를 같이 써서 쏠림율 t8452와 겹치지 않는다.
+    // 돌려주는 행: {cntr_tm: 'YYYYMMDDHHMMSS'(봉 시작 시각, 키움과 같은 표기), amount: 그 분 거래대금(백만원)}.
+    async function minuteRows(code, day) {
+        if (broker!=='ls' || !validCode(code) || !/^\d{8}$/.test(day)) throw failure('LS 분봉 종목코드 또는 날짜가 올바르지 않습니다',400);
+        const rows=new Map(), seen=new Set(); let cts_date='',cts_time='',continuationKey='';
+        for(let page=0;page<8;page++) {
+            const params={shcode:code,qrycnt:500,sdate:day,edate:day,cts_date,comp_yn:'N',ncnt:1,nday:'0',stime:'',etime:'',cts_time,exchgubun:'U',krx_mmk_gubun:''};
+            const response=await post('t8452','stock/chart',params,{tr_cont:page?'Y':'N',tr_cont_key:continuationKey});
+            continuationKey=String(response.headers.tr_cont_key || '');
+            const values=response.data.t8452OutBlock1;
+            if(!Array.isArray(values)) throw failure('LS t8452 분봉 응답 형식 오류',502);
+            let oldest='';
+            for(const row of values) {
+                const date=String(row.date || ''), clock=String(row.time || '').slice(0,6);
+                if(!/^\d{8}$/.test(date) || !/^\d{6}$/.test(clock)) continue;
+                if(!oldest || `${date}${clock}`<oldest) oldest=`${date}${clock}`;
+                const amount=Number(String(row.value ?? '').replaceAll(',','').trim());
+                if(date!==day || !Number.isFinite(amount) || amount<0) continue;
+                const start=lsMinuteTime(date,clock); // LS 분봉 시각은 구간 끝(09:01 -> 09:00), 15:30 종가 봉은 그대로
+                rows.set(start,{cntr_tm:new Date(start+9*3600000).toISOString().slice(0,19).replace(/\D/g,''),amount});
+            }
+            const out=response.data.t8452OutBlock || {}, nextDate=String(out.cts_date || '').trim();
+            if(!values.length || !nextDate || !oldest || oldest.slice(0,8)<day) break;
+            const key=`${oldest.slice(0,8)}:${oldest.slice(8)}`; if(seen.has(key)) break; seen.add(key);
+            cts_date=oldest.slice(0,8); cts_time=oldest.slice(8);
+            if(page===7) throw failure('LS 분봉 연속조회 한도 도달',502);
+        }
+        return [...rows.values()].sort((a,b)=>a.cntr_tm.localeCompare(b.cntr_tm));
+    }
+    return {store,minuteRows,receive,flush,watchStock,setBackgroundStocks,amounts,start,stop:()=>{clearInterval(timer);timer=null;transport.setStreams('turnover',[]);},streamStatus:transport.streamStatus};
 }
 module.exports={createBrokerTurnoverData,million,marketCodes,lsMinuteTime};

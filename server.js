@@ -3812,7 +3812,8 @@ app.listen(PORT, async () => {
     const collectSupplyFiles = () => supplyCollector.tick().catch(error => fileLog('[등록 종목 수집] 실패: ' + error.message));
     collectSupplyFiles(); setInterval(collectSupplyFiles, 60000).unref();
     // 거래대금 돌파용 앞선 날의 분봉 최고 거래대금: 장이 끝난 뒤(20:10~) 표에 보인 종목의 20거래일치를 1분봉에서 채운다(amount-max-collect.js).
-    const amountMaxCollector = require('./amount-max-collect').createAmountMaxCollector({ minutes: watchlistMinutes, fetchRows: (code, day) => concentrationChartService.fetchMinuteRows(code, day),
+    const amountMaxCollector = require('./amount-max-collect').createAmountMaxCollector({ minutes: watchlistMinutes, fetchRows: async (code, day) => concentrationChartService.storedMinuteRows(code, day) || lsTurnoverData.minuteRows(code, day), // 저장된 1분봉이 있으면 호출 없이, 없으면 키움 대신 LS(t8452)에서(2026-12-29 키움 429 때문)
+       
         openDate: day => tradingSession.openDate(day), busy: () => supplyCollector.busy(), log: message => fileLog(message) });
     amountMaxCollectorRef = amountMaxCollector;
     const collectAmountMax = () => amountMaxCollector.tick().catch(error => fileLog('[거래대금 최고값 수집] 실패: ' + error.message));

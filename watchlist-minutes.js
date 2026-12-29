@@ -173,7 +173,8 @@ function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, o
             const time = String(row?.cntr_tm || '');
             if (time.length < 12) continue;
             const minute = Number(time.slice(8, 10)) * 60 + Number(time.slice(10, 12));
-            const amount = Math.abs(Number(String(row.cur_prc ?? '').replace(/[,+\s]/g, ''))) * Math.abs(Number(String(row.trde_qty ?? '').replace(/[,+\s]/g, ''))) / 1e6;
+            // amount(백만원)가 있으면(LS 분봉의 실제 거래대금) 그대로, 없으면 키움 분봉의 종가 × 거래량으로 추정한다.
+            const amount = row.amount !== undefined ? Number(row.amount) : Math.abs(Number(String(row.cur_prc ?? '').replace(/[,+\s]/g, ''))) * Math.abs(Number(String(row.trde_qty ?? '').replace(/[,+\s]/g, ''))) / 1e6;
             if (!(minute >= OPEN && minute <= CLOSE) || !Number.isFinite(amount)) continue;
             amounts.set(minute, (amounts.get(minute) || 0) + amount);
         }
