@@ -14,7 +14,8 @@ test('거래대금은 바로 앞 기록과 2분 안일 때만 차이로 남기�
     store.recordTicks('20261228', 700, [tick('000001', 1100, 900)]);   // 표를 닫아 둔 97분 뒤: 막대 없음
     store.recordTicks('20261228', 701, [tick('000001', 1105, 910)]);   // +10
     const { amount, strength } = store.read('000001', '20261228');
-    assert.deepEqual(amount, [[601, 30], [603, 40], [701, 10]]);
+    assert.deepEqual(amount, [[601, 30], [602, 20], [603, 20], [701, 10]], '비어 있던 602분의 거래대금을 603분에 몰지 않고 두 분에 반씩 나눈다(2026-12-29)');
+    assert.deepEqual(store.read('000001', '20261228').estimated, [602, 603]);
     assert.equal(strength.length, 5);
 });
 
@@ -160,4 +161,19 @@ test('거래대금 돌파: 기간(N거래일)은 휴장일 · 주말을 건너�
     assert.equal(store.amountBreak('000001', '20261228', { size: 1, days: 2 }).pass, false, '2일이면 12/23의 2000을 넘어야 한다');
     assert.equal(store.amountBreak('000001', '20261228', { size: 1, days: 2 }).covered, 2);
     assert.equal(store.amountBreak('000001', '20261228', { size: 1, days: 3 }).covered, 2, '값이 없는 날은 건너뛰고 있는 날만 쓴다');
+});
+
+test('거래대금 돌파 판정: 표를 조회하지 않아 비어 있던 분의 거래대금을 한 분에 몰지 않는다(몰았다면 실제보다 크게 잡혀 틀리게 통과했다)', () => {
+    const store = createWatchlistMinutes({ directory: tmp() });
+    store.setMaxima('20261224', '000001', [500, 500, 500, 500, 500]);
+    // 10:00(600) 누적 100 → 10:02(602) 누적 1,100: 한 분이 비어 있고 그 사이 +1,000이 났다. 어느 분에 났는지는 모른다.
+    store.recordTicks('20261228', 600, [tick('000001', 1000, 100)]);
+    store.recordTicks('20261228', 602, [tick('000001', 1100, 1100)]);
+    assert.deepEqual(store.read('000001', '20261228').amount, [[601, 500], [602, 500]], '차트에는 두 분에 반씩');
+    const hit1 = store.amountBreak('000001', '20261228', { size: 1, days: 10 });
+    assert.equal(hit1.pass, false, '몰아서 1,000으로 잡으면 앞선 날 최고 500을 넘겨 틀리게 통과한다. 나눠 넣은 값은 판정에 더하지 않는다');
+    // 정상으로 한 분씩 받은 분은 그대로 판정한다.
+    store.recordTicks('20261228', 603, [tick('000001', 1110, 1700)]);   // +600(실제 603분 거래대금)
+    const hit2 = store.amountBreak('000001', '20261228', { size: 1, days: 10 });
+    assert.equal(hit2.pass, true); assert.equal(hit2.bar.minute, 603); assert.equal(hit2.bar.amount, 600);
 });

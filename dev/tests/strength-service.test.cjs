@@ -366,3 +366,16 @@ test('전환일 장 종료 뒤: 이미 있는 KRX 확정 파일은 다시 받아
         assert.match(past.basis, /KRX 정규장/);
     }
 });
+
+test('장중 등록 종목의 ka10095 응답을 분 기록에도 넘겨 준다(새 호출 없음, 2026-12-29), 넘기다 던져도 체결강도 수집은 그대로', async () => {
+    let clock = at('2026-12-07T10:00:52');
+    const received = [];
+    const { service, calls } = make({ now: () => clock, onQuotes: rows => { received.push(rows); } });
+    assert.equal(await service.tick(() => ['005930', '000660']), true);
+    assert.equal(calls.length, 1, '호출은 그대로 한 번');
+    assert.equal(received.length, 1); assert.equal(received[0].length, 2);
+    assert.equal(received[0][0].cur_prc, '+70100');
+    clock = at('2026-12-07T10:01:52');
+    const broken = make({ now: () => clock, onQuotes: () => { throw new Error('전달 실패'); } });
+    assert.equal(await broken.service.tick(() => ['005930']), true, '전달이 실패해도 수집은 끝난다');
+});

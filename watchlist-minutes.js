@@ -110,11 +110,13 @@ function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, o
     //  candles: [분, 시, 고, 저, 종]  — 시가는 앞 기록의 현재가, 고 · 저는 당일 고가 · 저가가 바뀐 분에 그 값을 반영한다.
     //  strength: [분, 체결강도]
     //  amount:  [분, 거래대금(백만원)] — 바로 앞 기록과 MAX_GAP분 안일 때만(표를 열지 않아 비어 있던 시간은 막대로 그리지 않는다).
+    //           한 분이 비어 있으면(2분 사이) 그 사이 거래대금을 한 분에 몰지 않고 두 분에 반씩 나눈다(사용자 지시 2026-12-29, 1분봉이 두 배로 커 보이면 안 됨).
+    //  estimated: 나눠 넣은 분 목록. 거래대금 돌파 판정은 이 분의 값을 더하지 않는다(실제 분포를 모르므로 실제보다 크게 잡아 틀린 통과를 만들지 않는다).
     //  program: [분, 프로그램 누적 순매수(원)]
     function read(code, day) {
         if (!CODE.test(String(code || '')) || !DAY.test(String(day || ''))) return { candles: [], strength: [], amount: [], program: [] };
         const store = storeOf(day), ticks = [...(store.ticks.get(code) || new Map())].sort((a, b) => a[0] - b[0]);
-        const candles = [], strength = [], amount = [];
+        const candles = [], strength = [], amount = [], estimated = [];
         let before = null;
         for (const [minute, [price, high, low, , total, power]] of ticks) {
             const joined = before && minute - before.minute <= MAX_GAP;
@@ -124,11 +126,14 @@ function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, o
             if (before && low != null && before.low != null && low > 0 && low < before.low) bottom = Math.min(bottom, low);
             candles.push([minute, open, top, bottom, price]);
             if (power != null) strength.push([minute, power]);
-            if (joined && total != null && before.total != null && total >= before.total) amount.push([minute, total - before.total]);
+            if (joined && total != null && before.total != null && total >= before.total) {
+                const gap = minute - before.minute, part = (total - before.total) / gap;
+                for (let at = before.minute + 1; at <= minute; at++) { amount.push([at, part]); if (gap > 1) estimated.push(at); }
+            }
             before = { minute, price, high, low, total };
         }
         const program = [...(store.program.get(code) || new Map())].sort((a, b) => a[0] - b[0]).map(([minute, value]) => [minute, Math.round(value * 1000000)]);
-        return { candles, strength, amount, program };
+        return { candles, strength, amount, estimated, program };
     }
     const has = (code, day) => !!storeOf(day).ticks.get(code)?.size;
 
@@ -140,7 +145,14 @@ function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, o
             const key = bucketOf(row[0], size), before = groups.get(key);
             groups.set(key, before ? [key, before[1], Math.max(before[2], row[2]), Math.min(before[3], row[3]), row[4], before[5]] : [key, row[1], row[2], row[3], row[4], 0]);
         }
-        for (const [minute, value] of record.amount) { const group = groups.get(bucketOf(minute, size)); if (group) group[5] += value; }
+        // 판정에는 실제로 받은 분의 거래대금만 더한다. 비어 있던 분에 나눠 넣은 값(estimated)은 빼므로 묶음 값은 실제보다 작을 수는 있어도
+        // 크게 잡히지 않는다(틀린 통과 없음). 그런 묶음은 6번째 칸을 true로 둔다.
+        const guessed = new Set(record.estimated || []);
+        for (const [minute, value] of record.amount) {
+            const group = groups.get(bucketOf(minute, size));
+            if (!group) continue;
+            if (guessed.has(minute)) group[6] = true; else group[5] += value;
+        }
         return [...groups.values()].sort((a, b) => a[0] - b[0]);
     }
     const bars = (code, day, size) => barsOf(read(code, day), size);
@@ -205,6 +217,9 @@ function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, o
         if (changed) saveMax();
     }
     const members = () => Object.keys(loadMax().members);
+    // 그날 표에서 본 종목(분 기록 · 밤 수집 대상)과 그 분의 기록 여부: 표를 조회하지 않아도 분 기록을 이어 가는 수집기(watchlist-minute-recorder.js)가 쓴다.
+    const membersOn = day => Object.entries(loadMax().members).filter(([, seen]) => seen === day).map(([code]) => code);
+    const hasTick = (day, code, minute) => !!storeOf(day).ticks.get(code)?.has(minute);
     const maxima = day => loadMax().days[day] || null;
     const isOpenDay = dashed => {
         const weekday = new Date(dashed + 'T00:00:00Z').getUTCDay();
@@ -235,7 +250,7 @@ function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, o
         const hit = today.find(bar => bar[5] > prior && bar[4] > bar[1]);
         return { pass: !!hit, reason: 'ok', prior, covered, bar: hit ? { minute: hit[0], open: hit[1], close: hit[4], amount: hit[5] } : null };
     }
-    return { recordTicks, recordProgram, read, has, bars, maxima, maximaOf, setMaxima, hasMaxima, touchMembers, members, priorOpenDays, amountBreak, _stores: stores };
+    return { recordTicks, recordProgram, read, has, bars, maxima, maximaOf, setMaxima, hasMaxima, touchMembers, members, membersOn, hasTick, priorOpenDays, amountBreak, _stores: stores };
 }
 
 module.exports = { createWatchlistMinutes, SIZES };

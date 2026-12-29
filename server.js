@@ -711,7 +711,24 @@ app.get('/api/supply/candles', async (req, res) => {
 });
 // 체결강도 카드(2026-12-07, docs/STRENGTH_CHART.md): 키움만 쓴다(기본 앱키). 일봉 ka10047 · 분봉 ka10046 · 장중 등록 종목 ka10095. 분봉 파일은 오라클에서만 저장한다(로컬은 STRENGTH_STORE=on일 때만).
 // http는 axios 기본 인스턴스라 키움 관문(앱키 · api-id별 한도)을 지난다.
-const strengthService = require('./strength-service').createStrengthService({ http: axios, getToken: () => getAccessToken(),
+// 등록 종목의 분마다 ka10095(체결강도 수집)를 전고 돌파 표의 분 기록에도 남긴다. 표에서 본 종목 · 직접 넣은 종목만, 숨긴 종목 제외(새 호출 없음, 2026-12-29).
+function recordTableQuotes(rows) {
+    const kstNow = new Date(Date.now() + 9 * 3600000), todayCompact = kstNow.toISOString().slice(0, 10).replaceAll('-', '');
+    const minuteNow = kstNow.getUTCHours() * 60 + kstNow.getUTCMinutes();
+    const wanted = new Set([...watchlistMinutes.membersOn(todayCompact), ...breakoutState.manual.map(item => item.code)]);
+    if (!wanted.size) return;
+    const hidden = new Set(Array.isArray(readSettingsFile()?.watchlistCustom?.hidden) ? readSettingsFile().watchlistCustom.hidden : []);
+    const price = value => Math.abs(Number(String(value ?? '').replace(/[,+\s]/g, ''))) || 0;
+    const ticks = [];
+    for (const row of rows) {
+        const code = String(row.stk_cd || '').replace(/_(AL|NX)$/i, '').replace(/[^0-9a-zA-Z]/g, '');
+        if (!wanted.has(code) || hidden.has(code) || !(price(row.cur_prc) > 0) || tradeState({ dt: row.dt, today: todayCompact }) === 'stale') continue;
+        ticks.push({ code, price: price(row.cur_prc), high: price(row.high_pric) || null, low: price(row.low_pric) || null, qty: row.trde_qty == null ? null : price(row.trde_qty),
+            amount: row.trde_prica == null ? null : price(row.trde_prica), strength: row.cntr_str == null || row.cntr_str === '' ? null : Number(String(row.cntr_str).replace(/[+,\s]/g, '')) });
+    }
+    watchlistMinutes.recordTicks(todayCompact, minuteNow, ticks);
+}
+const strengthService = require('./strength-service').createStrengthService({ http: axios, getToken: () => getAccessToken(), onQuotes: recordTableQuotes,
     directory: path.join(__dirname, 'data', 'kiwoom-strength'), log: message => fileLog(message),
     openDate: date => tradingSession.openDate(date),
     store: process.platform !== 'win32' || /^(on|true|1)$/i.test(String(process.env.STRENGTH_STORE || '').trim()),
@@ -3818,6 +3835,22 @@ app.listen(PORT, async () => {
     amountMaxCollectorRef = amountMaxCollector;
     const collectAmountMax = () => amountMaxCollector.tick().catch(error => fileLog('[거래대금 최고값 수집] 실패: ' + error.message));
     collectAmountMax(); setInterval(collectAmountMax, 60000).unref();
+    // 표를 조회하지 않는 동안에도 분 기록을 이어 간다(2026-12-29, watchlist-minute-recorder.js): 그날 표에서 본 종목 + 멀티 차트에 직접 넣은 종목을 장중 1분마다 ka10095 한 번(100종목까지)으로 받는다.
+    const minuteRecorder = require('./watchlist-minute-recorder').createMinuteRecorder({ minutes: watchlistMinutes, openDate: day => tradingSession.openDate(day), log: message => fileLog(message),
+        extraCodes: () => breakoutState.manual.map(item => item.code),
+        skipCodes: () => supplyService.store.config().stocks.map(stock => stock.code), // 등록 종목은 체결강도 수집이 매분 받아 넘겨 준다(recordTableQuotes)
+        hiddenCodes: () => { const value = readSettingsFile()?.watchlistCustom?.hidden; return Array.isArray(value) ? value : []; },
+        fetchQuotes: async codes => {
+            const token = await getAccessToken((process.env.KIWOOM_APPKEY || '').trim(), (process.env.KIWOOM_SECRETKEY || '').trim());
+            const response = await axios.post('https://api.kiwoom.com/api/dostk/stkinfo', { stk_cd: codes.map(code => `${code}_AL`).join('|') },
+                { headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'api-id': 'ka10095' }, timeout: 7000 });
+            const price = value => Math.abs(Number(String(value ?? '').replace(/[,+\s]/g, ''))) || 0;
+            return (response.data?.atn_stk_infr || []).map(item => ({ code: String(item.stk_cd || '').replace(/_(AL|NX)$/i, '').replace(/[^0-9a-zA-Z]/g, ''), cur: price(item.cur_prc), high: price(item.high_pric), low: price(item.low_pric),
+                vol: item.trde_qty == null ? null : price(item.trde_qty), amount: item.trde_prica == null ? null : price(item.trde_prica), dt: String(item.dt || ''),
+                power: item.cntr_str == null || item.cntr_str === '' ? null : Number(String(item.cntr_str).replace(/[+,\s]/g, '')) }));
+        } });
+    const recordMinutes = () => minuteRecorder.tick();
+    setTimeout(() => { recordMinutes(); setInterval(recordMinutes, 60000).unref(); }, (52000 - (Date.now() % 60000) + 60000) % 60000).unref(); // 분 끝 무렵(52초): 체결강도 수집과 같은 때
     }
     // Keep the daily archive current even when no chart is open.
     const refreshVolatilityArchive = () => Promise.allSettled([volatilityService.query('all'), sentimentService.query('all')]).then(results => results.forEach(result => { if (result.status === 'rejected') console.warn('[Risk] Archive refresh failed:', result.reason.message); }));

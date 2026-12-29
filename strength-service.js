@@ -32,7 +32,7 @@ const weekend = day => [0, 6].includes(new Date(day + 'T00:00:00Z').getUTCDay())
 
 function createStrengthService({ http, getToken, directory, now = Date.now, openDate = () => null, store = true, log = () => {},
     pause = ms => new Promise(resolve => setTimeout(resolve, ms)), pageGapMs = 250, collectGapMs = 1000, liveTtl = 8000, dayTtl = 20000,
-    keepForever = () => false } = {}) {
+    keepForever = () => false, onQuotes = () => {} } = {}) {
     const liveDirectory = directory + '-live';
     // ---- 키움 호출. 한도 초과(1700 · 1701)는 다시 부르지 않는다(재시도가 한도를 더 쓴다). 통신 실패 · 토큰 거부(8005)만 한 번 더.
     async function post(endpoint, api, body, next = '') {
@@ -232,6 +232,8 @@ function createStrengthService({ http, getToken, directory, now = Date.now, open
         for (let i = 0; i < list.length; i += BATCH) {
             if (i) await pause(pageGapMs);
             const { data } = await post('stkinfo', 'ka10095', { stk_cd: list.slice(i, i + BATCH).map(brokerCode).join('|') });
+            // 같은 응답을 전고 돌파 표의 분 기록(watchlist-minutes.js)에도 건넨다: 등록 종목은 새로 부르지 않는다(2026-12-29).
+            try { onQuotes(Array.isArray(data.atn_stk_infr) ? data.atn_stk_infr : []); } catch (error) { log(`[체결강도] 분 기록 전달 실패: ${String(error.message).slice(0, 60)}`); }
             for (const row of Array.isArray(data.atn_stk_infr) ? data.atn_stk_infr : []) {
                 const code = String(row.stk_cd || '').slice(0, 6), hhmm = String(row.cntr_tm || '').slice(0, 4), minute = minutesOf(hhmm), value = num(row.cntr_str);
                 // 오늘 거래된 값인지는 quote-trade.js 한 곳에서 가린다(2026-12-28): 날짜가 어제 이전이면 건너뛰고, 거래량이 0보다 클 때만 저장한다.
