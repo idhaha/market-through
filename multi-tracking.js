@@ -130,7 +130,7 @@ function createMultiTracking({ supply, supplyMinute, supplyDays, strength, minut
         if (!breakout) throw failure('멀티 차트를 쓸 수 없습니다.', 404);
         const view = breakout.view(), listed = await breakout.list();
         const today = kstDay(now()), minute = kstMinute(now());
-        const stocks = listed.stocks.map(stock => ({ code: stock.code, name: stock.name, market: stock.market, theme: stock.theme || '', keep: false, manual: !!stock.manual, detected: stock.detected || null, alert: !stock.manual && !!listed.alerts?.includes(stock.code) }));
+        const stocks = listed.stocks.map(stock => ({ code: stock.code, name: stock.name, market: stock.market, theme: stock.theme || '', keep: false, manual: !!stock.manual, detected: stock.detected || null, alert: !stock.manual && !!listed.alerts?.includes(stock.code), dropped: !!stock.dropped }));
         const codes = stocks.map(stock => stock.code);
         const dates = savedDates(codes, today), trading = openDay(today);
         const sessionDay = view.date || shownDay(codes, today, minute);

@@ -3463,6 +3463,8 @@ body.col-resizing { cursor:col-resize; user-select:none; }
 #watchlistRankPanel #watchlistHighDays { width: 4.9rem; }
 #watchlistRankPanel #watchlistGroupSelect { width: 6.5rem; max-width: 6.5rem; padding-left: 0.4rem; padding-right: 0.2rem; text-overflow: ellipsis; }
 #watchlistBody .watchlist-rank-cell { cursor: pointer; }
+/* 오늘 잡혔다가 지금은 조건에서 빠진 종목(2026-12-30): 표 맨 아래에 흐리게 남긴다 */
+#watchlistBody tr.watchlist-dropped > td:not(.theme-cell) { opacity: .5; }
 #watchlistBody tr.watchlist-marked { background: rgba(250, 204, 21, 0.16); }
 #watchlistBody tr.watchlist-marked .watchlist-rank-cell { color: #ca8a04; font-weight: 700; }
 #watchlistRestoreHidden[hidden] { display: none; }

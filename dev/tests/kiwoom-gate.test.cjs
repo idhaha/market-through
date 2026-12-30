@@ -19,6 +19,15 @@ test('API별 칸: 1초에 4건, 다섯 번째부터는 1초 뒤 · 다른 API는
     assert.deepEqual(done.filter(([api]) => api === 'ka10001').map(([, t]) => t), [0, 0, 0, 0, 1000, 1000]);
     assert.equal(g.stats().waited, 2);
 });
+test('키움이 1초 3건만 받는 API(ka10007 · ka10080 · ka10081)는 4번째부터 1초 뒤, 그 밖의 API는 그대로 4건(2026-12-30 유량=3 거절 19건)', async () => {
+    const c = clock(), g = createKiwoomGate({ key: 'main', total: 100, now: c.now, setTimer: c.setTimer }), done = {};
+    for (const api of ['ka10080', 'ka10007', 'ka10081', 'ka10001']) for (let i = 0; i < 5; i++) g.acquire(api).then(() => (done[api] ||= []).push(c.now()));
+    await c.run(0);
+    for (const api of ['ka10080', 'ka10007', 'ka10081']) assert.deepEqual(done[api], [0, 0, 0], api + ': 1초에 3건');
+    assert.deepEqual(done.ka10001, [0, 0, 0, 0], '다른 API는 4건');
+    await c.run(1000);
+    assert.deepEqual(done.ka10080, [0, 0, 0, 1000, 1000]); assert.deepEqual(done.ka10001, [0, 0, 0, 0, 1000]);
+});
 test('앱키 전체 한도 · 주문(kt)은 기다리는 조회보다 먼저', async () => {
     const c = clock(), g = createKiwoomGate({ key: '28', perApi: 10, total: 3, now: c.now, setTimer: c.setTimer }), order = [];
     for (const api of ['ka10001', 'ka10001', 'ka10085', 'ka10001', 'ka10085']) g.acquire(api).then(() => order.push(api));

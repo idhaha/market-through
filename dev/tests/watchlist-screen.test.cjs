@@ -115,7 +115,7 @@ test('일봉 읽기: 실패한 종목은 1분 동안 다시 부르지 않고, �
 // ---- 서버 핸들러(소스를 잘라 시험, rank-speed.test.cjs와 같은 방식) ----
 // 서버의 저장 키 함수를 그대로 쓴다(거래대금 돌파 모드는 키가 따로다)
 const snapshotKey = new Function(source.slice(source.indexOf('const watchlistSnapshotKey ='), source.indexOf('\n', source.indexOf('const watchlistSnapshotKey =')) + 1) + 'return watchlistSnapshotKey;')();
-function buildHandler({ nowText, openDate, closes, minutes = null, candle = '3', extraGroup = [] }) {
+function buildHandler({ nowText, openDate, closes, minutes = null, candle = '3', extraGroup = [], caughtDir = null }) {
     const from = source.indexOf('async function watchlistRankHandler');
     const code = source.slice(from, source.indexOf("app.get('/api/watchlist_rank'", from));
     const fixed = Date.parse(nowText);
@@ -136,7 +136,7 @@ function buildHandler({ nowText, openDate, closes, minutes = null, candle = '3',
     const dailyHttp = { post: async (url, body) => { const code = body.stk_cd.slice(0, 6); calls.ka10081.push(code); return { data: { return_code: 0, stk_dt_pole_chart_qry: dailyRows(closes[code]) }, headers: {} }; } };
     const watchlistScreen = createWatchlistScreen({ http: dailyHttp, now: () => fixed, gapMs: 0 });
     const programCalls = [], ticks = [], touched = [], hidden = [], marketCache = {}, snapshots = [], pastCalls = [], breakoutState = { date: '', rev: 0, candle, params: {}, live: new Map(), members: new Map(), manual: [], manualDay: '', alerts: require('../../new-alert').createBoard(() => { breakoutState.rev++; }) };
-    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'programNetBuy', 'stockThemes', 'tradingSession', 'watchlistScreen', 'watchlistBreakoutSeen', 'Date', 'breakoutState', 'watchlistPastDay', 'watchlistPastResult', 'watchlistSnapshots', 'watchlistSnapshotKey', 'watchlistMinutes', 'readSettingsFile', 'tradeState', 'breakoutParamsChanged', 'isStockCode',
+    const handler = new Function('process', 'getAccessToken', 'axios', 'fileLog', 'marketCache', 'resolveKiwoomMarketType', 'addConcentrationRates', 'rejectMainKiwoomToken', 'rankEtf', 'console', 'programNetBuy', 'stockThemes', 'tradingSession', 'watchlistScreen', 'watchlistBreakoutSeen', 'Date', 'breakoutState', 'watchlistPastDay', 'watchlistPastResult', 'watchlistSnapshots', 'watchlistSnapshotKey', 'watchlistMinutes', 'readSettingsFile', 'tradeState', 'breakoutParamsChanged', 'isStockCode', 'watchlistCaught',
         code + '\nreturn watchlistRankHandler;')({ env: { KIWOOM_APPKEY: 'k', KIWOOM_SECRETKEY: 's' } }, async () => 't', axios, () => {}, marketCache, () => 'K',
         async items => ({ items: items.map(item => ({ ...item, concentration_rate: 7 })) }), () => {}, rankEtf, quiet,
         { read: async (codes, token, suffix) => { programCalls.push({ codes, suffix }); return new Map(codes.map(code => [code, 4321])); } },
@@ -144,12 +144,50 @@ function buildHandler({ nowText, openDate, closes, minutes = null, candle = '3',
         breakoutState, value => (/^\d{8}$/.test(String(value || '').replaceAll('-', '')) && String(value).replaceAll('-', '') < '20261201' ? String(value).replaceAll('-', '') : ''), async args => { pastCalls.push(args); return { success: true, items: [] }; },
         { save: (day, key, payload) => { snapshots.push({ day, key, payload }); return true; } }, snapshotKey,
         minutes || { recordTicks: (day, minute, items) => { ticks.push({ day, minute, items }); return items.length; }, touchMembers: (day, codes) => { touched.push({ day, codes }); } }, () => ({ watchlistCustom: { hidden } }), require('../../quote-trade').tradeState,
-        new Function('breakoutState', source.slice(source.indexOf('function breakoutParamsChanged'), source.indexOf('const breakoutChart = (() => {')) + 'return breakoutParamsChanged;')(breakoutState), require('../../market-cache-store').isStockCode);
+        new Function('breakoutState', source.slice(source.indexOf('function breakoutParamsChanged'), source.indexOf('const breakoutChart = (() => {')) + 'return breakoutParamsChanged;')(breakoutState), require('../../market-cache-store').isStockCode,
+        require('../../watchlist-caught').createWatchlistCaught({ directory: caughtDir || require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'caught-')), now: () => fixed }));
     const run = async (query = {}) => { let out, status = 200; await handler({ query: { grp_id: '074', etf: '0', ...query } }, { status(code) { status = code; return this; }, json: value => { out = value; } }); assert.equal(status, 200, JSON.stringify(out)); return out; };
     return { run, calls, programCalls, lives, snapshots, pastCalls, breakoutState, ticks, hidden, touched };
 }
 const closesFor = () => ({ '000001': Array.from({ length: 30 }, (_, i) => 90 + i), '000002': Array.from({ length: 30 }, (_, i) => 90 + i), '000003': Array.from({ length: 30 }, (_, i) => 130 - i),
     '000004': Array.from({ length: 30 }, (_, i) => 90 + i), '000005': Array.from({ length: 10 }, (_, i) => 100 + i) });
+
+test('핸들러(장중): 오늘 잡혔다가 정배열이 깨진 종목은 맨 아래에 dropped로 남고, 서버를 다시 켜도 그대로이며 먼저 돌파한 순서도 지킨다', async () => {
+    const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caught-restart-'));
+    const closes = closesFor();
+    const first = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes, caughtDir: dir });
+    const before = await first.run({ high_days: '10' });
+    assert.deepEqual(before.items.map(item => item.stk_cd).sort(), ['000001', '000002']);
+    assert.ok(before.items.every(item => !item.dropped));
+    const order = before.items.map(item => item.stk_cd);
+    // 000002가 크게 밀려 5일선이 10일선 아래로 내려간다(오늘 고가는 그대로라 신고가 조건은 그대로)
+    Object.assign(first.lives['000002'], { cur: 80, high: 125 });
+    const after = await first.run({ high_days: '10' });
+    assert.deepEqual(after.items.map(item => item.stk_cd), ['000001', '000002'], '빠진 종목은 맨 아래');
+    assert.deepEqual(after.items.map(item => !!item.dropped), [false, true]);
+    assert.equal(after.meta.matched, 1); assert.equal(after.meta.dropped, 1);
+    assert.deepEqual(after.items.map(item => item.rank), [1, 2]);
+    assert.equal(after.alerts.includes('000002'), false, '빠진 종목은 새로 잡힌 종목 깜박임에 넣지 않는다');
+    assert.ok(fs.existsSync(path.join(dir, '20261222.json')), '오늘 파일이 남는다');
+    // 서버 재시작(메모리 비움) 뒤에도 같은 표 · 같은 순서
+    const second = buildHandler({ nowText: '2026-12-22T10:05:00+09:00', openDate: () => true, closes, caughtDir: dir });
+    Object.assign(second.lives['000002'], { cur: 80, high: 125 });
+    const restarted = await second.run({ high_days: '10' });
+    assert.deepEqual(restarted.items.map(item => [item.stk_cd, !!item.dropped]), [['000001', false], ['000002', true]]);
+    assert.equal(restarted.items[1].breakout_at, after.items[1].breakout_at, '먼저 돌파한 시각을 파일에서 되살린다');
+    assert.equal(order.length, 2);
+    // 다시 통과하면 dropped가 풀린다
+    Object.assign(second.lives['000002'], { cur: 126, high: 130 });
+    const back = await second.run({ high_days: '10' });
+    assert.ok(back.items.every(item => !item.dropped)); assert.equal(back.meta.dropped, 0);
+    // 다음 거래일에는 어제 잡힌 종목이 붙지 않는다
+    const nextDay = buildHandler({ nowText: '2026-12-23T10:00:00+09:00', openDate: () => true, closes, caughtDir: dir });
+    Object.assign(nextDay.lives['000002'], { cur: 80, high: 125 });
+    const next = await nextDay.run({ high_days: '10' });
+    assert.ok(next.items.every(item => !item.dropped), '다음 날은 비어 시작');
+    assert.ok(fs.existsSync(path.join(dir, '20261223.json')) && !fs.existsSync(path.join(dir, '20261222.json')), '새 날 첫 기록 때 어제 파일을 지운다');
+});
 
 test('핸들러(장중): 조건을 통과한 종목만, 거래대금 상위 표와 같은 칸으로 · 일봉은 종목당 한 번', async () => {
     // 일봉은 90 … 119로 오르고(마지막 고가 120). 오늘 고가: 신고가종목 130 · 눌림종목 125(둘 다 120보다 높음) · 하락추세 종목은 이평이 역배열
@@ -354,7 +392,8 @@ test('핸들러(거래대금 돌파): 오늘 거래가 아직 없는 종목(거�
     assert.equal(source1.meta.no_live, 0);
     lives['000001'].cur = 0; // 시세를 받지 못한 종목
     const next = await run({ amount: '1' });
-    assert.deepEqual(next.items.map(item => item.stk_cd), ['000002']);
+    assert.deepEqual(next.items.filter(item => !item.dropped).map(item => item.stk_cd), ['000002'], '지금 판정에 통과한 종목');
+    assert.deepEqual(next.items.filter(item => item.dropped).map(item => item.stk_cd), ['000001'], '아까 잡힌 종목은 오늘 잡힌 종목으로 아래에 남는다(2026-12-30)');
     assert.equal(next.meta.no_live, 1);
 });
 

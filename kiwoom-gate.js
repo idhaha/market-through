@@ -11,7 +11,12 @@
 // 앱키마다 토큰을 등록(register)하고, 등록되지 않은 토큰은 기본 앱키(main)로 본다. 웹소켓 실시간은 지나지 않는다.
 const WINDOW = 1000;
 
-function createKiwoomGate({ key, perApi = 4, total = 12, cooldownMs = 1000, now = Date.now, setTimer = setTimeout } = {}) {
+// 키움이 1초에 3건까지만 받는 API(2026-12-30): 오라클 429 진단 19건이 모두 같은 API 1초 4번째 호출에서 났고 사유가 "유량=3"이었다
+// (ka10007 · ka10080 · ka10081). 11/21 시험의 ka10001은 "유량=5"였으므로 API마다 다르다. 여기 없는 API는 perApi를 그대로 쓴다.
+const API_LIMITS = { ka10007: 3, ka10080: 3, ka10081: 3 };
+
+function createKiwoomGate({ key, perApi = 4, total = 12, cooldownMs = 1000, apiLimits = API_LIMITS, now = Date.now, setTimer = setTimeout } = {}) {
+    const limitOf = api => Math.min(perApi, apiLimits[api] ?? perApi);
     const sent = new Map(), sentAll = [], paused = new Map(); let pausedAll = 0;
     const queue = []; let timer = null;
     const stats = { sent: 0, waited: 0, waitMs: 0, limited: 0, byApi: {} };
@@ -20,7 +25,7 @@ function createKiwoomGate({ key, perApi = 4, total = 12, cooldownMs = 1000, now 
     function delay(api, t) {
         const own = recent(sent.get(api) || [], t), all = recent(sentAll, t);
         let wait = 0;
-        if (own.length >= perApi) wait = Math.max(wait, own[0] + WINDOW - t);
+        if (own.length >= limitOf(api)) wait = Math.max(wait, own[0] + WINDOW - t);
         if (all.length >= total) wait = Math.max(wait, all[0] + WINDOW - t);
         wait = Math.max(wait, (paused.get(api) || 0) - t, pausedAll - t);
         return Math.max(0, wait);

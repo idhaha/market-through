@@ -45,6 +45,8 @@ main{padding:8px}
 @keyframes tileBlink{0%,100%{background:var(--c);color:#fff}50%{background:transparent}}
 .tile.alert-new .th,.tile.alert-new .info{animation:tileBlink 1s ease-in-out infinite}
 .tile.alert-new .th .name,.tile.alert-new .th .price{color:inherit}
+.tile.dropped{opacity:.5}
+.tile.dropped:hover{opacity:.85}
 .tile.before{box-shadow:-4px 0 0 #0f172a}
 .th{display:flex;gap:5px;align-items:center;padding:3px 5px;white-space:nowrap}
 .pin{flex:none;margin-left:auto;width:22px;height:20px;padding:0;border:0;background:transparent;color:#94a3b8;cursor:pointer;display:flex;align-items:center;justify-content:center}

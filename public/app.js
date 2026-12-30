@@ -1465,7 +1465,7 @@ function renderWatchlistTable(stocks) {
         const marked = custom.marked.includes(stock.stk_cd);
 
         return `
-            <tr class="fade-in${marked ? ' watchlist-marked' : ''}${window.watchlistAlerts?.has(stock.stk_cd) ? ' alert-new' : ''}" draggable="true" data-watch-code="${stock.stk_cd}" ${window.rankChartRowAttributes(stock)}>
+            <tr class="fade-in${marked ? ' watchlist-marked' : ''}${stock.dropped ? ' watchlist-dropped' : ''}${window.watchlistAlerts?.has(stock.stk_cd) ? ' alert-new' : ''}" draggable="true" data-watch-code="${stock.stk_cd}" ${window.rankChartRowAttributes(stock)}>
                 <td class="align-right watchlist-rank-cell" data-code="${stock.stk_cd}" data-name="${encodeURIComponent(name)}" title="눌러서 표시 · 삭제 · 순서 바꾸기">${marked ? '★' : ''}${index + 1}</td>
                 <td class="market-type">${marketLabel}</td>
                 ${themeCellHtml(stock.stk_cd, stock.theme)}
@@ -1487,7 +1487,7 @@ function showWatchlistStatus(meta) {
     if (!label) return;
     if (!meta) { label.textContent = ''; label.title = ''; return; }
     label.textContent = `(${meta.matched}/${meta.group_count}${meta.history_pending > 0 ? '…' : ''})`;
-    label.title = `그룹 ${meta.group_count}종목 중 ${meta.matched}종목이 조건을 만족합니다.` + (meta.history_pending > 0 ? ` 일봉을 아직 받지 못한 ${meta.history_pending}종목은 다음 갱신에 판정합니다.` : '')
+    label.title = `그룹 ${meta.group_count}종목 중 ${meta.matched}종목이 조건을 만족합니다.` + (meta.dropped > 0 ? ` 오늘 잡혔다가 지금은 빠진 ${meta.dropped}종목은 맨 아래에 흐리게 남깁니다.` : '') + (meta.history_pending > 0 ? ` 일봉을 아직 받지 못한 ${meta.history_pending}종목은 다음 갱신에 판정합니다.` : '')
         + (meta.no_live > 0 ? ` 오늘 시세를 받지 못한 ${meta.no_live}종목은 판정하지 못했습니다.` : '');
     // 거래대금 돌파(2026-12-29): 분봉 크기 · 비교한 날 수 · 판정하지 못한 종목을 알린다
     const amount = meta.amount;

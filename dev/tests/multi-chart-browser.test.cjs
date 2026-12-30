@@ -59,7 +59,7 @@ stocks.slice(0, 7).forEach((stock, i) => { // 마지막 종목은 자료 없음
 
 const session = req => /sid=admin/.test(req.headers.cookie || '') ? { email: 'admin@x' } : null;
 // 전고 돌파 표와 같은 상태를 흉내 낸다(서버의 breakoutChart와 같은 인터페이스)
-const state = { date: '', rev: 1, hidden: new Set(), manual: [], themes: {}, candle: '3', amount: false, alerts: new Set() };
+const state = { date: '', rev: 1, hidden: new Set(), manual: [], themes: {}, candle: '3', amount: false, alerts: new Set(), dropped: new Set() };
 const table = { '': ['100001', '100002', '100003', '100004'], '2026-12-07': ['100005', '100006'] };
 const nameOf = code => '시험종목' + (code - 100000);
 const themeOf = code => state.themes[code] ?? (code <= 100002 ? '반도체' : code <= 100004 ? '2차전지' : '');
@@ -68,7 +68,7 @@ const breakout = {
     view: () => ({ date: state.date, rev: state.rev, grp: '074', days: 10, etf: false, amount: state.amount, candle: state.candle }),
     setCandle: value => { calls.push(['candle', value]); if (value !== state.candle) { state.candle = value; state.rev++; } return breakout.view(); },
     setDate: date => { calls.push(['date', date]); if (date !== state.date) { state.date = date; state.rev++; } return breakout.view(); },
-    list: async () => ({ stocks: [...table[state.date].filter(code => !state.hidden.has(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: themeOf(+code), manual: false, detected: code === '100001' && !state.date ? { minute: 600, size: 3, kind: 'amount' } : null })), ...state.manual.filter(code => !table[state.date].includes(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: '', manual: true }))],
+    list: async () => ({ stocks: [...table[state.date].filter(code => !state.hidden.has(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: themeOf(+code), manual: false, dropped: state.dropped.has(code) && !state.date, detected: code === '100001' && !state.date ? { minute: 600, size: 3, kind: 'amount' } : null })), ...state.manual.filter(code => !table[state.date].includes(code)).map(code => ({ code, name: nameOf(+code), market: 'K', theme: '', manual: true }))],
         source: state.date ? 'snapshot' : 'live', message: '', hidden: state.hidden.size, alerts: state.date ? [] : [...state.alerts] }),
     ack: code => { calls.push(['ack', code]); const had = state.alerts.delete(code); if (had) state.rev++; return had; }, // 서버가 기억하는 "새로 잡힌 종목"(전고 돌파 표도 같이 쓴다)
     hide: code => { calls.push(['hide', code]); state.hidden.add(code); state.manual = state.manual.filter(item => item !== code); state.rev++; return breakout.view(); },
@@ -259,6 +259,15 @@ const tracking = createMultiTracking({
         await page.waitForSelector('.tile[data-code="100002"].alert-new', { timeout: 8000 });
         state.alerts.delete('100002'); state.rev++;
         await page.waitForFunction(() => !document.querySelector('.tile.alert-new'), null, { timeout: 8000 });
+        // 5-2b. 오늘 잡혔다가 지금은 조건에서 빠진 종목(2026-12-30)은 카드가 흐려지고, 머리줄 어디에 올려도 종목명이 뜬다
+        state.dropped.add('100003'); state.rev++;
+        await page.waitForSelector('.tile[data-code="100003"].dropped', { timeout: 8000 });
+        assert.equal(await page.locator('.tile.dropped').count(), 1, '빠진 종목 한 곳만 흐리다');
+        assert.ok(+await page.$eval('.tile[data-code="100003"]', el => getComputedStyle(el).opacity) < 0.7, '흐리게');
+        assert.equal(await page.$eval('.tile[data-code="100001"] .th', el => el.title), '시험종목1 (100001)', '머리줄에 종목명 설명');
+        assert.equal(await page.$eval('.tile[data-code="100001"] .price', el => el.closest('.th').title.includes('시험종목1')), true);
+        state.dropped.delete('100003'); state.rev++;
+        await page.waitForFunction(() => !document.querySelector('.tile.dropped'), null, { timeout: 8000 });
         table[''].pop(); state.rev++; await page.waitForFunction(() => !document.querySelector('.tile[data-code="100007"]'), null, { timeout: 8000 });
         // 5-3. 오늘 자료를 일부만 다시 받아도(since) 가격 종류(선 · 캔들)가 바뀌지 않는다(2026-12-29): 바뀌면 화면이 아침부터의 선을 버리고 최근 몇 분의 캔들만 남겼다
         const part = async since => (await tracking.data({ date: '2026-12-08', codes: '100001', since: String(since), chart: '1' })).stocks['100001'];
