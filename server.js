@@ -239,6 +239,13 @@ const multiTracking = require('./multi-tracking').createMultiTracking({
     themeWords: () => { const count = new Map(); for (const text of Object.values(stockThemes.all())) for (const word of new Set(String(text || '').split(/[,，]/).map(item => item.trim()).filter(Boolean))) count.set(word, (count.get(word) || 0) + 1); return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko')).map(([word]) => word); }
 });
 app.use(cors());
+// 2026-12-30: 느린 요청(1초 넘음, 전고 돌파 갱신은 300ms 넘음)과 이벤트 루프 지연(300ms 넘음)을 서버 로그에 남긴다. 브라우저 대기와 서버 지연을 가르는 용도.
+app.use((req, res, next) => {
+    const started = Date.now();
+    res.on('finish', () => { const ms = Date.now() - started; const limit = req.path === '/api/breakout-view' || req.path === '/api/multi-tracking/chart-view' ? 300 : 1000; if (ms > limit) fileLog(`[느린 요청] ${req.method} ${req.path} ${ms}ms (${res.statusCode})`); });
+    next();
+});
+{ let lagAt = Date.now(), lagLogged = 0; setInterval(() => { const now = Date.now(), lag = now - lagAt - 250; lagAt = now; if (lag > 300 && now - lagLogged > 5000) { lagLogged = now; fileLog(`[이벤트 루프 지연] ${lag}ms`); } }, 250).unref(); }
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use((req, res, next) => {
@@ -980,10 +987,13 @@ app.get('/api/stock', async (req, res) => {
                         if (!stockCode) continue;
 
                         const cachedMarket = marketCache[stockCode] || marketCache[`${stockCode}_AL`];
-                        if (cachedMarket && cachedMarket.code != null && ['0', '10'].includes(String(cachedMarket.code))) {
-                            stock.mkt_type = ['K', 'Q'].includes(cachedMarket.type)
-                                ? cachedMarket.type
-                                : resolveKiwoomMarketType(cachedMarket, String(cachedMarket.code) === '0' ? 'K' : 'Q');
+                        // 2026-12-30: ETF 등 0 · 10이 아닌 코드도 한 번 알아낸 종목은 다시 묻지 않는다(전에는 0 · 10만 저장해 ETF를 갱신마다 ka10100으로 다시 물었다). 표시용 시장(mkt_type)은 0 · 10일 때만 정한다.
+                        if (cachedMarket && cachedMarket.code != null && String(cachedMarket.code) !== '') {
+                            if (['0', '10'].includes(String(cachedMarket.code))) {
+                                stock.mkt_type = ['K', 'Q'].includes(cachedMarket.type)
+                                    ? cachedMarket.type
+                                    : resolveKiwoomMarketType(cachedMarket, String(cachedMarket.code) === '0' ? 'K' : 'Q');
+                            }
                             continue;
                         }
 
@@ -1011,6 +1021,9 @@ app.get('/api/stock', async (req, res) => {
                                     type: marketType,
                                     code: marketCode
                                 };
+                                marketLookupCount++;
+                            } else if (marketCode !== '') {
+                                marketCache[stockCode] = { ...(marketCache[stockCode] || {}), type: '?', code: marketCode }; // ETF 등: 다음부터 묻지 않는다
                                 marketLookupCount++;
                             }
                         } catch (err) {
@@ -1677,6 +1690,9 @@ app.get('/api/watchlist_snapshot_days', (req, res) => res.set('Cache-Control', '
  */
 async function watchlistRankHandler(req, res) {
     console.log("🚀 [API START] /api/watchlist_rank 요청 처리 시작");
+    // 2026-12-30: 전고 돌파 판정의 서버 쪽 지연을 구간별로 남긴다(총 · 목록 준비까지 · 쏠림율 보정 · 프로그램 값 읽기). 응답이 끝날 때 한 줄.
+    const timing = { t0: Date.now(), ready: 0, conc: 0, prog: 0 };
+    res.on('finish', () => { const end = Date.now(); fileLog(`[전고 돌파 시간] 총 ${end - timing.t0}ms · 목록 준비까지 ${timing.ready ? timing.ready - timing.t0 : '-'} · 쏠림율 보정 ${timing.conc && timing.ready ? timing.conc - timing.ready : '-'} · 프로그램 읽기 ${timing.prog && timing.conc ? timing.prog - timing.conc : '-'} · 마무리 ${timing.prog ? end - timing.prog : '-'} (${res.statusCode})`); });
 
     const appKey = (process.env.KIWOOM_APPKEY || "").trim();
     const secretKey = (process.env.KIWOOM_SECRETKEY || "").trim();
@@ -2040,8 +2056,10 @@ async function watchlistRankHandler(req, res) {
         matched.forEach((item, index) => { item.rank = index + 1; });
 
         // 거래대금 상위 표와 같은 칸: 쏠림율(ka20001, 시장당 1번) · 프로그램 순매수(ka90008, 30초 재사용) · 테마
+        timing.ready = Date.now();
         const { items: withConcentration } = await addConcentrationRates(matched, accessToken, 'trde_amt');
-        const programs = await programNetBuy.read(withConcentration.map(item => item.stk_cd), accessToken, '_AL', 0, 0); // 전고 돌파 표는 프로그램 값을 기다리지 않고(2026-12-29) LS 대기열에서도 먼저 처리한다
+        timing.conc = Date.now();
+        const programs = await programNetBuy.read(withConcentration.map(item => item.stk_cd), accessToken, '_AL', 0, 0); timing.prog = Date.now(); // 전고 돌파 표는 프로그램 값을 기다리지 않고(2026-12-29) LS 대기열에서도 먼저 처리한다
         const resultItems = stockThemes.attach(withConcentration.map(item => ({ ...item, prm_netprps_amt: programs.get(item.stk_cd) ?? null })), item => item.stk_cd);
         fileLog(amountMode
             ? `[관심종목] 그룹 ${grpId}: ${enrichedItems.length}종목 중 판정 ${checked} · 통과 ${resultItems.length} (${highDays}일 거래대금 돌파 · ${candleSize}분봉 · ${amountDay} · 기록 없음 ${noToday} · 비교 자료 없음 ${noPrior})`

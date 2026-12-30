@@ -51,3 +51,16 @@ test('응답 줄을 onRows로 넘긴다(멀티 차트 프로그램 선, 2026-12-
     assert.equal(seen.length, 1); assert.equal(seen[0].key, '005930_AL'); assert.equal(seen[0].rows.length, 2);
     assert.equal(values.get('005930'), -4);
 });
+
+test('LS 초과(IGW00201)가 나면 직전 요청과의 실제 간격을 로그에 남긴다(2026-12-30)', async () => {
+    let clock = Date.parse('2026-12-30T01:00:00Z'); const logs = []; let n = 0;
+    const ls = { fetch: async (code, trace) => { if (trace) trace.sentAt = clock; n++; if (n === 2) throw new Error('LS t1637 500 IGW00201'); return [{ time: '090100', jp_netslmt: '1' }]; } };
+    const reader = createProgramNetBuyReader({ http: { post: async () => ({ data: {} }) }, ls, source: () => 'ls', now: () => clock, log: m => logs.push(m), pause: async ms => { clock += ms; } });
+    await reader.read(['005930'], 'token', '_AL', 0, 0); await new Promise(r => setImmediate(r));
+    clock += 100; await reader.read(['000660'], 'token', '_AL', 0, 0); await new Promise(r => setImmediate(r));
+    const line = logs.find(m => m.startsWith('[프로그램 LS 초과]'));
+    assert.ok(line, 'IGW00201이면 간격 로그가 남는다: ' + logs.join(' | '));
+    assert.match(line, /직전 보냄과 간격 \d+ms/);
+    assert.match(line, /직전 응답 끝과 간격 \d+ms/);
+    assert.match(line, /깨어남 지연 \d+ms/);
+});

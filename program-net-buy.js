@@ -55,7 +55,7 @@ function createProgramNetBuyReader({ http, ttlMs = 30000, retryMs = 10000, concu
     const cache = new Map(); // 키(종목코드+거래소 꼬리) → { value, at, retryAt, day }
     const running = new Map();
     const lsQueue = [];
-    let lsBusy = false, lsNextAt = 0, fallbackMinute = -1, fallbackUsed = 0;
+    let lsBusy = false, lsNextAt = 0, fallbackMinute = -1, fallbackUsed = 0, lsPrevSent = 0, lsPrevDone = 0;
     const stats = { ls: 0, lsFail: 0, kiwoom: 0, fallback: 0, noToday: 0 };
     let samples = 0;
     const queue = [];
@@ -108,11 +108,14 @@ function createProgramNetBuyReader({ http, ttlMs = 30000, retryMs = 10000, concu
                 lsQueue.sort((x, y) => x.priority - y.priority || x.queuedAt - y.queuedAt);
                 const job = lsQueue.shift();
                 const wait = lsNextAt - now();
+                const waitStart = now();
                 if (wait > 0) await pause(wait);
+                const wakeLate = wait > 0 ? now() - waitStart - wait : 0; // 쉬었다 깨는 데 늦은 시간(이벤트 루프 지연)
                 lsNextAt = now() + lsGapMs;
+                const trace = { stamped: now(), sentAt: 0 };
                 let ok = false;
                 try {
-                    const day = kstDate(now()), parsed = parseLsRows(await ls.fetch(job.code), day);
+                    const day = kstDate(now()), parsed = parseLsRows(await ls.fetch(job.code, trace), day);
                     cache.set(job.key, { value: parsed.value, at: now(), retryAt: 0, day });
                     stats.ls++;
                     if (parsed.value == null) stats.noToday++; else ok = true;
@@ -121,9 +124,15 @@ function createProgramNetBuyReader({ http, ttlMs = 30000, retryMs = 10000, concu
                     stats.lsFail++;
                     const previous = cache.get(job.key);
                     cache.set(job.key, { value: previous?.value ?? null, at: previous?.at ?? 0, retryAt: now() + retryMs, day: previous?.day ?? kstDate(now()) });
-                    if (/IGW00201/.test(String(error?.message))) lsNextAt = now() + lsGapMs * 2; // LS 초과 응답이면 한 박자 더 쉰다
+                    if (/IGW00201/.test(String(error?.message))) {
+                        lsNextAt = now() + lsGapMs * 2; // LS 초과 응답이면 한 박자 더 쉰다
+                        // 2026-12-30: 직전 요청과의 실제 간격을 남겨 LS가 1초 안에 두 건을 받은 것인지 가린다. 보냄=요청을 내보낸 시각.
+                        const sent = trace.sentAt || trace.stamped;
+                        log(`[프로그램 LS 초과] ${job.code} 직전 보냄과 간격 ${lsPrevSent ? sent - lsPrevSent : '-'}ms · 직전 응답 끝과 간격 ${lsPrevDone ? sent - lsPrevDone : '-'}ms · 표시 뒤 보냄까지 ${sent - trace.stamped}ms · 깨어남 지연 ${wakeLate}ms · 이번 소요 ${now() - sent}ms`);
+                    }
                     log(`[Warning] 프로그램 순매수(LS t1637) 조회 실패 ${job.code}: ${String(error?.message).slice(0, 80)}`);
                 }
+                lsPrevSent = trace.sentAt || trace.stamped; lsPrevDone = now();
                 if (!ok && job.accessToken && !(cache.get(job.key)?.value != null && cache.get(job.key)?.day === kstDate(now())) && fallbackAllowed()) {
                     stats.fallback++;
                     await fetchOne(job.key, job.accessToken, { record: false, track: false });

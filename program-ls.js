@@ -5,10 +5,11 @@ const { lsTokenRejected } = require('./ls-market-supply');
 const URL = 'https://openapi.ls-sec.co.kr:8080/stock/program';
 
 function createProgramLsFetcher({ http, token }) {
-    async function fetch(code) {
+    async function fetch(code, trace = null) {
         const rejectedToken = await token.get();
         let response;
         try {
+            if (trace) trace.sentAt = Date.now(); // 2026-12-30: 실제로 요청을 내보내는 시각(IGW00201 원인 분석용)
             response = await http.post(URL, { t1637InBlock: { gubun1: '0', gubun2: '0', shcode: code, date: '', time: '', cts_idx: 9999, exchgubun: 'U' } }, {
                 headers: { authorization: `Bearer ${rejectedToken}`, 'Content-Type': 'application/json; charset=UTF-8', tr_cd: 't1637', tr_cont: 'N', tr_cont_key: '' }, timeout: 10000 });
         } catch (error) {

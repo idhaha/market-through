@@ -63,11 +63,15 @@ function createBrokerTurnoverData({ broker, directory, transport, http, getToken
         syncStreams();
     }
     async function post(tr, endpoint, params, continuation = {}) {
+        const queuedAt=now();
         const task=queue.then(async()=>{
+            const startedAt=now();
             try {
                 const response=await http.post(`https://openapi.ls-sec.co.kr:8080/${endpoint}`,{[`${tr}InBlock`]:params},
                     {headers:{authorization:`Bearer ${await getToken()}`,'Content-Type':'application/json; charset=UTF-8',tr_cd:tr,tr_cont:continuation.tr_cont || 'N',tr_cont_key:continuation.tr_cont_key || ''},timeout:10000});
                 if (String(response.data?.rsp_cd)!=='00000') throw new Error();
+                // 2026-12-30: 한 줄 대기열의 대기 · 응답 시간을 남긴다(쏠림율 카드가 느린 이유 분석). 5초 넘는 호출만.
+                if(now()-queuedAt>5000)log(`[LS 거래대금 시간] ${tr} 대기 ${startedAt-queuedAt}ms · 응답 ${now()-startedAt}ms`);
                 return {data:response.data,headers:response.headers || {}};
             } catch { throw failure(`LS ${tr} 거래대금 조회 실패`,502); }
         });

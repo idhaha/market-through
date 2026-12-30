@@ -146,7 +146,7 @@ function buildHandler({ nowText, openDate, closes, minutes = null, candle = '3',
         minutes || { recordTicks: (day, minute, items) => { ticks.push({ day, minute, items }); return items.length; }, touchMembers: (day, codes) => { touched.push({ day, codes }); } }, () => ({ watchlistCustom: { hidden } }), require('../../quote-trade').tradeState,
         new Function('breakoutState', source.slice(source.indexOf('function breakoutParamsChanged'), source.indexOf('const breakoutChart = (() => {')) + 'return breakoutParamsChanged;')(breakoutState), require('../../market-cache-store').isStockCode,
         require('../../watchlist-caught').createWatchlistCaught({ directory: caughtDir || require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'caught-')), now: () => fixed }));
-    const run = async (query = {}) => { let out, status = 200; await handler({ query: { grp_id: '074', etf: '0', ...query } }, { status(code) { status = code; return this; }, json: value => { out = value; } }); assert.equal(status, 200, JSON.stringify(out)); return out; };
+    const run = async (query = {}) => { let out, status = 200; await handler({ query: { grp_id: '074', etf: '0', ...query } }, { on() { return this; }, status(code) { status = code; return this; }, json: value => { out = value; } }); assert.equal(status, 200, JSON.stringify(out)); return out; };
     return { run, calls, programCalls, lives, snapshots, pastCalls, breakoutState, ticks, hidden, touched };
 }
 const closesFor = () => ({ '000001': Array.from({ length: 30 }, (_, i) => 90 + i), '000002': Array.from({ length: 30 }, (_, i) => 90 + i), '000003': Array.from({ length: 30 }, (_, i) => 130 - i),
