@@ -503,3 +503,12 @@ test('핸들러: BLANK 같은 자리 표시는 ka10007 보충 조회를 하지 �
     await run({ high_days: '10' });
     assert.ok(!calls.ka10007.some(code => String(code).startsWith('BLANK')), 'BLANK는 묻지 않는다: ' + calls.ka10007.join(','));
 });
+
+test('핸들러: BLANK 같은 자리 표시는 호출한 것으로 치지 않아 종목마다 50ms씩 쉬지 않는다(2026-12-30 오라클: 종목 보정 0.5초가 BLANK 10개 × 50ms)', async () => {
+    const { run, calls } = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes: closesFor(), extraGroup: Array(24).fill('BLANK') });
+    const started = Date.now();
+    await run({ high_days: '10' });
+    const elapsed = Date.now() - started;
+    assert.ok(!(calls.ka10100 || []).some(code => String(code).startsWith('BLANK')), 'BLANK는 시장구분도 묻지 않는다');
+    assert.ok(elapsed < 600, `BLANK 24개가 있어도 50ms씩 쉬지 않아야 한다: ${elapsed}ms`);
+});

@@ -1886,10 +1886,10 @@ async function watchlistRankHandler(req, res) {
                         const cached = cachedMarket;
                         if (cached.name && !stockName) stockName = cached.name;
                         marketType = ['K', 'Q'].includes(cached.type) ? cached.type : resolveKiwoomMarketType(cached, marketType);
-                    } else {
+                    } else if (isStockCode(stockCode)) {
+                        // 2026-12-30: 'BLANK' 같은 자리 표시는 묻지도 않으면서 호출한 것으로 쳐 종목마다 50ms씩 쉬었다(오라클 로그: 종목 보정 약 0.5초 = BLANK 10개 × 50ms, ka10100 · ka10007 0건).
                         called = true;
                         try {
-                            if (!isStockCode(stockCode)) throw new Error('종목 코드 모양이 아니라 시장구분(ka10100)을 묻지 않음: ' + stockCode);
                             const k100Start = Date.now(); timing.k100++;
                             const basicInfoResponse = await axios.post(
                                 "https://api.kiwoom.com/api/dostk/stkinfo",
