@@ -1692,8 +1692,8 @@ app.get('/api/watchlist_snapshot_days', (req, res) => res.set('Cache-Control', '
 async function watchlistRankHandler(req, res) {
     console.log("🚀 [API START] /api/watchlist_rank 요청 처리 시작");
     // 2026-12-30: 전고 돌파 판정의 서버 쪽 지연을 구간별로 남긴다(총 · 목록 준비까지 · 쏠림율 보정 · 프로그램 값 읽기). 응답이 끝날 때 한 줄.
-    const timing = { t0: Date.now(), ready: 0, conc: 0, prog: 0 };
-    res.on('finish', () => { const end = Date.now(); fileLog(`[전고 돌파 시간] 총 ${end - timing.t0}ms · 목록 준비까지 ${timing.ready ? timing.ready - timing.t0 : '-'} · 쏠림율 보정 ${timing.conc && timing.ready ? timing.conc - timing.ready : '-'} · 프로그램 읽기 ${timing.prog && timing.conc ? timing.prog - timing.conc : '-'} · 마무리 ${timing.prog ? end - timing.prog : '-'} (${res.statusCode})`); });
+    const timing = { t0: Date.now(), token: 0, group: 0, batch: 0, enrich: 0, history: 0, ready: 0, conc: 0, prog: 0 }; // token~history: 목록 준비 안의 구간 표시(2026-12-30, 호출 횟수는 바뀌지 않음)
+    res.on('finish', () => { const end = Date.now(); fileLog(`[전고 돌파 시간] 총 ${end - timing.t0}ms · 목록 준비까지 ${timing.ready ? timing.ready - timing.t0 : '-'} (토큰 ${timing.token ? timing.token - timing.t0 : '-'} · 그룹 ${timing.group && timing.token ? timing.group - timing.token : '-'} · 일괄시세 ${timing.batch && timing.group ? timing.batch - timing.group : '-'} · 종목 보정 ${timing.enrich && timing.batch ? timing.enrich - timing.batch : '-'} · 분기록·일봉 ${timing.history && timing.enrich ? timing.history - timing.enrich : '-'} · 판정 ${timing.ready && timing.history ? timing.ready - timing.history : '-'}) · 쏠림율 보정 ${timing.conc && timing.ready ? timing.conc - timing.ready : '-'} · 프로그램 읽기 ${timing.prog && timing.conc ? timing.prog - timing.conc : '-'} · 마무리 ${timing.prog ? end - timing.prog : '-'} (${res.statusCode})`); });
 
     const appKey = (process.env.KIWOOM_APPKEY || "").trim();
     const secretKey = (process.env.KIWOOM_SECRETKEY || "").trim();
@@ -1708,6 +1708,7 @@ async function watchlistRankHandler(req, res) {
         }
 
         let accessToken = await getAccessToken(appKey, secretKey);
+        timing.token = Date.now();
 
         // 과거 날짜는 이미 받아 둔 그룹 구성이 있으면 키움 관심종목 조회(ka01301)를 다시 하지 않는다(표를 다시 읽을 때마다 호출이 늘지 않게, 2026-12-27).
         const earlyPast = watchlistPastDay(req.query.date);
@@ -1796,6 +1797,7 @@ async function watchlistRankHandler(req, res) {
         const stockCodes = rawItems.map(item => (item.cod2 || item.stk_cd || item.isu_cd || item.item_cd || item.code || item.pdno || item.iscd || "").replace(/_(AL|NX)$/i, '').replace(/[^0-9a-zA-Z]/g, '')).filter(Boolean);
 
         // 2. ka10095 (관심종목정보요청)를 통한 일괄 시세/거래대금/종목명 조회 (한 번의 요청으로 최대 100개 종목 조회 가능)
+        timing.group = Date.now();
         const batchMap = {};
         // ka10095는 한 번에 100종목까지라 100개씩 나눠 부른다(그룹은 보통 100종목 이하라 대개 한 번).
         // 멀티 차트에 직접 넣은 종목도 같은 응답으로 받는다(합쳐서 100종목 이하일 때만, 넘으면 표의 종목만).
@@ -1853,6 +1855,7 @@ async function watchlistRankHandler(req, res) {
             }
         }
 
+        timing.batch = Date.now();
         const enrichedItems = [];
         const chunkSize = 1;
 
@@ -1980,6 +1983,7 @@ async function watchlistRankHandler(req, res) {
         }
 
         fileLog(`Step 4: 관심종목 최종 보정 완료 (총 ${enrichedItems.length}개 반환)`);
+        timing.enrich = Date.now();
 
         // 조건 판정(2026-12-23): ETF 걸러내기가 끝난 종목만 저장된 일봉 + 오늘 봉(ka10095)으로 본다. 비싼 호출(프로그램 · 쏠림율)은 통과한 종목에만 한다.
         // 오늘 봉은 거래일이고 현물 장이 열린 뒤(08:00~)에만 붙인다. 휴장일 · 장 시작 전에는 ka10095가 직전 거래일 값을 주고 저장된 일봉에도 그날이 있어 두 번 세게 된다.
@@ -2003,6 +2007,7 @@ async function watchlistRankHandler(req, res) {
         // 분봉 하나 최고 거래대금보다 크고 양봉이면 통과. 새 증권사 호출 없음(이미 받은 ka10095를 분 단위로 남긴 자료와 거래일마다 뽑아 둔 최고값만 읽는다).
         const amountDay = amountMode ? (liveSession === false ? watchlistMinutes.priorOpenDays(todayCompact, 1)[0] : todayCompact) : '';
         const history = amountMode ? { bars: new Map(), pending: 0, network: 0, stored: 0, failed: 0 } : await watchlistScreen.read(enrichedItems.map(item => item.stk_cd), accessToken);
+        timing.history = Date.now();
         const matched = [];
         let checked = 0, noLive = 0, shortHistory = 0, noPrior = 0, noToday = 0, coveredMost = 0;
         for (const item of amountMode ? enrichedItems : []) {
