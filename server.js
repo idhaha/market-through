@@ -1692,8 +1692,8 @@ app.get('/api/watchlist_snapshot_days', (req, res) => res.set('Cache-Control', '
 async function watchlistRankHandler(req, res) {
     console.log("🚀 [API START] /api/watchlist_rank 요청 처리 시작");
     // 2026-12-30: 전고 돌파 판정의 서버 쪽 지연을 구간별로 남긴다(총 · 목록 준비까지 · 쏠림율 보정 · 프로그램 값 읽기). 응답이 끝날 때 한 줄.
-    const timing = { t0: Date.now(), token: 0, group: 0, batch: 0, enrich: 0, history: 0, ready: 0, conc: 0, prog: 0 }; // token~history: 목록 준비 안의 구간 표시(2026-12-30, 호출 횟수는 바뀌지 않음)
-    res.on('finish', () => { const end = Date.now(); fileLog(`[전고 돌파 시간] 총 ${end - timing.t0}ms · 목록 준비까지 ${timing.ready ? timing.ready - timing.t0 : '-'} (토큰 ${timing.token ? timing.token - timing.t0 : '-'} · 그룹 ${timing.group && timing.token ? timing.group - timing.token : '-'} · 일괄시세 ${timing.batch && timing.group ? timing.batch - timing.group : '-'} · 종목 보정 ${timing.enrich && timing.batch ? timing.enrich - timing.batch : '-'} · 분기록·일봉 ${timing.history && timing.enrich ? timing.history - timing.enrich : '-'} · 판정 ${timing.ready && timing.history ? timing.ready - timing.history : '-'}) · 쏠림율 보정 ${timing.conc && timing.ready ? timing.conc - timing.ready : '-'} · 프로그램 읽기 ${timing.prog && timing.conc ? timing.prog - timing.conc : '-'} · 마무리 ${timing.prog ? end - timing.prog : '-'} (${res.statusCode})`); });
+    const timing = { t0: Date.now(), token: 0, group: 0, batch: 0, enrich: 0, history: 0, ready: 0, conc: 0, prog: 0, k100: 0, k100ms: 0, k7: 0, k7ms: 0 }; // token~history: 목록 준비 안의 구간 표시(2026-12-30, 호출 횟수는 바뀌지 않음)
+    res.on('finish', () => { const end = Date.now(); fileLog(`[전고 돌파 시간] 총 ${end - timing.t0}ms · 목록 준비까지 ${timing.ready ? timing.ready - timing.t0 : '-'} (토큰 ${timing.token ? timing.token - timing.t0 : '-'} · 그룹 ${timing.group && timing.token ? timing.group - timing.token : '-'} · 일괄시세 ${timing.batch && timing.group ? timing.batch - timing.group : '-'} · 종목 보정 ${timing.enrich && timing.batch ? timing.enrich - timing.batch : '-'}[ka10100 ${timing.k100}건 ${timing.k100ms}ms · ka10007 ${timing.k7}건 ${timing.k7ms}ms] · 분기록·일봉 ${timing.history && timing.enrich ? timing.history - timing.enrich : '-'} · 판정 ${timing.ready && timing.history ? timing.ready - timing.history : '-'}) · 쏠림율 보정 ${timing.conc && timing.ready ? timing.conc - timing.ready : '-'} · 프로그램 읽기 ${timing.prog && timing.conc ? timing.prog - timing.conc : '-'} · 마무리 ${timing.prog ? end - timing.prog : '-'} (${res.statusCode})`); });
 
     const appKey = (process.env.KIWOOM_APPKEY || "").trim();
     const secretKey = (process.env.KIWOOM_SECRETKEY || "").trim();
@@ -1890,6 +1890,7 @@ async function watchlistRankHandler(req, res) {
                         called = true;
                         try {
                             if (!isStockCode(stockCode)) throw new Error('종목 코드 모양이 아니라 시장구분(ka10100)을 묻지 않음: ' + stockCode);
+                            const k100Start = Date.now(); timing.k100++;
                             const basicInfoResponse = await axios.post(
                                 "https://api.kiwoom.com/api/dostk/stkinfo",
                                 { "stk_cd": stockCode },
@@ -1902,6 +1903,7 @@ async function watchlistRankHandler(req, res) {
                                     timeout: 3000
                                 }
                             );
+                            timing.k100ms += Date.now() - k100Start;
                             const basicInfo = basicInfoResponse.data;
                             const mktCode = String(basicInfo.marketCode || basicInfo.mkt_cd || "");
                             const fetchedName = basicInfo.stk_nm || basicInfo.name || basicInfo.isu_nm || basicInfo.item_nm || "";
@@ -1925,6 +1927,7 @@ async function watchlistRankHandler(req, res) {
                     // 2026-12-30: 'BLANK' 같은 자리 표시는 키움이 값을 주지 않는데도 갱신마다 물어 ka10007 한도(429)만 채웠다 → 종목코드 모양일 때만 묻는다.
                     if (isStockCode(stockCode) && (!batchMap[stockCode] || (!trdeAmtMillion && flucRt === '0'))) {
                         called = true;
+                        const k7Start = Date.now(); timing.k7++;
                         try {
                             const detailResponse = await axios.post(
                                 "https://api.kiwoom.com/api/dostk/mrkcond",
@@ -1938,6 +1941,7 @@ async function watchlistRankHandler(req, res) {
                                     timeout: 3000
                                 }
                             );
+                            timing.k7ms += Date.now() - k7Start;
                             const detail = detailResponse.data;
                             if (detail.trde_prica) {
                                 trdeAmtMillion = parseInt(detail.trde_prica) || 0;

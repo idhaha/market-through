@@ -128,7 +128,7 @@ function createProgramNetBuyReader({ http, ttlMs = 30000, retryMs = 10000, concu
                         lsNextAt = now() + lsGapMs * 2; // LS 초과 응답이면 한 박자 더 쉰다
                         // 2026-12-30: 직전 요청과의 실제 간격을 남겨 LS가 1초 안에 두 건을 받은 것인지 가린다. 보냄=요청을 내보낸 시각.
                         const sent = trace.sentAt || trace.stamped;
-                        log(`[프로그램 LS 초과] ${job.code} 직전 보냄과 간격 ${lsPrevSent ? sent - lsPrevSent : '-'}ms · 직전 응답 끝과 간격 ${lsPrevDone ? sent - lsPrevDone : '-'}ms · 표시 뒤 보냄까지 ${sent - trace.stamped}ms · 깨어남 지연 ${wakeLate}ms · 이번 소요 ${now() - sent}ms`);
+                        log(`[프로그램 LS 초과] ${job.code} 직전 보냄과 간격 ${lsPrevSent ? sent - lsPrevSent : '-'}ms · 직전 응답 끝과 간격 ${lsPrevDone ? sent - lsPrevDone : '-'}ms · 표시 뒤 보냄까지 ${sent - trace.stamped}ms · 깨어남 지연 ${wakeLate}ms · 이번 소요 ${now() - sent}ms${error.lsDetail ? ' · ' + error.lsDetail : ''}`);
                     }
                     log(`[Warning] 프로그램 순매수(LS t1637) 조회 실패 ${job.code}: ${String(error?.message).slice(0, 80)}`);
                 }

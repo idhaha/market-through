@@ -64,3 +64,13 @@ test('LS 초과(IGW00201)가 나면 직전 요청과의 실제 간격을 로그�
     assert.match(line, /직전 응답 끝과 간격 \d+ms/);
     assert.match(line, /깨어남 지연 \d+ms/);
 });
+
+test('LS 초과 로그에 LS 응답 설명이 붙는다(2026-12-30)', async () => {
+    let clock = Date.parse('2026-12-30T01:00:00Z'); const logs = [];
+    const ls = { fetch: async (code, trace) => { if (trace) trace.sentAt = clock; const e = new Error('LS t1637 500 IGW00201'); e.lsDetail = 'rsp_msg=호출 거래건수를 초과하였습니다. · 머리글 x-a=1'; throw e; } };
+    const reader = createProgramNetBuyReader({ http: { post: async () => ({ data: {} }) }, ls, source: () => 'ls', now: () => clock, log: m => logs.push(m), pause: async ms => { clock += ms; } });
+    await reader.read(['005930'], 'token', '_AL', 0, 0); await new Promise(r => setImmediate(r));
+    const line = logs.find(m => m.startsWith('[프로그램 LS 초과]'));
+    assert.ok(line, logs.join(' | '));
+    assert.match(line, /rsp_msg=호출 거래건수를 초과하였습니다\./);
+});

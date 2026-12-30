@@ -29,3 +29,13 @@ test('토큰과 무관한 실패(500 다른 코드)는 토큰을 버리지 않�
     await assert.rejects(() => fetcher.fetch('005930'));
     assert.deepEqual(rejected, []);
 });
+
+test('IGW00201이면 LS 응답 설명(rsp_msg)과 한도 관련 머리글을 오류에 붙인다(2026-12-30, 호출은 늘지 않음)', async () => {
+    const { fetcher } = build(() => { throw { response: { status: 500, data: { rsp_cd: 'IGW00201', rsp_msg: '호출 거래건수를 초과하였습니다.' }, headers: { 'x-ratelimit-remaining': '0', 'content-type': 'application/json', authorization: 'SECRET' } } }; });
+    const error = await fetcher.fetch('005930').then(() => null, e => e);
+    assert.ok(error, '실패해야 한다');
+    assert.match(error.message, /IGW00201/, '기존 오류 문구는 그대로(정규식 판정이 쓴다)');
+    assert.match(error.lsDetail, /rsp_msg=호출 거래건수를 초과하였습니다/);
+    assert.match(error.lsDetail, /x-ratelimit-remaining=0/);
+    assert.doesNotMatch(error.lsDetail, /SECRET|content-type/, '한도와 무관한 머리글(인증 포함)은 남기지 않는다');
+});
