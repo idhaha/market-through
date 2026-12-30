@@ -56,8 +56,14 @@
             return next;
         });
     }
+    // 2026-12-30: 주식선물이 없는 종목(서버가 404 '주식선물이 없는 종목입니다.')은 화면을 움직이거나 더 불러올 때마다 같은 404를 계속 물었다.
+    // 한 번 404를 받은 종목은 30분 동안 다시 묻지 않고 같은 오류를 바로 돌려준다(차트 · 캔들 모두). 선물 주소만 대상이다.
+    const noFutures = new Map();
     async function request(url, options) {
+        const futuresCode = String(url).startsWith('/api/ls-stock-futures/') ? new URLSearchParams(String(url).split('?')[1] || '').get('code') : null;
+        if (futuresCode && Date.now() - (noFutures.get(futuresCode)?.at || 0) < 1800000) throw Object.assign(new Error(noFutures.get(futuresCode).error), { status: 404 });
         const response = await (window.RankChartCache?.fetch || fetch)(url, options), data = await response.json();
+        if (futuresCode && response.status === 404) noFutures.set(futuresCode, { at: Date.now(), error: data.error || '주식선물이 없는 종목입니다.' });
         if (!response.ok || !data.success) throw Object.assign(new Error(data.error || '수급 조회 실패'), { status: response.status });
         return data;
     }

@@ -77,6 +77,8 @@ await page.waitForTimeout(1500);assert.equal(await card.locator('.rank-selection
 for(const open of [false,true]){await page.evaluate(open=>window.applyConcentrationDisplaySettings({candleOpen:open,mode:'day',interval:1}),open);await page.waitForTimeout(200);
  assert.equal(await card.locator('.rank-adr-candle-area').isVisible(),open,'futures candle area follows the restored setting '+open);
  assert.equal(await page.locator('#rankCombinedSupplyChartPanel .rank-adr-candle-area').isVisible(),open);}
+// 2026-12-30: 주식선물이 없는 종목은 404를 한 번 받은 뒤 화면을 바꿔도 같은 주소를 계속 묻지 않는다(차트 · 캔들 각 한 번).
+{const asked=requests.filter(u=>u.startsWith('/api/ls-stock-futures/')&&/[?&]code=035720\b/.test(u));assert.ok(asked.length<=2,'선물 없는 종목에 같은 404를 반복해 물음: '+asked.length+'건 '+asked.join(' | '));}
 // One footer line like the other cards (status + source), inside the card even with a long notice.
 {const footer=card.locator('.rank-card-footer');assert.equal(await footer.count(),1,'footer');await card.locator('[data-mode="minute"]').click();await page.waitForTimeout(800);
  assert.match(await card.locator('.rank-card-source').innerText(),/LS\(수급\)·한투\(가격\)/);
