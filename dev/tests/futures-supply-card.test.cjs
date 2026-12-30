@@ -4,10 +4,13 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
 (async()=>{const browser=await chromium.launch({headless:true,channel:'msedge'});try{const page=await browser.newPage({viewport:{width:2400,height:1600}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
 const html=fs.readFileSync('public/index.html','utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<link\b[^>]*>/gi,'');
 const requests=[];page.on('request',r=>{const u=new URL(r.url());requests.push(u.pathname+u.search);});
+// 2026-12-30: 화면의 '지금'(Date.now)을 시험이 옮길 수 있게 한다. 기본은 실제 시각, 단 한국 시각 08:45 이전에 돌리면 낮 12시로 옮겨 기억 시간대 규칙이 시험 시각에 흔들리지 않게 한다.
+const kstNow=new Date(Date.now()+9*3600000),kstToday=kstNow.toISOString().slice(0,10),defaultShift=(kstNow.getUTCHours()*60+kstNow.getUTCMinutes()<525)?(12*3600000-(kstNow.getTime()%86400000)):0;
+await page.addInitScript(shift=>{const real=Date.now.bind(Date);window.__nowShift=shift;Date.now=()=>real()+window.__nowShift;},defaultShift);
 const t=Date.parse('2026-11-06T00:00:00+09:00'),m=Date.parse('2026-11-06T09:00:00+09:00'),p={t,open:2500,high:2510,low:2490,close:2505};
 await page.route('http://market-page.test/**',route=>{const url=new URL(route.request().url()),q=url.searchParams;
 if(url.pathname==='/api/ls-stock-futures/chart'){
- if(q.get('code')==='035720')return route.fulfill({status:404,json:{success:false,error:'주식선물이 없는 종목입니다.'}});
+ if(q.get('code')==='035720')return route.fulfill({status:404,json:{success:false,error:'주식선물이 없는 종목입니다.',until:kstToday}}); // 차트는 만기일 기한 경로, 캔들은 기한 없는(옛 서버) 30분 경로
  if(q.get('mode')==='minute'){const date=q.get('cursor')?q.get('cursor').replace(/(\d{4})(\d{2})(\d{2})/,'$1-$2-$3'):q.get('date')||'2026-11-06',flow={'2026-11-06':-60046,'2026-11-04':-4909};
   return route.fulfill({json:{success:true,mode:'minute',multiplier:10,date,available_dates:['2026-11-04','2026-11-06'],points:flow[date]!=null?[{t:Date.parse(date+'T09:00:00+09:00'),individual:flow[date],foreign:-758,institution:61394}]:[],has_more:date>'2026-11-04',cursor:date>'2026-11-04'?'20261104':null,warnings:[],status:{error:''}}});}
  return route.fulfill({json:false?null
@@ -69,6 +72,13 @@ await page.locator('#rankCombinedSupplyChartPanel .supply-stock-select').selectO
 await page.waitForFunction(()=>getRankFuturesSupplyState().selected==='000660');
 await card.locator('.supply-stock-select').selectOption('005930');
 await page.waitForFunction(()=>getRankCombinedSupplyState().selected==='005930');
+// 2026-12-30: 선물 없는 종목의 404 기억. 한국 시각 00:00~08:45에 받은 404는 기억하지 않아 다시 묻는다(아직 한 번도 404를 받기 전에 확인).
+const dayMs=86400000,askedCount=()=>requests.filter(u=>u.startsWith('/api/ls-stock-futures/')&&/[?&]code=035720\b/.test(u)).length;
+const pick=async code=>{await card.locator('.supply-stock-select').selectOption(code);await page.waitForTimeout(700);};
+const setShift=ms=>page.evaluate(v=>{window.__nowShift=v;},ms);
+const at=hour=>{const realKst=Date.now()+9*3600000;return Math.floor(realKst/dayMs)*dayMs+hour*3600000-realKst;};
+{await setShift(at(3));await pick('035720');await pick('005930');const before=askedCount();await pick('035720');
+ assert.ok(askedCount()-before>0,'새벽(00:00~08:45)에 받은 404는 기억하지 않아 다시 묻는다');await setShift(defaultShift);await pick('005930');}
 // A stock without stock futures says so.
 await card.locator('.supply-stock-select').selectOption('035720');
 await page.waitForFunction(()=>/주식선물이 없는 종목/.test(document.querySelector('#rankFuturesSupplyChartPanel [role="status"]').textContent));
@@ -77,8 +87,12 @@ await page.waitForTimeout(1500);assert.equal(await card.locator('.rank-selection
 for(const open of [false,true]){await page.evaluate(open=>window.applyConcentrationDisplaySettings({candleOpen:open,mode:'day',interval:1}),open);await page.waitForTimeout(200);
  assert.equal(await card.locator('.rank-adr-candle-area').isVisible(),open,'futures candle area follows the restored setting '+open);
  assert.equal(await page.locator('#rankCombinedSupplyChartPanel .rank-adr-candle-area').isVisible(),open);}
-// 2026-12-30: 주식선물이 없는 종목은 404를 한 번 받은 뒤 화면을 바꿔도 같은 주소를 계속 묻지 않는다(차트 · 캔들 각 한 번).
-{const asked=requests.filter(u=>u.startsWith('/api/ls-stock-futures/')&&/[?&]code=035720\b/.test(u));assert.ok(asked.length<=2,'선물 없는 종목에 같은 404를 반복해 물음: '+asked.length+'건 '+asked.join(' | '));}
+// 2026-12-30: 낮에 받은 404는 같은 날 다시 묻지 않고, 기한(until) 다음 날부터는 다시 묻는다(차트는 until 경로, 캔들은 until 없는 옛 서버 경로: 그날 하루).
+{await setShift(at(12));await pick('005930');await pick('035720');await pick('005930');let before=askedCount();await pick('035720');
+ assert.equal(askedCount()-before,0,'낮에 받은 404는 같은 날 다시 묻지 않는다');
+ await setShift(at(12)+2*dayMs);await pick('005930');before=askedCount();await pick('035720');
+ assert.ok(askedCount()-before>0,'기한(until)이 지난 다음 날에는 다시 묻는다');
+ await setShift(defaultShift);await pick('005930');}
 // One footer line like the other cards (status + source), inside the card even with a long notice.
 {const footer=card.locator('.rank-card-footer');assert.equal(await footer.count(),1,'footer');await card.locator('[data-mode="minute"]').click();await page.waitForTimeout(800);
  assert.match(await card.locator('.rank-card-source').innerText(),/LS\(수급\)·한투\(가격\)/);

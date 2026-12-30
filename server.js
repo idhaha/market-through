@@ -703,11 +703,11 @@ const lsHistoryPrefetch = require('./ls-history-prefetch').createLsHistoryPrefet
 });
 app.get('/api/ls-stock-futures/chart', async (req, res) => {
     try { res.set('Cache-Control', 'no-store').json(await lsStockFuturesService.query(req.query)); }
-    catch (error) { res.status(error.status || 502).json({ success: false, error: error.message }); }
+    catch (error) { res.status(error.status || 502).json({ success: false, error: error.message, ...(error.until ? { until: error.until } : {}) }); }
 });
 app.get('/api/ls-stock-futures/candles', async (req, res) => {
     try { res.set('Cache-Control', 'no-store').json(await lsStockFuturesService.candles(req.query)); }
-    catch (error) { res.status(error.status || 502).json({ success: false, error: error.message }); }
+    catch (error) { res.status(error.status || 502).json({ success: false, error: error.message, ...(error.until ? { until: error.until } : {}) }); }
 });
 // 분봉 캔들의 일봉 기준 이동평균선 재료(2026-11-24, docs/MINUTE_DAILY_MA.md): 대상 일봉의 [날짜, 시가, 종가](어제까지). 계산은 화면에서.
 const dayMaService = require('./day-ma-service').createDayMaService({

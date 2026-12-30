@@ -36,6 +36,8 @@ test('day flow maps 개인/외국인/기관 contracts and loads every LS page at
  assert.equal(d.has_more,false,'every page is already loaded (LS starts 2026-02-11), so 더 불러오기 is not offered');assert.equal(d.cursor,null);assert.equal(d.oldest,'2026-05-12');
  const short=setup([], {daily:20}).svc;assert.equal((await short.query({code:'005930',mode:'day'})).has_more,false,'a short answer is the oldest LS serves');
  await assert.rejects(svc.query({code:'035720',mode:'day'}),e=>e.status===404&&/주식선물이 없는/.test(e.message));
+ // 2026-12-30: 선물 없는 종목의 404는 화면이 기억해도 되는 마지막 날(이번 월물 만기일)을 알려 준다(11/6 금요일 → 11/12).
+ await assert.rejects(svc.query({code:'035720',mode:'day'}),e=>e.status===404&&e.until==='2026-11-12');
 });
 test('연결선물 day candles page with tr_cont Y and load only what the range needs',async()=>{
  const calls=[],{svc}=setup(calls);
@@ -264,4 +266,11 @@ test('수집은 계속 저장 종목을 먼저 부르고, 선물이 없는 종�
  await svc.collect();
  assert.deepEqual(calls.filter(c=>c.tr==='t8463').map(c=>c.input.bsc_asts_id),['S03','S01','S02'],'계속 저장(000030)이 앞, 선물 없는 000099는 호출 없음');
  assert.equal(calls.filter(c=>c.tr==='t2522').length,1,'선물 가능 목록은 한 번만 받는다');
+});
+
+test('선물 없는 종목의 기억 기한: 만기일 당일까지는 그 월물 만기일, 다음 날부터는 다음 월물 만기일(2026-12-30)',async()=>{
+ for(const [day,until] of [['2026-11-12T01:00:00Z','2026-11-12'],['2026-11-13T01:00:00Z','2026-12-10'],['2026-12-11T01:00:00Z','2027-01-14']]){
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'lsf-test-')),svc=createLsStockFutures({http:fakeLs([],{}),getToken:async()=>'t',directory,supply:{summary:()=>({stocks:[]})},now:()=>Date.parse(day),policy:()=>({openDate:()=>true}),pause:async()=>{}});
+  await assert.rejects(svc.query({code:'035720',mode:'day'}),e=>e.status===404&&e.until===until,day);
+ }
 });

@@ -57,13 +57,17 @@
         });
     }
     // 2026-12-30: 주식선물이 없는 종목(서버가 404 '주식선물이 없는 종목입니다.')은 화면을 움직이거나 더 불러올 때마다 같은 404를 계속 물었다.
-    // 한 번 404를 받은 종목은 30분 동안 다시 묻지 않고 같은 오류를 바로 돌려준다(차트 · 캔들 모두). 선물 주소만 대상이다.
-    const noFutures = new Map();
+    // 한 번 404를 받은 종목은 서버가 알려 준 날(이번 월물 만기일)까지 다시 묻지 않고 같은 오류를 바로 돌려준다(차트 · 캔들 모두). 선물 유무는 만기일에 다시 정해지므로 만기 다음 날부터는 다시 묻는다.
+    // 서버가 날을 알려 주지 않으면(옛 서버) 그날 하루만 기억한다. 한국 시각 00:00~08:45에 받은 404는 기억하지 않는다(자정 직후 서버 목록이 아직 덜 갖춰졌을 수 있다). 선물 주소만 대상이다.
+    const noFutures = new Map(), NO_FUTURES_MEMORY_FROM = 8 * 60 + 45;
     async function request(url, options) {
         const futuresCode = String(url).startsWith('/api/ls-stock-futures/') ? new URLSearchParams(String(url).split('?')[1] || '').get('code') : null;
-        if (futuresCode && Date.now() - (noFutures.get(futuresCode)?.at || 0) < 1800000) throw Object.assign(new Error(noFutures.get(futuresCode).error), { status: 404 });
+        const kst = new Date(Date.now() + 9 * 3600000), today = kst.toISOString().slice(0, 10), known = futuresCode ? noFutures.get(futuresCode) : null;
+        if (known && today <= known.until) throw Object.assign(new Error(known.error), { status: 404 });
         const response = await (window.RankChartCache?.fetch || fetch)(url, options), data = await response.json();
-        if (futuresCode && response.status === 404) noFutures.set(futuresCode, { at: Date.now(), error: data.error || '주식선물이 없는 종목입니다.' });
+        if (futuresCode && response.status === 404 && kst.getUTCHours() * 60 + kst.getUTCMinutes() >= NO_FUTURES_MEMORY_FROM) {
+            noFutures.set(futuresCode, { until: /^\d{4}-\d{2}-\d{2}$/.test(String(data.until || '')) ? data.until : today, error: data.error || '주식선물이 없는 종목입니다.' });
+        }
         if (!response.ok || !data.success) throw Object.assign(new Error(data.error || '수급 조회 실패'), { status: response.status });
         return data;
     }

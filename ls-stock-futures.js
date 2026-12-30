@@ -95,7 +95,8 @@ function createLsStockFutures({ http, getToken, directory, supply, now = Date.no
     async function contractOf(code) {
         if (!validCode(code)) throw failure('잘못된 종목 코드입니다.');
         const item = (await contracts()).get(code);
-        if (!item) throw failure('주식선물이 없는 종목입니다.', 404);
+        // 2026-12-30: 선물 유무는 만기일에 다시 정해지므로, 화면이 이 판정을 기억해도 되는 마지막 날(이번 월물 만기일)을 함께 알려 준다. 만기일 다음 날부터는 다시 묻는다.
+        if (!item) throw Object.assign(failure('주식선물이 없는 종목입니다.', 404), { until: nearestExpiry(dayKey(now())) });
         return item;
     }
     // ---- trading days (futures day session 08:45~): the latest session and the one before are what LS t8463 serves
@@ -281,6 +282,12 @@ function createLsStockFutures({ http, getToken, directory, supply, now = Date.no
         let day = new Date(Date.UTC(year, month - 1, thursday)).toISOString().slice(0, 10);
         for (let i = 0; i < 7 && !isOpen(day); i++) day = new Date(Date.parse(day + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
         return day;
+    }
+    // 그날 기준 가장 가까운 월물의 만기일(그날이 만기일이면 그날).
+    function nearestExpiry(day) {
+        let year = Number(day.slice(0, 4)), month = Number(day.slice(5, 7));
+        if (day > expiryOf(year, month)) { month += 1; if (month > 12) { month = 1; year += 1; } }
+        return expiryOf(year, month);
     }
     function kisContract(item, day, after = 0) {
         let year = Number(day.slice(0, 4)), month = Number(day.slice(5, 7));
