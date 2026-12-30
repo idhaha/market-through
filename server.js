@@ -1641,7 +1641,7 @@ async function watchlistPastResult({ rawItems, grpId, highDays, includeEtf, day,
         if (rankEtf.nameExcluded(name, includeEtf)) continue;
         const etf = rankEtf.isEtf(marketCache[code]?.code);
         if (etf && !includeEtf) continue;
-        const result = watchlistScreen.evaluate({ bars: at.before, live: { close: at.bar.close, high: at.bar.high, vol: at.bar.vol }, days: highDays, liveSession: true });
+        const result = watchlistScreen.evaluate({ bars: at.before, live: { close: at.bar.close, high: at.bar.high, vol: at.bar.vol, open: at.bar.open }, days: highDays, liveSession: true });
         checked++;
         if (!result.pass) continue;
         const rate = at.prev?.close > 0 ? (at.bar.close - at.prev.close) / at.prev.close * 100 : null;
@@ -1672,7 +1672,8 @@ async function watchlistPastAmount({ codes, names, highDays, includeEtf, day, ca
         if (result.pass) found.push({ code, name, etf, result });
     }
     const history = found.length ? await watchlistScreen.read(found.map(item => item.code), accessToken) : { bars: new Map(), pending: 0, failed: 0 };
-    const items = found.map(({ code, name, etf, result }) => {
+    const items = found.filter(({ code }) => { const bars = history.bars.get(code), at = bars && watchlistScreen.atDay(bars, day); return !at || watchlistScreen.isBullish(at.bar.open, at.bar.close); }) // 일봉 양봉이어야 한다(2026-12-30)
+    .map(({ code, name, etf, result }) => {
         const bars = history.bars.get(code), at = bars && watchlistScreen.atDay(bars, day), rate = at?.prev?.close > 0 ? (at.bar.close - at.prev.close) / at.prev.close * 100 : null;
         return { stk_cd: code, stk_nm: name, mkt_type: ['K', 'Q'].includes(marketCache[code]?.type) ? marketCache[code].type : resolveKiwoomMarketType(marketCache[code] || {}, null), etf,
             fluc_rt: rate == null ? '0' : `${rate >= 0 ? '+' : ''}${rate.toFixed(2)}`, trde_amt: at?.bar.amt || 0, cntr_str: null, mkt_cap: null, prm_netprps_amt: null,
@@ -1834,6 +1835,7 @@ async function watchlistRankHandler(req, res) {
                             mkt_cap: bItem.mac ?? null,
                             cur: price(bItem.cur_prc),
                             high: price(bItem.high_pric),
+                            open: price(bItem.open_pric), // 일봉 양봉 판정(2026-12-30)
                             vol: bItem.trde_qty == null ? null : price(bItem.trde_qty),
                             // 멀티 차트 분 기록용(같은 응답)
                             low: price(bItem.low_pric), dt: String(bItem.dt || ''),
@@ -2014,6 +2016,7 @@ async function watchlistRankHandler(req, res) {
             if (found.reason === 'no-prior') { noPrior++; continue; }
             checked++; coveredMost = Math.max(coveredMost, found.covered);
             if (!found.pass) continue;
+            if (liveSession !== false && batch && !watchlistScreen.isBullish(batch.open, batch.cur)) continue; // 일봉 양봉이어야 한다(2026-12-30)
             const at = Date.parse(`${amountDay.slice(0, 4)}-${amountDay.slice(4, 6)}-${amountDay.slice(6)}T00:00:00+09:00`) + found.bar.minute * 60000;
             matched.push({ ...item, cntr_str: batch?.cntr_str ?? null, mkt_cap: batch?.mkt_cap ?? null, high_days: highDays, breakout_at: new Date(at).toISOString(),
                 amount_bar: { minute: found.bar.minute, size: Number(candleSize), amount: found.bar.amount, prior: found.prior, covered: found.covered } });
@@ -2022,7 +2025,7 @@ async function watchlistRankHandler(req, res) {
             const bars = history.bars.get(item.stk_cd);
             if (!bars) continue;
             const batch = batchMap[item.stk_cd];
-            const result = watchlistScreen.evaluate({ bars, live: batch ? { close: batch.cur, high: batch.high, vol: batch.vol, dt: batch.dt } : null, days: highDays, liveSession, today: kstNow.toISOString().slice(0, 10).replaceAll('-', '') });
+            const result = watchlistScreen.evaluate({ bars, live: batch ? { close: batch.cur, high: batch.high, vol: batch.vol, dt: batch.dt, open: batch.open } : null, days: highDays, liveSession, today: kstNow.toISOString().slice(0, 10).replaceAll('-', '') });
             if (result.reason === 'no-live') { noLive++; continue; }
             if (result.reason === 'short') shortHistory++;
             checked++;

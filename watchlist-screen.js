@@ -20,6 +20,10 @@ const average = (bars, count) => bars.slice(-count).reduce((sum, bar) => sum + b
 // bars: 오래된 날 → 최근 날 [{ close, high, vol }]. live: 오늘 시세 { close, high, vol, dt? } | null. today: 'YYYYMMDD'(live.dt가 오늘인지 볼 때).
 // liveSession: true = 오늘이 거래일이고 현물 장이 열린 뒤(오늘 봉을 붙인다) · false = 휴장일 또는 장 시작 전(저장된 마지막 날이 가장 최근 봉)
 //              · null = 달력을 모름(저장된 마지막 날과 종가 · 거래량이 같으면 같은 날로 보고 붙이지 않는다).
+// 일봉 양봉(2026-12-30 사용자 지시): 감시 만족 조건의 하나. 종가가 시가보다 낮지 않아야 한다(양봉 · 보합은 통과, 음봉만 제외).
+// 시가를 모르는 봉(0 · 없음)은 판정할 수 없어 막지 않는다(키움 ka10095 · ka10081 응답에는 open_pric가 있다).
+const isBullish = (open, close) => open > 0 && close > 0 ? close >= open : true;
+
 function evaluate({ bars, live, days, liveSession, today }) {
     const list = (Array.isArray(bars) ? bars : []).slice();
     const last = list.at(-1);
@@ -32,7 +36,7 @@ function evaluate({ bars, live, days, liveSession, today }) {
     if (liveOk) {
         const same = last && last.close === live.close && live.vol != null && last.vol === live.vol;
         const traded = trade !== 'untraded';
-        if ((liveSession === true && traded) || (liveSession === null && !same)) list.push({ close: live.close, high: Math.max(live.high || 0, live.close), vol: live.vol });
+        if ((liveSession === true && traded) || (liveSession === null && !same)) list.push({ close: live.close, high: Math.max(live.high || 0, live.close), vol: live.vol, open: live.open > 0 ? live.open : 0 });
     }
     if (list.length < 20) return { pass: false, reason: 'short', bars: list.length };
     const ma5 = average(list, 5), ma10 = average(list, 10), ma20 = average(list, 20);
@@ -40,7 +44,8 @@ function evaluate({ bars, live, days, liveSession, today }) {
     const current = list.at(-1), prior = list.slice(Math.max(0, list.length - 1 - days), -1);
     const priorHigh = prior.length ? Math.max(...prior.map(bar => bar.high)) : null;
     const newHigh = priorHigh != null && current.high > priorHigh;
-    return { pass: aligned && newHigh, aligned, newHigh, ma5, ma10, ma20, high: current.high, prior_high: priorHigh, bars: list.length };
+    const bullish = isBullish(current.open, current.close);
+    return { pass: aligned && newHigh && bullish, aligned, newHigh, bullish, ma5, ma10, ma20, high: current.high, prior_high: priorHigh, bars: list.length };
 }
 
 // 과거 날짜(2026-12-27): 그날 봉(day, YYYYMMDD)과 그 앞 봉들을 나눈다. 그날 봉이 없으면 null(휴장일 · 상장 전 · 저장된 일봉이 모자람).
@@ -71,7 +76,7 @@ function createWatchlistScreen({ http, now = Date.now, log = () => {}, concurren
                     if (Number(response?.data?.return_code ?? 0) !== 0) throw new Error(response?.data?.return_msg || '일봉 조회 실패');
                     const list = response?.data?.stk_dt_pole_chart_qry;
                     if (!Array.isArray(list)) throw new Error('일봉 응답 형식 오류');
-                    const bars = list.map(row => ({ dt: String(row.dt || ''), close: number(row.cur_prc), high: number(row.high_pric), vol: number(row.trde_qty), amt: number(row.trde_prica) }))
+                    const bars = list.map(row => ({ dt: String(row.dt || ''), close: number(row.cur_prc), high: number(row.high_pric), open: number(row.open_pric), vol: number(row.trde_qty), amt: number(row.trde_prica) }))
                         .filter(bar => /^\d{8}$/.test(bar.dt) && bar.dt < today && bar.close > 0)
                         .map(bar => ({ ...bar, high: bar.high > 0 ? Math.max(bar.high, bar.close) : bar.close }))
                         .sort((a, b) => a.dt.localeCompare(b.dt)).slice(-KEEP_BARS);
@@ -112,7 +117,7 @@ function createWatchlistScreen({ http, now = Date.now, log = () => {}, concurren
         for (const code of wanted) { const entry = cache.get(code); if (entry?.day === today && entry.bars) bars.set(code, entry.bars); }
         return { bars, pending: wanted.length - bars.size, network: stats.network - before.network, stored: stats.stored - before.stored, failed: stats.failed - before.failed };
     }
-    return { read, evaluate, parseDays, atDay };
+    return { read, evaluate, parseDays, atDay, isBullish };
 }
 
-module.exports = { createWatchlistScreen, evaluate, parseDays, atDay, DAY_OPTIONS, DEFAULT_DAYS };
+module.exports = { createWatchlistScreen, evaluate, parseDays, atDay, isBullish, DAY_OPTIONS, DEFAULT_DAYS };

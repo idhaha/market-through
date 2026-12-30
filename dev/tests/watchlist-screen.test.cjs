@@ -80,7 +80,7 @@ function dailyRows(closes, endDt = '20261221') {
     const rows = [], end = Date.parse(`${endDt.slice(0, 4)}-${endDt.slice(4, 6)}-${endDt.slice(6)}T00:00:00Z`);
     closes.slice().reverse().forEach((close, i) => {
         const dt = new Date(end - i * 86400000).toISOString().slice(0, 10).replaceAll('-', '');
-        rows.push({ dt, cur_prc: String(close), high_pric: String(close + 1), open_pric: String(close), trde_qty: '1000' });
+        rows.push({ dt, cur_prc: String(close), high_pric: String(close + 1), open_pric: String(close - 1), trde_qty: '1000' }); // 시가는 종가보다 1 낮은 양봉(일봉 양봉 조건 2026-12-30)
     });
     return rows;
 }
@@ -112,6 +112,24 @@ test('일봉 읽기: 실패한 종목은 1분 동안 다시 부르지 않고, �
     clock += 61000; await screen.read(['000002'], 't'); assert.equal(calls, 3, '1분 뒤 재시도');
 });
 
+
+test('일봉 양봉(2026-12-30): 오늘 봉이 양봉(종가 ≥ 시가, 보합 포함)이어야 신고가 · 정배열 종목이 잡힌다 — 음봉만 안 잡고, 시가를 모르면 막지 않는다', () => {
+    const bars = trend(100, 1, 25), cond = { days: 10, liveSession: true };
+    const up = evaluate({ bars, live: { close: 126, high: 130, vol: 1, open: 120 }, ...cond });
+    assert.equal(up.pass, true, '양봉(종가 126 > 시가 120)은 통과'); assert.equal(up.bullish, true);
+    const down = evaluate({ bars, live: { close: 126, high: 130, vol: 1, open: 128 }, ...cond });
+    assert.equal(down.newHigh, true, '고가는 여전히 신고가'); assert.equal(down.aligned, true); assert.equal(down.bullish, false); assert.equal(down.pass, false, '음봉(종가 126 < 시가 128)은 양봉 조건에 걸려 안 잡힌다'); 
+    assert.equal(evaluate({ bars, live: { close: 126, high: 130, vol: 1, open: 126 }, ...cond }).pass, true, '시가와 같은 종가(보합봉)는 통과');
+    assert.equal(evaluate({ bars, live: { close: 126, high: 130, vol: 1 }, ...cond }).pass, true, '시가를 모르면(0 · 없음) 양봉 조건으로 막지 않는다');
+});
+
+test('일봉 양봉(2026-12-30): 일봉 읽기가 시가(open_pric)를 봉에 실어 준다', async () => {
+    const http = { post: async () => ({ data: { return_code: 0, stk_dt_pole_chart_qry: dailyRows([100, 101, 102]).map(row => ({ ...row, open_pric: '+99' })) }, headers: {} }) };
+    const screen = createWatchlistScreen({ http, now: () => Date.parse('2026-12-22T10:00:00+09:00'), gapMs: 0 });
+    const out = await screen.read(['000001'], 't');
+    assert.deepEqual(out.bars.get('000001').map(bar => bar.open), [99, 99, 99]);
+});
+
 // ---- 서버 핸들러(소스를 잘라 시험, rank-speed.test.cjs와 같은 방식) ----
 // 서버의 저장 키 함수를 그대로 쓴다(거래대금 돌파 모드는 키가 따로다)
 const snapshotKey = new Function(source.slice(source.indexOf('const watchlistSnapshotKey ='), source.indexOf('\n', source.indexOf('const watchlistSnapshotKey =')) + 1) + 'return watchlistSnapshotKey;')();
@@ -128,7 +146,7 @@ function buildHandler({ nowText, openDate, closes, minutes = null, candle = '3',
     const axios = { post: async (url, body, { headers }) => {
         const api = headers['api-id'];
         if (api === 'ka01301') { calls.ka01301++; return { data: { return_code: 0, nofj: group.map(code => ({ stk_cd: code + '_AL' })) } }; }
-        if (api === 'ka10095') { calls.ka10095.push(body.stk_cd.split('|')); return { data: { atn_stk_infr: body.stk_cd.split('|').map(code => ({ stk_cd: code, stk_nm: names[code.slice(0, 6)], cur_prc: '+' + lives[code.slice(0, 6)].cur, high_pric: '+' + lives[code.slice(0, 6)].high, trde_qty: '5000', trde_prica: String(1000 + Number(code.slice(5, 6))), flu_rt: '+1.5', cntr_str: '120.5', mac: '3456' })) } }; }
+        if (api === 'ka10095') { calls.ka10095.push(body.stk_cd.split('|')); return { data: { atn_stk_infr: body.stk_cd.split('|').map(code => ({ stk_cd: code, stk_nm: names[code.slice(0, 6)], cur_prc: '+' + lives[code.slice(0, 6)].cur, high_pric: '+' + lives[code.slice(0, 6)].high, ...(lives[code.slice(0, 6)].open ? { open_pric: '-' + lives[code.slice(0, 6)].open } : {}), trde_qty: '5000', trde_prica: String(1000 + Number(code.slice(5, 6))), flu_rt: '+1.5', cntr_str: '120.5', mac: '3456' })) } }; }
         if (api === 'ka10007') { calls.ka10007.push(body.stk_cd); return { data: { return_code: 0 } }; }
         if (api === 'ka10100') { calls.ka10100.push(body.stk_cd); return { data: { return_code: 0, marketCode: '0', name: names[body.stk_cd] } }; }
         throw new Error('예상하지 못한 호출 ' + api);
@@ -211,6 +229,23 @@ test('핸들러(장중): 조건을 통과한 종목만, 거래대금 상위 표�
     assert.equal(calls.ka10081.length, before, '기간(N)을 바꾸거나 다시 조회해도 일봉 호출은 늘지 않는다');
     assert.equal(calls.ka10095.length, 7, '그룹 시세 조회만 조회 횟수만큼');
     assert.equal(calls.ka10100.length, 5, '시장구분은 처음 한 번만');
+});
+
+test('핸들러(장중): 오늘 일봉이 양봉(현재가 ≥ 시가, 보합 포함)이어야 표에 나온다 — 음봉은 신고가 · 정배열이어도 안 나온다(2026-12-30)', async () => {
+    const closes = closesFor();
+    const base = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes });
+    assert.ok((await base.run({ high_days: '10' })).items.some(item => item.stk_cd === '000001'), '시가를 모르면(응답에 open_pric 없음) 예전처럼 잡힌다');
+    const up = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes });
+    up.lives['000001'].open = 120; // 양봉
+    assert.ok((await up.run({ high_days: '10' })).items.some(item => item.stk_cd === '000001'), '양봉은 잡힌다');
+    const down = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes });
+    down.lives['000001'].open = 128; // 현재가 126 < 시가 128 = 음봉
+    const out = await down.run({ high_days: '10' });
+    assert.ok(!out.items.some(item => item.stk_cd === '000001'), '음봉은 안 나온다');
+    const flat = buildHandler({ nowText: '2026-12-22T10:00:00+09:00', openDate: () => true, closes });
+    flat.lives['000001'].open = 126; // 현재가 126 = 시가 126 = 보합(양봉 아님)
+    assert.ok((await flat.run({ high_days: '10' })).items.some(item => item.stk_cd === '000001'), '보합봉은 나온다');
+    assert.equal(out.items.length, (await base.run({ high_days: '10' })).items.length - 1, '그 종목 하나만 빠지고 다른 종목은 그대로');
 });
 
 test('핸들러(장중): N을 키우면 더 긴 고점을 넘어야 해서 종목이 줄 수 있다', async () => {
