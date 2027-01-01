@@ -10,12 +10,15 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+// 보관(사용자 지시 2027-01-01): 7일 저장 대신 1년(250거래일). retentionStart의 기본 7거래일은 밤 수집 · 미리 받기가 지난날을 받아 오는 범위로 그대로 쓴다
+// (보관만 늘리고 증권사 호출은 늘리지 않는다).
+const STORE_DAYS = 250;
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.json(\.gz)?$/;
 const dayKey = t => new Date(t + 9 * 3600000).toISOString().slice(0, 10);
 const addDays = (day, n) => dayKey(Date.parse(day + 'T00:00:00+09:00') + n * 86400000);
 
 // 오늘부터 거꾸로 거래일 keepDays개를 세어 가장 오래된 날짜를 돌려준다(그 날짜부터 남긴다). 달력을 모르면 null.
-function retentionStart({ today, openDate, keepDays = 7, maxLookback = 60 }) {
+function retentionStart({ today, openDate, keepDays = 7, maxLookback = keepDays * 2 + 45 }) {
     let counted = 0, day = today;
     for (let i = 0; i < maxLookback; i++) {
         const open = openDate(day);
@@ -26,7 +29,7 @@ function retentionStart({ today, openDate, keepDays = 7, maxLookback = 60 }) {
     return null;
 }
 
-function pruneSupplyFiles({ dataDirectory, stocks = [], openDate, now = Date.now, keepDays = 7, log = () => {}, dryRun = false }) {
+function pruneSupplyFiles({ dataDirectory, stocks = [], openDate, now = Date.now, keepDays = STORE_DAYS, log = () => {}, dryRun = false }) {
     const today = dayKey(now()), start = retentionStart({ today, openDate, keepDays });
     if (!start) { log('[수급 정리] 거래일 달력을 몰라 정리를 건너뜁니다.'); return { skipped: true, removed: [] }; }
     const keep = new Set(stocks.filter(stock => stock.keep).map(stock => stock.code));
@@ -68,4 +71,4 @@ function createSupplyPruner({ run, now = Date.now, markerFile, log = () => {} })
         return result;
     };
 }
-module.exports = { pruneSupplyFiles, retentionStart, createSupplyPruner };
+module.exports = { STORE_DAYS, pruneSupplyFiles, retentionStart, createSupplyPruner };

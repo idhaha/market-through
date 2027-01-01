@@ -1,5 +1,5 @@
 'use strict';
-// 전고 돌파 날짜별 저장(2026-12-27): 거래일마다 마지막 표를 남기고 최근 7일치만 둔다. 과거 날짜 재계산용 atDay도 확인한다.
+// 전고 돌파 날짜별 저장(2026-12-27): 거래일마다 마지막 표를 남기고 보관 일수만큼만 둔다(기본 125거래일). 과거 날짜 재계산용 atDay도 확인한다.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,7 +10,7 @@ const screen = require('../../watchlist-screen');
 
 test('같은 날 다시 저장하면 마지막 표가 남고, 8번째 날이 되면 가장 오래된 날이 지워진다', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wl-snap-'));
-    const store = createWatchlistSnapshots({ directory });
+    const store = createWatchlistSnapshots({ directory, keep: 7 });
     assert.equal(store.save('20261201', '074|10|0', { items: [1] }), true);
     store.save('20261201', '074|10|0', { items: [1, 2] });
     store.save('20261201', '074|20|0', { items: [9] });

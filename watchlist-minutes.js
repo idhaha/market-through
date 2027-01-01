@@ -2,8 +2,10 @@
 // 전고 돌파 표를 조회할 때 이미 받는 ka10095 · ka90008 응답을 분 단위로 남긴다(2026-12-28). 새 증권사 호출은 없다.
 //   data/watchlist-minutes/<YYYYMMDD>.jsonl: 한 줄에 하나. ['t', 분, 코드, 현재가, 당일고가, 당일저가, 누적거래량, 누적거래대금(백만원), 체결강도]
 //                                          또는 ['p', 분, 코드, 프로그램 순매수 누적(백만원)]
+//   과거 날짜를 1분봉으로 채운 't' 줄(2027-01-01, dev/breakout-followup/backfill.cjs)은 뒤에 그 분의 실제 시가 · 고가 · 저가가 더 붙는다. 있으면 그 값으로 봉을 만든다.
+//   시가 자리가 0인 줄은 거래가 없던 분의 누적값 기준 줄이라 봉을 만들지 않는다.
 // 멀티 차트가 등록되지 않은 전고 돌파 종목의 분봉 · 거래대금 · 체결강도 · 프로그램을 그리는 자료다.
-// 보관(사용자 지시 2026-12-28): 최근 7일치(거래일 파일 7개). 새 날의 첫 기록이 들어올 때 그보다 오래된 파일을 지운다.
+// 보관(사용자 지시 2027-01-01, 이전 7일): 최근 6개월치(거래일 파일 125개). 새 날의 첫 기록이 들어올 때 그보다 오래된 파일을 지운다.
 // 표를 열어 두지 않은 시간은 기록이 없다. 그 사이의 거래대금은 나눌 수 없어 막대로 그리지 않는다(MAX_GAP).
 // 거래대금 돌파(사용자 지시 2026-12-29): 오늘 분봉(위 분 기록)이 앞선 N거래일의 '분봉 하나 최고 거래대금'보다 크고 양봉이면 돌파다(amountBreak).
 //   앞선 날의 값은 이 표를 열어 둔 시간의 기록이 아니라 장이 끝난 뒤 키움 1분봉(ka10080)으로 종목마다 20거래일치를 한 번에 채워
@@ -13,7 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { tradeState } = require('./quote-trade');
 
-const OPEN = 480, CLOSE = 1200, MAX_GAP = 2, KEEP_DAYS = 7, SIZES = [1, 2, 3, 5, 10], MAX_KEEP = 20, MAX_NAME = 'amount-max.json';
+const OPEN = 480, CLOSE = 1200, MAX_GAP = 2, KEEP_DAYS = 125, SIZES = [1, 2, 3, 5, 10], MAX_KEEP = 500, MAX_COMPARE = 240, LOADED_DAYS = 4, MAX_NAME = 'amount-max.json';
 const CODE = /^[0-9A-Za-z]{6}$/, DAY = /^\d{8}$/;
 const number = value => { const n = Number(String(value ?? '').replace(/[+,\s]/g, '')); return Number.isFinite(n) ? n : null; };
 
@@ -30,9 +32,11 @@ function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, o
     let trackedDay = '';
 
     function storeOf(day) {
-        if (stores.has(day)) return stores.get(day);
+        if (stores.has(day)) { const found = stores.get(day); stores.delete(day); stores.set(day, found); return found; } // 최근에 읽은 날을 뒤로 보낸다
         const store = { ticks: new Map(), program: new Map() };
         stores.set(day, store);
+        // 1년치를 보관하므로 읽은 날을 다 들고 있지 않는다(서버 메모리). 버린 날은 파일에서 다시 읽는다.
+        while (stores.size > LOADED_DAYS) stores.delete(stores.keys().next().value);
         let text = '';
         try { text = fs.readFileSync(fileOf(day), 'utf8'); } catch (error) { if (error.code !== 'ENOENT') log(`[Warning] 전고 돌파 분 기록 읽기 실패 ${day}: ${error.message}`); }
         for (const line of text.split('\n')) {
@@ -119,13 +123,15 @@ function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, o
         const store = storeOf(day), ticks = [...(store.ticks.get(code) || new Map())].sort((a, b) => a[0] - b[0]);
         const candles = [], strength = [], amount = [], estimated = [];
         let before = null;
-        for (const [minute, [price, high, low, , total, power]] of ticks) {
+        for (const [minute, [price, high, low, , total, power, barOpen, barHigh, barLow]] of ticks) {
+            // 장 시작(08:00) 앞의 줄은 과거 자료를 채울 때 첫 분의 시가 · 거래대금 기준으로 넣은 것이라 봉으로 그리지 않는다(2027-01-01)
+            if (minute < OPEN || barOpen === 0) { if (minute >= OPEN && power != null) strength.push([minute, power]); before = { minute, price, high, low, total }; continue; }
             const joined = before && minute - before.minute <= MAX_GAP;
             const open = joined ? before.price : price;
             let top = Math.max(open, price), bottom = Math.min(open, price);
             if (before && high != null && before.high != null && high > before.high) top = Math.max(top, high);
             if (before && low != null && before.low != null && low > 0 && low < before.low) bottom = Math.min(bottom, low);
-            candles.push([minute, open, top, bottom, price]);
+            candles.push(barOpen > 0 && barHigh > 0 && barLow > 0 ? [minute, barOpen, barHigh, barLow, price] : [minute, open, top, bottom, price]);
             if (power != null) strength.push([minute, power]);
             if (joined && total != null && before.total != null && total >= before.total) {
                 const gap = minute - before.minute, part = (total - before.total) / gap;
@@ -136,7 +142,8 @@ function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, o
         // 기록이 비어 있는 분을 다른 저장 자료로 채운다(2026-12-29): 등록 종목은 체결강도 수집이 08:00부터 매분 가격 · 누적 거래량을 남기므로, 표를 닫아 둔 시간에도
         // 그 분의 가격 봉과 거래대금(거래량 차이 × 가격)을 알 수 있다. 앞 분과 이어진(1분 차이) 분만, 이미 있는 분은 건드리지 않는다.
         // 거래대금 최고값(앞선 날)도 종가 × 거래량으로 뽑으므로 같은 방식이다.
-        if (supplement) {
+        // 과거 날짜를 1분봉으로 채운 종목은 모든 분이 이미 있어 다른 자료로 메우지 않는다(메우면 분봉 묶음의 시가가 앞 종가로 바뀐다, 2027-01-01).
+        if (supplement && !ticks.some(([, row]) => row[6] > 0)) {
             let extra = [];
             try { extra = (supplement(code, day) || []).filter(point => Number.isFinite(point.minute) && point.price > 0 && Number.isFinite(point.volume)).sort((a, b) => a.minute - b.minute); } catch { extra = []; }
             const haveCandle = new Set(candles.map(row => row[0])), haveAmount = new Set(amount.map(row => row[0]));
@@ -243,13 +250,18 @@ function createWatchlistMinutes({ directory, keep = KEEP_DAYS, log = () => {}, o
         const weekday = new Date(dashed + 'T00:00:00Z').getUTCDay();
         return weekday !== 0 && weekday !== 6 && (openDate ? openDate(dashed) !== false : true);
     };
-    // day(YYYYMMDD) 앞의 거래일 n개(가까운 날부터, 최대 MAX_KEEP).
+    // day(YYYYMMDD) 앞의 거래일 n개(가까운 날부터, 최대 MAX_COMPARE). 표를 한 번 만들 때 종목마다 부르므로 1분 동안 재사용한다.
+    const priorCache = new Map();
     function priorOpenDays(day, n) {
+        const key = `${day}|${n}`, cached = priorCache.get(key);
+        if (cached && Date.now() - cached.at < 60000) return cached.days;
         const found = [], base = Date.parse(`${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}T00:00:00Z`);
-        for (let i = 1; i <= 90 && found.length < Math.min(n, MAX_KEEP); i++) {
+        for (let i = 1; i <= 400 && found.length < Math.min(n, MAX_COMPARE); i++) {
             const dashed = new Date(base - i * 86400000).toISOString().slice(0, 10);
             if (isOpenDay(dashed)) found.push(compactDay(dashed));
         }
+        if (priorCache.size >= 50) priorCache.clear();
+        priorCache.set(key, { at: Date.now(), days: found });
         return found;
     }
     // 거래대금 돌파 판정: day(YYYYMMDD)에 size분봉 하나가 직전 days거래일의 분봉 하나 최고 거래대금(prior)보다 크고 그 분봉이 양봉(종가 > 시가)이면 통과.

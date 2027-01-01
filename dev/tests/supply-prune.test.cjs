@@ -31,7 +31,7 @@ test('7거래일 밖의 분 파일만 지우고 계속 저장 종목 · 일봉 �
         f.put(`kis-supply/${code}/${day}.json.gz`); f.put(`ls-stock-futures/${code}/${day}.json`); f.put(`ls-stock-futures/candles/${code}/${day}.json.gz`);
     }
     f.put('ls-stock-futures/005930/daily/2026-01-01.json.gz'); f.put('ls-stock-futures/master.json'); f.put('kis-supply/005930/notes.txt');
-    const result = pruneSupplyFiles({ dataDirectory: f.root, stocks: [{ code: '000660', keep: true }, { code: '035720' }], openDate, now: () => at('2026-10-20') });
+    const result = pruneSupplyFiles({ dataDirectory: f.root, stocks: [{ code: '000660', keep: true }, { code: '035720' }], openDate, now: () => at('2026-10-20'), keepDays: 7 });
     assert.equal(result.start, '2026-10-12');
     for (const code of ['005930', '035720']) {
         assert.equal(f.exists(`kis-supply/${code}/2026-10-08.json.gz`), false, code + ' 오래된 수급 분 파일은 지운다');
@@ -47,17 +47,25 @@ test('7거래일 밖의 분 파일만 지우고 계속 저장 종목 · 일봉 �
     assert.equal(result.removed.length, 6);
 });
 
+test('기본 보관은 1년(250거래일)이라 7거래일이 지난 분 파일을 남기고, 1년 밖의 것만 지운다', t => {
+    const f = fixture(t);
+    f.put('kis-supply/111111/2025-09-01.json.gz'); f.put('kis-supply/111111/2026-09-01.json.gz');
+    const result = pruneSupplyFiles({ dataDirectory: f.root, stocks: [], openDate, now: () => at('2026-10-20') });
+    assert.equal(result.removed.length, 1); assert.equal(f.exists('kis-supply/111111/2025-09-01.json.gz'), false);
+    assert.equal(f.exists('kis-supply/111111/2026-09-01.json.gz'), true);
+});
+
 test('등록에서 뺀 일반 종목도 같은 규칙으로 정리되고, 시험 실행은 지우지 않으며, 달력을 모르면 아무것도 지우지 않는다', t => {
     const f = fixture(t);
     f.put('kis-supply/111111/2026-09-01.json.gz');
-    const dry = pruneSupplyFiles({ dataDirectory: f.root, stocks: [], openDate, now: () => at('2026-10-20'), dryRun: true });
+    const dry = pruneSupplyFiles({ keepDays: 7, dataDirectory: f.root, stocks: [], openDate, now: () => at('2026-10-20'), dryRun: true });
     assert.deepEqual(dry.removed, ['kis-supply/111111/2026-09-01.json.gz']); assert.equal(f.exists('kis-supply/111111/2026-09-01.json.gz'), true);
-    const unknown = pruneSupplyFiles({ dataDirectory: f.root, stocks: [], openDate: () => null, now: () => at('2026-10-20') });
+    const unknown = pruneSupplyFiles({ keepDays: 7, dataDirectory: f.root, stocks: [], openDate: () => null, now: () => at('2026-10-20') });
     assert.equal(unknown.skipped, true); assert.equal(f.exists('kis-supply/111111/2026-09-01.json.gz'), true);
-    pruneSupplyFiles({ dataDirectory: f.root, stocks: [], openDate, now: () => at('2026-10-20') });
+    pruneSupplyFiles({ keepDays: 7, dataDirectory: f.root, stocks: [], openDate, now: () => at('2026-10-20') });
     assert.equal(f.exists('kis-supply/111111/2026-09-01.json.gz'), false, '등록 목록에 없어도 만료일이 지나면 지운다');
     // 폴더가 아예 없어도 오류 없이 지나간다.
-    assert.doesNotThrow(() => pruneSupplyFiles({ dataDirectory: path.join(f.root, 'none'), stocks: [], openDate, now: () => at('2026-10-20') }));
+    assert.doesNotThrow(() => pruneSupplyFiles({ keepDays: 7, dataDirectory: path.join(f.root, 'none'), stocks: [], openDate, now: () => at('2026-10-20') }));
 });
 
 test('정리는 07:00 뒤 하루 한 번만 돌고, 달력을 모르면 다음 점검에서 다시 시도한다', t => {
@@ -81,7 +89,7 @@ test('체결강도와 쏠림율 원본(키움 종목 1분봉)도 같은 기한�
         for (const code of ['005930', '000660']) { f.put(`kiwoom-strength/${code}/${day}.json.gz`); f.put(`kiwoom-minute/${code}_AL/${day}.json.gz`); }
         f.put(`kiwoom-minute/001/${day}.json.gz`); f.put(`kiwoom-minute/101/${day}.json.gz`);
     }
-    const result = pruneSupplyFiles({ dataDirectory: f.root, stocks: [{ code: '000660', keep: true }], openDate, now: () => at('2026-10-20') });
+    const result = pruneSupplyFiles({ keepDays: 7, dataDirectory: f.root, stocks: [{ code: '000660', keep: true }], openDate, now: () => at('2026-10-20') });
     assert.deepEqual(result.removed.sort(), ['kiwoom-minute/005930_AL/2026-10-08.json.gz', 'kiwoom-strength/005930/2026-10-08.json.gz']);
     for (const kept of ['kiwoom-strength/005930/2026-10-12.json.gz', 'kiwoom-minute/005930_AL/2026-10-12.json.gz', 'kiwoom-strength/000660/2026-10-08.json.gz',
         'kiwoom-minute/000660_AL/2026-10-08.json.gz', 'kiwoom-minute/001/2026-10-08.json.gz', 'kiwoom-minute/101/2026-10-08.json.gz']) assert.equal(f.exists(kept), true, kept);
@@ -103,7 +111,7 @@ test('기한이 지난 키움 분봉을 지운 것은 지난 자료 변경으로
 test('쏠림율 LS 거래대금은 종목만 정리하고, 이름이 6글자인 시장 폴더 KOSPI0 · KOSDAQ는 남긴다', t => {
     const f = fixture(t);
     for (const code of ['005930', 'KOSPI0', 'KOSDAQ']) f.put(`ls-turnover/${code}/2026-10-08.json.gz`);
-    const result = pruneSupplyFiles({ dataDirectory: f.root, stocks: [], openDate, now: () => at('2026-10-20') });
+    const result = pruneSupplyFiles({ keepDays: 7, dataDirectory: f.root, stocks: [], openDate, now: () => at('2026-10-20') });
     assert.deepEqual(result.removed, ['ls-turnover/005930/2026-10-08.json.gz']);
     assert.equal(f.exists('ls-turnover/KOSPI0/2026-10-08.json.gz'), true);
     assert.equal(f.exists('ls-turnover/KOSDAQ/2026-10-08.json.gz'), true);

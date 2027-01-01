@@ -73,7 +73,7 @@
         if (!status || !date || !result) return;
         const byMinutes = !!result.meta?.amount && result.source !== 'snapshot'; // 거래대금 돌파는 일봉이 아니라 분 기록으로 다시 계산한다
         status.textContent += result.source === 'snapshot' ? ` · ${date} 저장본` : byMinutes ? ` · ${date} 분 기록 재계산` : ` · ${date} 일봉 재계산`;
-        if (byMinutes) { status.title += ' 그날 저장된 표가 없어 그날의 분 기록(7일치)으로 다시 계산했습니다. 체결강도 · 프로그램 · 시가총액은 비어 있고, 순서는 돌파한 분봉의 시각 순서입니다. 종목은 지금의 관심그룹 구성입니다.'; return; }
+        if (byMinutes) { status.title += ' 그날 저장된 표가 없어 그날의 분 기록(6개월치)으로 다시 계산했습니다. 체결강도 · 프로그램 · 시가총액은 비어 있고, 순서는 돌파한 분봉의 시각 순서입니다. 종목은 지금의 관심그룹 구성입니다.'; return; }
         status.title += result.source === 'snapshot' ? ' 그날 마지막으로 조회한 표를 저장해 둔 것입니다.' : ' 그날 저장된 표가 없어 일봉으로 다시 계산했습니다. 체결강도 · 프로그램 · 돌파 배수 · 시가총액은 저장된 값이 없어 비어 있고, 순서는 그날 거래대금 순서입니다. 종목은 지금의 관심그룹 구성입니다.';
     } };
     label(); void poll(); setInterval(poll, 3000);

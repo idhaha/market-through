@@ -697,7 +697,7 @@ const lsHistoryPrefetch = require('./ls-history-prefetch').createLsHistoryPrefet
     turnover: (instrument, mode, dates) => lsTurnoverData.amounts(instrument, mode, dates),
     futuresCandles: input => lsStockFuturesService.candles(input),
     stocks: () => supplyService.summary().stocks || [],
-    // 7일 저장 종목은 보관 기간 첫 날부터만 미리 받는다(supply-prune.js와 같은 계산).
+    // 계속 저장이 아닌 종목은 최근 7거래일만 미리 받는다(보관은 1년이지만 받아 오는 범위는 넓히지 않는다).
     since: () => require('./supply-prune').retentionStart({ today: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10), openDate: day => tradingSession.openDate(day) }),
     openDate: date => tradingSession.openDate(date), log: message => fileLog(message)
 });
@@ -1623,14 +1623,20 @@ async function watchlistPastResult({ rawItems, grpId, highDays, includeEtf, day,
     if (cached) return cached;
     const respond = (value, source) => { const result = { success: true, grp_id: grpId, high_days: highDays, date: dashed, source, ...value, server_time: new Date().toISOString() }; if (source === 'snapshot') watchlistPastCache.set(cacheKey, result); return result; };
     const saved = watchlistSnapshots.read(day, key);
-    if (saved?.payload) {
-        const payload = saved.payload;
-        return respond({ items: stockThemes.attach(payload.items || [], item => item.stk_cd), meta: { ...(payload.meta || {}), live_session: false, saved_at: saved.savedAt } }, 'snapshot');
-    }
+    const fromSaved = () => respond({ items: stockThemes.attach(saved.payload.items || [], item => item.stk_cd), meta: { ...(saved.payload.meta || {}), live_session: false, saved_at: saved.savedAt } }, 'snapshot');
+    // 거래대금 돌파는 저장본보다 분 기록 계산이 먼저다(2027-01-01): 저장본은 그 조건을 마지막으로 본 시각에 멈춰 있고 늦게 추가한 종목이 없다.
+    if (saved?.payload && !amount) return fromSaved();
     if (tradingSession.openDate(dashed) === false) return respond({ items: [], meta: { closed: true, group_count: rawItems.length, matched: 0 } }, 'recalculated');
     const codes = [...new Set(rawItems.map(watchlistCodeOf).filter(Boolean))];
     const names = new Map(rawItems.map(item => [watchlistCodeOf(item), item.stk_nm || item.isu_nm || item.prdt_name || item.name || '']));
-    if (amount) return respond(await watchlistPastAmount({ codes, names, highDays, includeEtf, day, candle, accessToken }), 'recalculated');
+    if (amount) {
+        const value = await watchlistPastAmount({ codes, names, highDays, includeEtf, day, candle, accessToken });
+        if (saved?.payload && value.meta.amount.no_record) return fromSaved();
+        // 다시 계산할 수 없는 칸(체결강도 · 프로그램 · 시가총액)은 저장본에 같은 종목이 있으면 그 값을 쓴다
+        const kept = new Map((saved?.payload?.items || []).map(item => [item.stk_cd, item]));
+        for (const item of value.items) for (const field of ['cntr_str', 'prm_netprps_amt', 'mkt_cap']) item[field] ??= kept.get(item.stk_cd)?.[field] ?? null;
+        return respond(value, 'recalculated');
+    }
     const history = await watchlistScreen.read(codes, accessToken);
     const matched = [];
     let checked = 0, noBar = 0;
@@ -1655,7 +1661,7 @@ async function watchlistPastResult({ rawItems, grpId, highDays, includeEtf, day,
     if (history.pending === 0) watchlistPastCache.set(cacheKey, out); // 일봉이 다 받아진 계산만 재사용한다
     return out;
 }
-// 거래대금 돌파 표의 과거 날짜(2026-12-29): 그날 분 기록(7일치)이 있는 종목만, 그날 분봉과 그 앞 거래일의 분봉 최고 거래대금(amount-max.json)으로 다시 계산한다.
+// 거래대금 돌파 표의 과거 날짜(2026-12-29): 그날 분 기록(6개월치 보관)이 있는 종목만, 그날 분봉과 그 앞 거래일의 분봉 최고 거래대금(amount-max.json)으로 다시 계산한다.
 // 일봉은 통과한 종목의 등락률 · 거래대금 칸을 채울 때만 읽는다.
 async function watchlistPastAmount({ codes, names, highDays, includeEtf, day, candle, accessToken }) {
     const found = [];
@@ -1672,15 +1678,15 @@ async function watchlistPastAmount({ codes, names, highDays, includeEtf, day, ca
         if (result.pass) found.push({ code, name, etf, result });
     }
     const history = found.length ? await watchlistScreen.read(found.map(item => item.code), accessToken) : { bars: new Map(), pending: 0, failed: 0 };
-    const items = found.filter(({ code }) => { const bars = history.bars.get(code), at = bars && watchlistScreen.atDay(bars, day); return !at || watchlistScreen.isBullish(at.bar.open, at.bar.close); }) // 일봉 양봉이어야 한다(2026-12-30)
-    .map(({ code, name, etf, result }) => {
+    // 감지됐지만 그날 일봉이 음봉으로 끝난 종목은 장중 표처럼 맨 아래에 흐리게 남긴다(2027-01-01). 빼면 과거 목록에 오른 종목만 남아 분석이 틀어진다.
+    const items = found.map(({ code, name, etf, result }) => {
         const bars = history.bars.get(code), at = bars && watchlistScreen.atDay(bars, day), rate = at?.prev?.close > 0 ? (at.bar.close - at.prev.close) / at.prev.close * 100 : null;
-        return { stk_cd: code, stk_nm: name, mkt_type: ['K', 'Q'].includes(marketCache[code]?.type) ? marketCache[code].type : resolveKiwoomMarketType(marketCache[code] || {}, null), etf,
+        return { stk_cd: code, stk_nm: name, ...(at && !watchlistScreen.isBullish(at.bar.open, at.bar.close) ? { dropped: true } : {}), mkt_type: ['K', 'Q'].includes(marketCache[code]?.type) ? marketCache[code].type : resolveKiwoomMarketType(marketCache[code] || {}, null), etf,
             fluc_rt: rate == null ? '0' : `${rate >= 0 ? '+' : ''}${rate.toFixed(2)}`, trde_amt: at?.bar.amt || 0, cntr_str: null, mkt_cap: null, prm_netprps_amt: null,
             high_days: highDays, amount_bar: { minute: result.bar.minute, size: Number(candle), amount: result.bar.amount, prior: result.prior, covered: result.covered } };
-    }).sort((a, b) => a.amount_bar.minute - b.amount_bar.minute || (b.trde_amt || 0) - (a.trde_amt || 0));
+    }).sort((a, b) => (a.dropped ? 1 : 0) - (b.dropped ? 1 : 0) || a.amount_bar.minute - b.amount_bar.minute || (b.trde_amt || 0) - (a.trde_amt || 0));
     items.forEach((item, index) => { item.rank = index + 1; });
-    return { items: stockThemes.attach(items, item => item.stk_cd), meta: { group_count: codes.length, checked, matched: items.length, history_pending: history.pending, history_failed: history.failed,
+    return { items: stockThemes.attach(items, item => item.stk_cd), meta: { group_count: codes.length, checked, matched: items.filter(item => !item.dropped).length, dropped: items.filter(item => item.dropped).length, history_pending: history.pending, history_failed: history.failed,
         live_session: false, recalculated: true, amount: { candle: Number(candle), days: highDays, no_today: noToday, no_prior: noPrior, no_record: checked + noPrior === 0 && noToday > 0 } } };
 }
 app.get('/api/watchlist_snapshot_days', (req, res) => res.set('Cache-Control', 'no-store').json({ success: true, days: watchlistSnapshots.days() }));
@@ -3983,8 +3989,8 @@ app.listen(PORT, async () => {
     const refreshVolatilityArchive = () => Promise.allSettled([volatilityService.query('all'), sentimentService.query('all')]).then(results => results.forEach(result => { if (result.status === 'rejected') console.warn('[Risk] Archive refresh failed:', result.reason.message); }));
     refreshVolatilityArchive();
     setInterval(refreshVolatilityArchive, 60 * 60 * 1000).unref();
-    // 종목수급 · 종목선물수급 · 쏠림율 원본(키움 분봉 · LS 거래대금) · 체결강도 7거래일 순환 정리(2026-12-07, supply-prune.js): 파일을 지우는 일이라 ERASE_DATA_AFTER_7DAYS=on인 서버에서만 한다(기본 꺼짐).
-    // 07:00 뒤 하루 한 번, 오늘 포함 7거래일 밖의 분 파일을 지운다(계속 저장 종목 제외). 지운 뒤에는 차트 변경 번호를 바로 갱신한다.
+    // 종목수급 · 종목선물수급 · 쏠림율 원본(키움 분봉 · LS 거래대금) · 체결강도 순환 정리(2026-12-07, supply-prune.js, 2027-01-01부터 7거래일 → 1년): 파일을 지우는 일이라 ERASE_DATA_AFTER_7DAYS=on인 서버에서만 한다(기본 꺼짐).
+    // 07:00 뒤 하루 한 번, 오늘 포함 250거래일 밖의 분 파일을 지운다(계속 저장 종목 제외). 지운 뒤에는 차트 변경 번호를 바로 갱신한다.
     if (/^(on|true|1)$/i.test(String(process.env.ERASE_DATA_AFTER_7DAYS || '').trim())) {
         const { pruneSupplyFiles, createSupplyPruner } = require('./supply-prune');
         const pruneCheck = createSupplyPruner({ markerFile: path.join(__dirname, 'data', 'supply', 'prune-marker.json'), log: message => fileLog(message), run: () => {

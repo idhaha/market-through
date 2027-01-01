@@ -447,7 +447,14 @@ test('과거 날짜(거래대금 돌파): 그날 분 기록과 그 앞 날의 �
     assert.deepEqual(reads, [['000001', '000002']], '일봉은 통과한 종목의 등락률 · 거래대금 칸을 채울 때만 읽는다');
     assert.equal(hit.meta.amount.no_today, 1, '그날 분 기록이 없는 종목(000005)'); assert.equal(hit.meta.amount.no_prior, 0); assert.equal(hit.meta.amount.no_record, false);
     const none = await past({ codes: ['000001', '000002'], names, highDays: 10, includeEtf: false, day: '20261215', candle: '3', accessToken: 't' });
-    assert.deepEqual(none.items, []); assert.equal(none.meta.amount.no_record, true, '분 기록(7일치)이 없는 날');
+    assert.deepEqual(none.items, []); assert.equal(none.meta.amount.no_record, true, '분 기록(6개월치)이 없는 날');
+    // 감지됐지만 그날 일봉이 음봉으로 끝난 종목은 빼지 않고 맨 아래에 dropped로 남긴다(2027-01-01)
+    const bearish = new Function('watchlistMinutes', 'marketCache', 'rankEtf', 'watchlistScreen', 'stockThemes', 'resolveKiwoomMarketType', 'Date', code + '\nreturn watchlistPastAmount;')(
+        minutes, {}, rankEtf, { read: async () => ({ bars: new Map([['000001', 1], ['000002', 2]]), pending: 0, failed: 0 }), atDay: bars => ({ bar: { open: 100, close: bars === 1 ? 90 : 110, amt: 1 } }), isBullish: (open, close) => close >= open },
+        { attach: items => items }, () => 'K', Date);
+    const mixed = await bearish({ codes: ['000001', '000002'], names, highDays: 10, includeEtf: false, day: '20261229', candle: '3', accessToken: 't' });
+    assert.deepEqual(mixed.items.map(item => [item.stk_cd, !!item.dropped, item.rank]), [['000002', false, 1], ['000001', true, 2]]);
+    assert.equal(mixed.meta.matched, 1); assert.equal(mixed.meta.dropped, 1);
 });
 
 test('기간 목록: 2 · 3 · 4일이 더해졌고 그 밖의 값은 기본 10일', () => {
@@ -511,4 +518,22 @@ test('핸들러: BLANK 같은 자리 표시는 호출한 것으로 치지 않아
     const elapsed = Date.now() - started;
     assert.ok(!(calls.ka10100 || []).some(code => String(code).startsWith('BLANK')), 'BLANK는 시장구분도 묻지 않는다');
     assert.ok(elapsed < 600, `BLANK 24개가 있어도 50ms씩 쉬지 않아야 한다: ${elapsed}ms`);
+});
+
+test('과거 날짜(거래대금 돌파): 저장본이 있어도 분 기록으로 다시 계산하고, 분 기록이 없을 때만 저장본을 쓴다. 신고가 방식은 저장본이 먼저다(2027-01-01)', async () => {
+    const from = source.indexOf('async function watchlistPastResult');
+    const code = source.slice(from, source.indexOf('// 거래대금 돌파 표의 과거 날짜', from));
+    let record = true;
+    const saved = { savedAt: 's', payload: { items: [{ stk_cd: '000001', cntr_str: 120, prm_netprps_amt: 5, mkt_cap: 9 }], meta: {} } };
+    const past = new Function('watchlistSnapshotKey', 'watchlistPastCache', 'watchlistSnapshots', 'stockThemes', 'tradingSession', 'watchlistCodeOf', 'watchlistPastAmount', 'watchlistScreen', code + '\nreturn watchlistPastResult;')(
+        () => 'k', new Map(), { read: () => saved }, { attach: items => items }, { openDate: () => true }, item => item.code,
+        async () => ({ items: record ? [{ stk_cd: '000001', cntr_str: null, prm_netprps_amt: null, mkt_cap: null }, { stk_cd: '000002', cntr_str: null, prm_netprps_amt: null, mkt_cap: null }] : [], meta: { amount: { no_record: !record } } }), {});
+    const input = { rawItems: [{ code: '000001' }, { code: '000002' }], grpId: '074', highDays: 3, includeEtf: false, day: '20261229', accessToken: 't', amount: true, candle: '3' };
+    const computed = await past(input);
+    assert.equal(computed.source, 'recalculated');
+    assert.deepEqual(computed.items.map(item => [item.stk_cd, item.cntr_str, item.prm_netprps_amt]), [['000001', 120, 5], ['000002', null, null]]);
+    record = false;
+    assert.equal((await past(input)).source, 'snapshot', '분 기록이 없으면 저장본');
+    record = true;
+    assert.equal((await past({ ...input, amount: false, day: '20261228' })).source, 'snapshot', '신고가 방식은 저장본이 먼저');
 });

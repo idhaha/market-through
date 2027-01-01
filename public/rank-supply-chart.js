@@ -712,7 +712,7 @@
         });
         const picker = document.createElement('dialog'); picker.className = 'supply-stock-dialog'; picker.hidden = true;
         picker.setAttribute('aria-labelledby', `${panelId}PickerTitle`);
-        picker.innerHTML = `<header class="supply-picker-head"><h2 id="${panelId}PickerTitle">수급 종목 추가·삭제</h2><button type="button" class="supply-picker-x" data-close aria-label="창 닫기">×</button></header><section class="supply-picker-summary"><p class="supply-picker-count" aria-live="polite"></p><div class="supply-picker-meter" aria-hidden="true"><span></span></div></section><form class="supply-search"><label>종목 추가 <input type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${panelId}StockSuggestions" autocomplete="off" maxlength="80" placeholder="종목명 또는 코드" required></label><button type="submit">추가</button></form><div id="${panelId}StockSuggestions" class="supply-suggestions" role="listbox" aria-label="종목 검색 결과" hidden></div><p role="status" class="supply-picker-status"></p><section class="supply-picker-list"><div class="supply-picker-listhead"><h3>등록 종목</h3><span class="supply-picker-default">기본은 7일 저장 · 계속 저장만 체크</span><div class="supply-picker-kinds" role="group" aria-label="저장 기간으로 거르기"><button type="button" data-kind="" aria-pressed="true">전체</button><button type="button" data-kind="keep" aria-pressed="false">계속 저장</button><button type="button" data-kind="week" aria-pressed="false">7일 저장</button></div><input type="search" class="supply-picker-filter" placeholder="등록 종목에서 찾기" aria-label="등록 종목에서 찾기" autocomplete="off"></div><div class="supply-picker-scroll"><table class="supply-picker-table"><thead><tr><th class="num" data-no-sort><span class="supply-picker-movers"><button type="button" data-move="up" aria-label="고른 종목 위로">▲</button><button type="button" data-move="down" aria-label="고른 종목 아래로">▼</button></span></th><th class="theme">테마</th><th class="name">종목</th><th class="code">코드</th><th class="keep">계속 저장</th><th class="act" data-no-sort>삭제</th></tr></thead><tbody class="supply-picker-stocks"></tbody></table></div></section><p class="supply-picker-help">삭제해도 기록을 바로 지우지 않습니다. 순서는 줄을 눌러 고른 뒤 ▲▼를 누르거나 ⠿를 끌어 바꿉니다.</p><details class="supply-archive-menu"><summary>보관 기록</summary><div></div></details><footer class="supply-picker-foot"><button type="button" data-close>닫기</button></footer>`;
+        picker.innerHTML = `<header class="supply-picker-head"><h2 id="${panelId}PickerTitle">수급 종목 추가·삭제</h2><button type="button" class="supply-picker-x" data-close aria-label="창 닫기">×</button></header><section class="supply-picker-summary"><p class="supply-picker-count" aria-live="polite"></p><div class="supply-picker-meter" aria-hidden="true"><span></span></div></section><form class="supply-search"><label>종목 추가 <input type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${panelId}StockSuggestions" autocomplete="off" maxlength="80" placeholder="종목명 또는 코드" required></label><button type="submit">추가</button></form><div id="${panelId}StockSuggestions" class="supply-suggestions" role="listbox" aria-label="종목 검색 결과" hidden></div><p role="status" class="supply-picker-status"></p><section class="supply-picker-list"><div class="supply-picker-listhead"><h3>등록 종목</h3><span class="supply-picker-default">기본은 1년 저장 · 계속 저장만 체크</span><div class="supply-picker-kinds" role="group" aria-label="저장 기간으로 거르기"><button type="button" data-kind="" aria-pressed="true">전체</button><button type="button" data-kind="keep" aria-pressed="false">계속 저장</button><button type="button" data-kind="week" aria-pressed="false">1년 저장</button></div><input type="search" class="supply-picker-filter" placeholder="등록 종목에서 찾기" aria-label="등록 종목에서 찾기" autocomplete="off"></div><div class="supply-picker-scroll"><table class="supply-picker-table"><thead><tr><th class="num" data-no-sort><span class="supply-picker-movers"><button type="button" data-move="up" aria-label="고른 종목 위로">▲</button><button type="button" data-move="down" aria-label="고른 종목 아래로">▼</button></span></th><th class="theme">테마</th><th class="name">종목</th><th class="code">코드</th><th class="keep">계속 저장</th><th class="act" data-no-sort>삭제</th></tr></thead><tbody class="supply-picker-stocks"></tbody></table></div></section><p class="supply-picker-help">삭제해도 기록을 바로 지우지 않습니다. 순서는 줄을 눌러 고른 뒤 ▲▼를 누르거나 ⠿를 끌어 바꿉니다.</p><details class="supply-archive-menu"><summary>보관 기록</summary><div></div></details><footer class="supply-picker-foot"><button type="button" data-close>닫기</button></footer>`;
         document.body.append(picker);
         let saving = false;
         const pickerStatus = picker.querySelector('[role="status"]'), search = picker.querySelector('input[role="combobox"]');
@@ -813,7 +813,7 @@
         function paintCount() {
             const keep = keepCodes().length, total = config.stocks.length;
             const count = picker.querySelector('.supply-picker-count');
-            count.textContent = `등록 ${total}${ofMax(maxStocks())} · 계속 저장 ${keep}${ofMax(maxKeep())} · 7일 저장 ${total - keep}` + (total >= maxStocks() ? ' · 등록 한도입니다' : total >= maxStocks() - 10 ? ' · 한도에 가깝습니다' : '');
+            count.textContent = `등록 ${total}${ofMax(maxStocks())} · 계속 저장 ${keep}${ofMax(maxKeep())} · 1년 저장 ${total - keep}` + (total >= maxStocks() ? ' · 등록 한도입니다' : total >= maxStocks() - 10 ? ' · 한도에 가깝습니다' : '');
             count.classList.toggle('supply-picker-count-warn', total >= maxStocks() - 10);
             const meter = picker.querySelector('.supply-picker-meter');
             meter.hidden = !Number.isFinite(maxStocks()); meter.firstElementChild.style.width = Number.isFinite(maxStocks()) ? Math.min(100, total / maxStocks() * 100) + '%' : '0';
@@ -853,7 +853,7 @@
                 keepBox.title = !stock.keep && keepCodes().length >= maxKeep() ? `계속 저장은 최대 ${maxKeep()}종목입니다.` : '';
                 keepBox.setAttribute('aria-label', stock.name + ' 계속 저장');
                 keepBox.addEventListener('change', () => {
-                    if (!keepBox.checked && !window.confirm(`${stock.name}을(를) 계속 저장에서 해제하면 7거래일이 지난 기록부터 지워집니다. 해제할까요?`)) { keepBox.checked = true; return; }
+                    if (!keepBox.checked && !window.confirm(`${stock.name}을(를) 계속 저장에서 해제하면 1년(250거래일)이 지난 기록부터 지워집니다. 해제할까요?`)) { keepBox.checked = true; return; }
                     const keep = keepBox.checked ? [...keepCodes(), stock.code] : keepCodes().filter(code => code !== stock.code);
                     saveCodes(config.stocks.map(s => s.code), selected, stock.name + (keepBox.checked ? ' 계속 저장으로 바꿨습니다.' : ' 계속 저장을 해제했습니다.'), keep);
                 });
@@ -911,8 +911,8 @@
             if (saving) return;
             if (config.stocks.length >= maxStocks()) { pickerStatus.textContent = `최대 ${maxStocks()}종목까지 지정할 수 있습니다.`; return; }
             if (config.stocks.some(item => item.code === stock.code)) { pickerStatus.textContent = '이미 지정한 종목입니다.'; return; }
-            // 새로 넣는 종목은 늘 7일 저장이다. 계속 저장은 목록의 저장 기간 칸에서 체크한다.
-            await saveCodes([...config.stocks.map(item => item.code), stock.code], stock.code, stock.name + ' 추가했습니다. (7일 저장)');
+            // 새로 넣는 종목은 늘 1년 저장이다. 계속 저장은 목록의 저장 기간 칸에서 체크한다.
+            await saveCodes([...config.stocks.map(item => item.code), stock.code], stock.code, stock.name + ' 추가했습니다. (1년 저장)');
             if (picker.open) search.focus();
         }
         // 자동완성 상자는 멀티 차트의 종목 직접 입력과 같은 stock-suggest.js를 쓴다(2026-12-28). 한글 조합 · 키 처리 · 늦게 온 답 버리기가 한 곳에 있다.

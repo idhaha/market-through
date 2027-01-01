@@ -1499,7 +1499,7 @@ function showWatchlistStatus(meta) {
         const hint = [`거래대금 돌파 ${amount.candle}분봉 · 앞선 ${amount.days}거래일(기록이 있는 날만 비교${amount.covered_days ? `, 가장 많이 쓴 종목 ${amount.covered_days}일` : ''}).`];
         if (amount.no_prior > 0) hint.push(`앞선 날의 거래대금 기록이 없어 비교하지 못한 ${amount.no_prior}종목은 보이지 않습니다.`);
         if (amount.no_today > 0) hint.push(`오늘 분 기록이 없는 ${amount.no_today}종목은 판정하지 못했습니다.`);
-        if (amount.no_record) hint.push('이 날의 분 기록이 남아 있지 않습니다(분 기록은 7일치만 둡니다).');
+        if (amount.no_record) hint.push('이 날의 분 기록이 남아 있지 않습니다(분 기록은 6개월치를 둡니다).');
         label.title += ' ' + hint.join(' ');
         label.textContent += ` · 거래대금 ${amount.candle}분${amount.no_prior > 0 ? ` · 비교 없음 ${amount.no_prior}` : ''}`;
     }

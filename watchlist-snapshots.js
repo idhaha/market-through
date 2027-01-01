@@ -1,11 +1,11 @@
 'use strict';
-// 전고 돌파 표의 날짜별 저장(2026-12-27): 거래일마다 그날 마지막으로 조회한 표를 파일 하나에 남기고, 최근 7일치만 둔다(사용자 지시).
+// 전고 돌파 표의 날짜별 저장(2026-12-27): 거래일마다 그날 마지막으로 조회한 표를 파일 하나에 남기고, 최근 6개월치(125거래일)를 둔다(사용자 지시 2027-01-01, 이전 7일).
 //   data/watchlist-snapshots/<YYYYMMDD>.json = { day, entries: { "<그룹>|<기간>|<ETF>": { savedAt, payload } } }
 // 과거 날짜를 고르면 이 파일의 표를 그대로 보여 주고, 파일이 없는 날은 저장된 일봉으로 다시 계산한다(server.js).
 const fs = require('node:fs');
 const path = require('node:path');
 
-const KEEP_DAYS = 7;
+const KEEP_DAYS = 125;
 const DAY = /^\d{8}$/;
 
 function createWatchlistSnapshots({ directory, keep = KEEP_DAYS, now = Date.now, log = () => {} }) {

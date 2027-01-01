@@ -199,13 +199,13 @@ const { MAX_STOCKS, MAX_KEEP } = require('../../supply-limits');
         assert.equal(await picker.locator('form input[type="checkbox"]').count(), 0, '추가 칸에는 저장 기간 선택이 없다');
         assert.equal(await picker.locator('.supply-picker-movers button:not(:disabled)').count(), 0, '줄을 고르기 전에는 ▲▼가 꺼져 있다');
         await add('005380'); await page.waitForFunction(text => document.querySelector('.supply-picker-count').textContent.includes(text), '등록 5/' + MAX_STOCKS);
-        assert.deepEqual(puts.at(-1).keep, [], '새로 넣는 종목은 7일 저장이다');
+        assert.deepEqual(puts.at(-1).keep, [], '새로 넣는 종목은 1년 저장이다');
         await picker.getByLabel(/현대차 계속 저장/).check(); await page.waitForFunction(() => document.querySelector('.supply-picker-count').textContent.includes('계속 저장 1/'));
         assert.equal(await picker.locator('th.keep').textContent().then(text => text.trim()), '계속 저장');
-        assert.equal((await picker.locator('.supply-picker-stocks td.keep').allTextContents()).join('').trim(), '', '체크박스 옆에 7일 저장 같은 글자를 두지 않는다(체크 = 계속 저장)');
-        assert.match(await picker.locator('.supply-picker-default').textContent(), /기본은 7일 저장/, '기본값 안내는 목록 제목 옆 한 곳에 둔다');
+        assert.equal((await picker.locator('.supply-picker-stocks td.keep').allTextContents()).join('').trim(), '', '체크박스 옆에 1년 저장 같은 글자를 두지 않는다(체크 = 계속 저장)');
+        assert.match(await picker.locator('.supply-picker-default').textContent(), /기본은 1년 저장/, '기본값 안내는 목록 제목 옆 한 곳에 둔다');
         assert.equal(config.stocks.length, 5, '등록 상한이 5보다 커서 5종목째도 들어간다(2026-12-07)');
-        assert.ok((await picker.locator('.supply-picker-count').textContent()).includes('등록 5/' + MAX_STOCKS + ' · 계속 저장 1/' + MAX_KEEP + ' · 7일 저장 4'));
+        assert.ok((await picker.locator('.supply-picker-count').textContent()).includes('등록 5/' + MAX_STOCKS + ' · 계속 저장 1/' + MAX_KEEP + ' · 1년 저장 4'));
         // 계속 저장: 체크하면 keep에 실려 저장되고 카운터가 바뀐다. 해제는 확인을 묻고, 거절하면 그대로다.
         await picker.getByLabel('삼성전자 계속 저장').check(); await page.waitForFunction(text => document.querySelector('.supply-picker-count').textContent.includes(text), '계속 저장 2/' + MAX_KEEP);
         assert.deepEqual(puts.at(-1).keep, ['005380', '005930']); assert.equal(config.stocks.find(s => s.code === '005930').keep, true);
@@ -268,8 +268,8 @@ const { MAX_STOCKS, MAX_KEEP } = require('../../supply-limits');
         // 저장 기간으로 거르기
         await picker.locator('.supply-picker-kinds').getByRole('button', { name: '계속 저장', exact: true }).click();
         assert.equal(await picker.locator('.supply-picker-stocks tr').count(), 1, '계속 저장만 보면 1종목'); assert.equal(await picker.locator('.supply-picker-kinds').getByRole('button', { name: '계속 저장', exact: true }).getAttribute('aria-pressed'), 'true');
-        await picker.locator('.supply-picker-kinds').getByRole('button', { name: '7일 저장', exact: true }).click();
-        assert.equal(await picker.locator('.supply-picker-stocks tr').count(), 4, '7일 저장만 보면 나머지 4종목');
+        await picker.locator('.supply-picker-kinds').getByRole('button', { name: '1년 저장', exact: true }).click();
+        assert.equal(await picker.locator('.supply-picker-stocks tr').count(), 4, '1년 저장만 보면 나머지 4종목');
         await picker.locator('.supply-picker-kinds').getByRole('button', { name: '전체', exact: true }).click();
         assert.equal(await picker.locator('.supply-picker-stocks tr').count(), 5);
         await picker.getByRole('button', { name: '닫기', exact: true }).click();

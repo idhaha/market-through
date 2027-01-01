@@ -46,12 +46,12 @@ test('범위 밖 분 · 형식이 틀린 코드는 받지 않는다', () => {
     assert.equal(store.recordTicks('20261228', 600, [tick('12', 1000, 1), tick('000001', 0, 1)]), 0);
 });
 
-test('다시 시작해도 파일에서 읽고, 새 날의 첫 기록이 들어올 때 최근 7일(오늘 포함)보다 오래된 파일만 지운다', () => {
+test('다시 시작해도 파일에서 읽고, 새 날의 첫 기록이 들어올 때 보관 일수(오늘 포함)보다 오래된 파일만 지운다', () => {
     const directory = tmp();
-    const first = createWatchlistMinutes({ directory });
+    const first = createWatchlistMinutes({ directory, keep: 7 });
     first.recordTicks('20261224', 600, [tick('000001', 1000, 100)]);
     first.recordTicks('20261224', 601, [tick('000001', 1010, 150)]);
-    const again = createWatchlistMinutes({ directory });
+    const again = createWatchlistMinutes({ directory, keep: 7 });
     assert.deepEqual(again.read('000001', '20261224').amount, [[601, 50]], '재시작 뒤에도 같은 값');
     // 거래일 파일 8개를 만든다(12/16 ~ 12/28 중 8일). 새 날을 기록하면 오래된 것부터 지워 7개만 남는다.
     for (const day of ['20261216', '20261217', '20261218', '20261221', '20261222', '20261223']) fs.writeFileSync(path.join(directory, day + '.jsonl'), '');
@@ -61,6 +61,63 @@ test('다시 시작해도 파일에서 읽고, 새 날의 첫 기록이 들어�
     assert.equal(fs.existsSync(path.join(directory, '20261216.jsonl')), false, '가장 오래된 날은 지운다');
     assert.equal(fs.existsSync(path.join(directory, '20261217.jsonl')), true, '7일 안의 날은 남긴다');
     assert.deepEqual(again.read('000001', '20261224').amount, [[601, 50]], '지난 날 자료도 그대로 읽힌다(날짜를 골라 볼 수 있다)');
+});
+
+test('기본 보관은 6개월(125거래일 파일)이라 지난 몇 달의 기록이 새 날 기록에도 남고, 읽은 날은 4일치까지만 메모리에 둔다', () => {
+    const directory = tmp(), store = createWatchlistMinutes({ directory });
+    const old = [];
+    for (let i = 0; i < 126; i++) old.push(new Date(Date.UTC(2026, 0, 1) + i * 86400000).toISOString().slice(0, 10).replaceAll('-', ''));
+    for (const day of old) fs.writeFileSync(path.join(directory, day + '.jsonl'), JSON.stringify(['t', 600, '000001', 1000, 1000, 1000, 1, 1, null]) + '\n');
+    store.recordTicks('20261228', 600, [tick('000001', 2000, 10)]);
+    assert.equal(fs.readdirSync(directory).length, 125);
+    assert.equal(fs.existsSync(path.join(directory, old[1] + '.jsonl')), false);
+    assert.equal(fs.existsSync(path.join(directory, old[2] + '.jsonl')), true);
+    for (const day of old.slice(-10)) assert.equal(store.read('000001', day).candles.length, 1);
+    assert.equal(store._stores.size, 4);
+    assert.equal(store.read('000001', '20261228').candles.length, 1, '버린 날은 파일에서 다시 읽는다');
+});
+
+test('08:00 앞의 기준 줄은 봉으로 그리지 않고 첫 분의 시가 · 거래대금 계산에만 쓴다(과거 자료 채우기)', () => {
+    const directory = tmp();
+    fs.writeFileSync(path.join(directory, '20261201.jsonl'), [['t', 479, '000001', 1000, 1000, 1000, 0, 0, null], ['t', 480, '000001', 1100, 1100, 1000, 10, 11, null]].map(row => JSON.stringify(row)).join('\n') + '\n');
+    const read = createWatchlistMinutes({ directory }).read('000001', '20261201');
+    assert.deepEqual(read.candles, [[480, 1000, 1100, 1000, 1100]]);
+    assert.deepEqual(read.amount, [[480, 11]]);
+});
+
+test('과거 채우기 줄에 실제 시가 · 고가 · 저가가 있으면 그 값으로 봉을 만들어, 갭 상승 뒤 밀린 봉을 양봉으로 보지 않는다', () => {
+    const directory = tmp();
+    fs.writeFileSync(path.join(directory, '20261201.jsonl'), [['t', 539, '000001', 1000, 1000, 1000, 10, 10, null, 1000, 1000, 1000], ['t', 540, '000001', 1100, 1200, 1000, 20, 30, null, 1150, 1200, 1090]].map(row => JSON.stringify(row)).join('\n') + '\n');
+    const read = createWatchlistMinutes({ directory }).read('000001', '20261201');
+    assert.deepEqual(read.candles[1], [540, 1150, 1200, 1090, 1100]);
+    assert.deepEqual(read.amount, [[540, 20]]);
+});
+
+test('과거 채우기의 거래 없던 분 줄(시가 0)은 봉을 만들지 않아, 분봉 묶음의 시가가 앞 종가가 되지 않는다', () => {
+    const directory = tmp();
+    fs.writeFileSync(path.join(directory, '20261201.jsonl'), [['t', 539, '000001', 1000, 1000, 1000, 10, 10, null, 0, 0, 0], ['t', 540, '000001', 1100, 1200, 1000, 20, 30, null, 1150, 1200, 1090]].map(row => JSON.stringify(row)).join('\n') + '\n');
+    const read = createWatchlistMinutes({ directory }).read('000001', '20261201');
+    assert.deepEqual(read.candles, [[540, 1150, 1200, 1090, 1100]]);
+    assert.deepEqual(read.amount, [[540, 20]]);
+});
+
+test('과거 1분봉으로 채운 종목은 다른 저장 자료로 메우지 않는다', () => {
+    const directory = tmp();
+    fs.writeFileSync(path.join(directory, '20261201.jsonl'), [['t', 539, '000001', 1000, 1000, 1000, 10, 10, null, 0, 0, 0], ['t', 540, '000001', 1100, 1200, 1000, 20, 30, null, 1150, 1200, 1090]].map(row => JSON.stringify(row)).join('\n') + '\n');
+    const store = createWatchlistMinutes({ directory, supplement: () => [{ minute: 538, price: 990, volume: 1 }, { minute: 539, price: 1000, volume: 5000 }] });
+    const read = store.read('000001', '20261201');
+    assert.deepEqual(read.candles, [[540, 1150, 1200, 1090, 1100]]);
+    assert.deepEqual(read.amount, [[540, 20]]);
+});
+
+test('최고값은 20일이 넘어도 남고, 돌파 비교는 앞선 최대 240거래일(화면의 기간 선택)이다', () => {
+    const store = createWatchlistMinutes({ directory: tmp() });
+    const days = store.priorOpenDays('20261228', 100);
+    assert.equal(days.length, 100);
+    assert.equal(store.priorOpenDays('20261228', 240).length, 240);
+    assert.equal(store.priorOpenDays('20261228', 999).length, 240);
+    for (let i = 0; i < 40; i++) store.setMaxima(new Date(Date.UTC(2026, 7, 1) + i * 86400000).toISOString().slice(0, 10).replaceAll('-', ''), '000001', [1, 1, 1, 1, 1]);
+    assert.equal(store.hasMaxima('20260801', '000001'), true);
 });
 
 test('오늘 거래가 아직 없는 종목(거래량 0)은 어제 종가를 기록하지 않고, 거래가 생기면 그때부터 남긴다', () => {
@@ -89,17 +146,17 @@ test('키움 1분봉 → 분봉 크기별 하루 최고 거래대금: 분마다 
     assert.deepEqual(store.maximaOf([{ cntr_tm: '20261224100000', cur_prc: 'x', trde_qty: '5' }]), [0, 0, 0, 0, 0], '숫자가 아닌 값은 건너뛴다');
 });
 
-test('거래대금 돌파: 최고값은 파일에 남고, 20거래일보다 오래된 값부터 지우며, 종목 · 날짜 형식이 틀리면 받지 않는다', () => {
+test('거래대금 돌파: 최고값은 파일에 남고, 500일치보다 오래된 값부터 지우며, 종목 · 날짜 형식이 틀리면 받지 않는다', () => {
     const directory = tmp(), store = createWatchlistMinutes({ directory, openDate: holiday });
     assert.equal(store.setMaxima('20261224', '000001', [1, 2, 3, 4, 5]), true);
     assert.equal(store.hasMaxima('20261224', '000001'), true); assert.equal(store.hasMaxima('20261224', '000002'), false);
     for (const bad of [['2026-12-24', '000001', [1, 2, 3, 4, 5]], ['20261224', 'abc', [1, 2, 3, 4, 5]], ['20261224', '000001', [1, 2]], ['20261224', '000001', [1, 2, 3, 4, NaN]]]) assert.equal(store.setMaxima(...bad), false);
     assert.deepEqual(createWatchlistMinutes({ directory }).maxima('20261224'), { '000001': [1, 2, 3, 4, 5] }, '재시작 뒤에도 같은 값');
     const long = createWatchlistMinutes({ directory: tmp() }), days = [];
-    for (let i = 0; days.length < 24; i++) { const dashed = new Date(Date.parse('2026-10-01T00:00:00Z') + i * 86400000).toISOString().slice(0, 10); if (![0, 6].includes(new Date(dashed + 'T00:00:00Z').getUTCDay())) days.push(dashed.replaceAll('-', '')); }
+    for (let i = 0; days.length < 504; i++) { const dashed = new Date(Date.parse('2026-10-01T00:00:00Z') + i * 86400000).toISOString().slice(0, 10); if (![0, 6].includes(new Date(dashed + 'T00:00:00Z').getUTCDay())) days.push(dashed.replaceAll('-', '')); }
     for (const day of days) long.setMaxima(day, '000001', [1, 1, 1, 1, 1]);
     assert.deepEqual(days.slice(0, 4).map(day => long.maxima(day)), [null, null, null, null], '가장 오래된 4일은 지워진다');
-    assert.ok(days.slice(4).every(day => long.hasMaxima(day, '000001')), '최근 20거래일은 남는다');
+    assert.ok(days.slice(4).every(day => long.hasMaxima(day, '000001')), '최근 500일치는 남는다');
 });
 
 test('거래대금 돌파: 밤 수집이 채울 종목(표에 보인 종목)을 파일에 남기고, 열흘 넘게 안 보인 종목은 뺀다', () => {
@@ -146,10 +203,10 @@ test('거래대금 돌파: 비교할 앞선 날의 값이 없으면 통과가 �
     assert.equal(store.amountBreak('000001', '20261229', { size: 3, days: 5 }).reason, 'no-today', '그날 기록이 없는 날');
 });
 
-test('거래대금 돌파: 기간(N거래일)은 휴장일 · 주말을 건너뛰고 세며, 20거래일까지만 쓴다', () => {
+test('거래대금 돌파: 기간(N거래일)은 휴장일 · 주말을 건너뛰고 세며, 240거래일까지만 쓴다', () => {
     const store = createWatchlistMinutes({ directory: tmp(), openDate: holiday });
     assert.deepEqual(store.priorOpenDays('20261228', 2), ['20261224', '20261223'], '12/25 휴장 · 12/26~27 주말');
-    assert.deepEqual(store.priorOpenDays('20261228', 240).length, 20, '비교는 최대 20거래일');
+    assert.deepEqual(store.priorOpenDays('20261228', 240).length, 240, '비교는 최대 240거래일');
     const open = createWatchlistMinutes({ directory: tmp() });
     assert.deepEqual(open.priorOpenDays('20261228', 2), ['20261225', '20261224'], '달력을 모르면 주말만 쉰다');
     // N=1이면 12/24만 비교한다. 12/23에 더 큰 값이 있어도 N=2 전까지는 보지 않는다.
