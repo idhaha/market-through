@@ -216,7 +216,7 @@ test('핸들러(장중): 조건을 통과한 종목만, 거래대금 상위 표�
     assert.deepEqual(result.items.map(item => item.stk_cd).sort(), ['000001', '000002'], '하락추세 · ETF · 신규상장(일봉 20개 미만)은 빠진다');
     assert.deepEqual(calls.ka10081.slice().sort(), ['000001', '000002', '000003', '000005'], 'ETF는 일봉을 부르기 전에 걸러진다');
     const first = result.items[0];
-    for (const field of ['rank', 'mkt_type', 'stk_nm', 'fluc_rt', 'cntr_str', 'prm_netprps_amt', 'concentration_rate', 'trde_amt', 'mkt_cap', 'theme']) assert.ok(first[field] !== undefined && first[field] !== null, `${field} 칸`);
+    for (const field of ['rank', 'mkt_type', 'stk_nm', 'fluc_rt', 'cntr_str', 'prm_netprps_amt', 'trde_amt', 'mkt_cap', 'theme']) assert.ok(first[field] !== undefined && first[field] !== null, `${field} 칸`);
     assert.deepEqual(result.items.map(item => item.rank), [1, 2]);
     assert.ok(result.items[0].trde_amt >= result.items[1].trde_amt, '같은 조회에서 처음 본 종목은 거래대금 큰 순서');
     assert.deepEqual(programCalls.map(call => call.codes.slice().sort()), [['000001', '000002']], '프로그램(ka90008)은 통과 종목에만');

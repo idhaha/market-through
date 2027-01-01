@@ -2067,12 +2067,11 @@ async function watchlistRankHandler(req, res) {
         matched.sort((a, b) => (a.dropped ? 1 : 0) - (b.dropped ? 1 : 0) || (a.breakout_at ? 0 : 1) - (b.breakout_at ? 0 : 1) || (a.breakout_at || '').localeCompare(b.breakout_at || '') || (b.trde_amt || 0) - (a.trde_amt || 0));
         matched.forEach((item, index) => { item.rank = index + 1; });
 
-        // 거래대금 상위 표와 같은 칸: 쏠림율(ka20001, 시장당 1번) · 프로그램 순매수(ka90008, 30초 재사용) · 테마
+        // 거래대금 상위 표와 같은 칸(쏠림율 자리는 돌파 배수라 ka20001은 부르지 않는다, 2026-12-31): 프로그램 순매수(ka90008, 30초 재사용) · 테마
         timing.ready = Date.now();
-        const { items: withConcentration } = await addConcentrationRates(matched, accessToken, 'trde_amt');
         timing.conc = Date.now();
-        const programs = await programNetBuy.read(withConcentration.map(item => item.stk_cd), accessToken, '_AL', 0, 0); timing.prog = Date.now(); // 전고 돌파 표는 프로그램 값을 기다리지 않고(2026-12-29) LS 대기열에서도 먼저 처리한다
-        const resultItems = stockThemes.attach(withConcentration.map(item => ({ ...item, prm_netprps_amt: programs.get(item.stk_cd) ?? null })), item => item.stk_cd);
+        const programs = await programNetBuy.read(matched.map(item => item.stk_cd), accessToken, '_AL', 0, 0); timing.prog = Date.now(); // 전고 돌파 표는 프로그램 값을 기다리지 않고(2026-12-29) LS 대기열에서도 먼저 처리한다
+        const resultItems = stockThemes.attach(matched.map(item => ({ ...item, prm_netprps_amt: programs.get(item.stk_cd) ?? null })), item => item.stk_cd);
         fileLog(amountMode
             ? `[관심종목] 그룹 ${grpId}: ${enrichedItems.length}종목 중 판정 ${checked} · 통과 ${resultItems.length} (${highDays}일 거래대금 돌파 · ${candleSize}분봉 · ${amountDay} · 기록 없음 ${noToday} · 비교 자료 없음 ${noPrior})`
             : `[관심종목] 그룹 ${grpId}: ${enrichedItems.length}종목 중 판정 ${checked} · 통과 ${resultItems.length} (${highDays}일 신고가 · 일봉 키움 ${history.network} · 저장 ${history.stored} · 대기 ${history.pending})`);

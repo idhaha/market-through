@@ -31,11 +31,11 @@
     <script src="rank-volatility-chart.js?v=20261202_prime" defer></script>
     <script src="rank-strength-chart.js?v=20261208_etf" defer></script>
     <script src="rank-table-fold.js?v=20261102_mid_arrow" defer></script>
-    <script src="rank-table-sort.js?v=20261223_wl1" defer></script>
+    <script src="rank-table-sort.js?v=20270101_mult" defer></script>
     <script src="stock-theme.js?v=20261223_wl1" defer></script>
     <script src="theme-palette.js?v=20261229_tp" defer></script>
     <script src="theme-colors.js?v=20261229_na" defer></script>
-    <script src="watchlist-date.js?v=20261229_amt" defer></script>
+    <script src="watchlist-date.js?v=20270101_mult" defer></script>
     <script src="theme-manager.js?v=20261228_keep" defer></script>
     <script src="table-col-resize.js?v=20261223_wl1" defer></script>
     <script src="auth-session-status.js?v=20261024_v1" defer></script>
@@ -55,7 +55,7 @@
     <script src="us-links.js?v=20261018_v13" defer></script>
     <script src="memo-image-resize.js?v=20261117_copy" defer></script>
     <script src="economy-signals.js?v=20261129_economy15" defer></script>
-    <script src="app.js?v=20261230_drop" defer></script>
+    <script src="app.js?v=20270101_mult" defer></script>
     <script src="tab-scroll-layout.js?v=20261018_v26" defer></script>
     <!-- Quill Editor -->
     <link href="https://cdn.quilljs.com/1.3.6/quill.snow.css" rel="stylesheet">
@@ -371,7 +371,7 @@
                                 <dt>휴장일 · 장 시작 전</dt><dd>직전 거래일 봉을 오늘 봉으로 봅니다</dd>
                             </dl>
                             <h4>칸 · 순위</h4>
-                            <p>거래대금 상위 표와 같은 칸입니다. 순위는 전고돌파를 처음 확인한 시각 순서(먼저 돌파한 종목이 위)이고, 서버 메모리에만 기록해 조회 주기 단위로 알 수 있으며 재시작하면 처음부터 다시 기록합니다. 시가총액 · 체결강도는 조건 판정에 쓰는 ka10095와 같은 응답에서 받으며 쏠림율(ka20001) · 프로그램(ka90008) · 테마는 조건을 통과한 종목에만 붙입니다.</p>
+                            <p>거래대금 상위 표와 같은 칸이되 쏠림율 자리에 돌파 배수를 보여 줍니다. 돌파 배수는 거래대금 돌파로 잡힌 분봉 하나의 거래대금 ÷ 앞선 N거래일(표의 기간)의 분봉 하나 최고 거래대금이며(칸에 마우스를 올리면 두 금액이 나옵니다), 거래대금 돌파를 끈 표는 '-'입니다. 순위는 전고돌파를 처음 확인한 시각 순서(먼저 돌파한 종목이 위)이고, 서버 메모리에만 기록해 조회 주기 단위로 알 수 있으며 재시작하면 처음부터 다시 기록합니다. 시가총액 · 체결강도는 조건 판정에 쓰는 ka10095와 같은 응답에서 받으며 프로그램(ka90008) · 테마는 조건을 통과한 종목에만 붙입니다.</p>
                             <h4>종목 관리</h4>
                             <p>순위 칸을 누르면 그 종목을 ★ 표시하거나 삭제(숨김)하고 위아래로 옮길 수 있습니다. 숨긴 종목은 위의 '숨김 N' 단추로 다시 보입니다. 설정은 다른 설정과 함께 저장되며, 직접 옮긴 종목은 새로 돌파한 종목보다 위에 둡니다.</p>
                             <h4>호출</h4>
@@ -389,7 +389,7 @@
                                             <th>등락률</th>
                                             <th class="align-right">체결강도</th>
                                             <th class="align-right">프로그램<br>(백만)</th>
-                                            <th class="align-right">쏠림율</th>
+                                            <th class="align-right">돌파<br>배수</th>
                                             <th class="align-right">거래대금<br>(백만)</th>
                                             <th class="align-right">시가총액<br>(억)</th>
                                         </tr>

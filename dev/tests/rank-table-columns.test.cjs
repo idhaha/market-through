@@ -69,14 +69,19 @@ test('대주가능 종목 표의 등락률도 소수 1자리', () => {
 test('관심종목 표: 머리글과 칸이 거래대금 상위 표와 같다', () => {
     const html = read('index.html');
     const table = html.slice(html.indexOf('<table id="watchlistTable">'));
-    assert.deepEqual([...table.slice(0, table.indexOf('</thead>')).matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map(m => m[1].replace(/<br>/g, '')), HEAD);
+    // 2026-12-31: 전고 돌파 표만 쏠림율 자리에 '돌파 배수'(감지 분봉 거래대금 ÷ 앞선 날 분봉 최고)를 둔다.
+    assert.deepEqual([...table.slice(0, table.indexOf('</thead>')).matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map(m => m[1].replace(/<br>/g, '')), HEAD.map(name => name === '쏠림율' ? '돌파배수' : name));
     const source = read('app.js');
     const part = (from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from) + from.length));
     const bodies = { watchlistBody: { innerHTML: '' } };
     const context = vm.createContext({ console: { log() {} }, window: { rankChartRowAttributes: () => '' }, document: { getElementById: id => bodies[id] || null } });
     vm.runInContext(part('function formatNumber(', '/**\n * 테이블 렌더링') + part('function renderWatchlistTable(', '/** 관심종목 카드 제목 옆 요약'), context);
     context.renderWatchlistTable(items);
-    assert.deepEqual(cells(bodies.watchlistBody.innerHTML), expected('0.0%', ['13,585,997', '1,200,500', '820,000', '100']));
+    const noRatio = expected('0.0%', ['13,585,997', '1,200,500', '820,000', '100']).map(row => row.map((value, i) => i === 7 ? '-' : value));
+    assert.deepEqual(cells(bodies.watchlistBody.innerHTML), noRatio, '감지 분봉이 없는 표(신고가 방식)는 -');
+    context.renderWatchlistTable([{ ...items[0], amount_bar: { amount: 2539.4, prior: 732, covered: 3 } }, { ...items[1], amount_bar: { amount: 600, prior: 0 } }]);
+    assert.deepEqual(cells(bodies.watchlistBody.innerHTML).map(row => row[7]), ['3.47배', '-']);
+    assert.match(bodies.watchlistBody.innerHTML, /title="감지 분봉 2,539백만 ÷ 앞선 3일 분봉 최고 732백만"/);
     context.renderWatchlistTable([]);
     assert.match(bodies.watchlistBody.innerHTML, /colspan="10"/);
 });

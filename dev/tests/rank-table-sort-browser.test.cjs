@@ -43,3 +43,16 @@ test('trading tables sort every column but 순위, keep the sort across refreshe
   assert.deepEqual(errors,[]);
  }finally{await browser.close();}
 });
+
+test('돌파 배수(“3.47배”) 칸은 글자가 아니라 숫자 순서로 정렬되고 -는 뒤에 온다',async()=>{
+ const browser=await chromium.launch({headless:true,channel:'msedge'});
+ try{
+  const page=await browser.newPage();
+  await page.setContent('<table id="watchlistTable"><thead><tr><th>순위</th><th>돌파<br>배수</th></tr></thead><tbody>'+['2.00배','10.20배','-','1.05배'].map((v,i)=>'<tr><td>'+(i+1)+'</td><td>'+v+'</td></tr>').join('')+'</tbody></table>');
+  await page.route('**/api/table-sort',route=>route.fulfill({contentType:'application/json',body:'{}'}));
+  await page.addScriptTag({content:fs.readFileSync('public/rank-table-sort.js','utf8')});
+  const values=()=>page.locator('tbody td:nth-child(2)').allTextContents();
+  await page.locator('.rank-sort-button').click();assert.deepEqual(await values(),['10.20배','2.00배','1.05배','-']);
+  await page.locator('.rank-sort-button').click();assert.deepEqual(await values(),['1.05배','2.00배','10.20배','-']);
+ }finally{await browser.close();}
+});

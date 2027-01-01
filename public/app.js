@@ -1463,6 +1463,10 @@ function renderWatchlistTable(stocks) {
         const marketLabel = stock.etf ? 'E' : stock.mkt_type || '-';
         const name = stock.stk_nm || stock.isu_nm || '-';
         const marked = custom.marked.includes(stock.stk_cd);
+        // 돌파 배수(2027-01-01): 감지한 분봉의 거래대금 ÷ 앞선 N거래일의 분봉 하나 최고 거래대금. 거래대금 돌파 표에만 값이 있다.
+        const bar = stock.amount_bar, hasRatio = bar?.amount > 0 && bar?.prior > 0;
+        const ratioText = hasRatio ? `${(bar.amount / bar.prior).toFixed(2)}배` : '-';
+        const ratioTitle = hasRatio ? `감지 분봉 ${formatNumber(Math.round(bar.amount))}백만 ÷ 앞선 ${bar.covered || stock.high_days}일 분봉 최고 ${formatNumber(Math.round(bar.prior))}백만` : '';
 
         return `
             <tr class="fade-in${marked ? ' watchlist-marked' : ''}${stock.dropped ? ' watchlist-dropped' : ''}${window.watchlistAlerts?.has(stock.stk_cd) ? ' alert-new' : ''}" draggable="true" data-watch-code="${stock.stk_cd}" ${window.rankChartRowAttributes(stock)}>
@@ -1474,7 +1478,7 @@ function renderWatchlistTable(stocks) {
                     ${formatChangeRate(changeRate, 1)}
                 </td>
                 <td class="align-right num-cell ${strengthClass(stock.cntr_str)}">${formatStrength(stock.cntr_str)}</td><td class="align-right num-cell ${getPriceClass(stock.prm_netprps_amt)}">${formatProgramNetBuy(stock.prm_netprps_amt)}</td>
-                <td class="align-right num-cell">${stock.concentration_rate != null && Number.isFinite(Number(stock.concentration_rate)) ? `${Number(stock.concentration_rate)}%` : '-'}</td>
+                <td class="align-right num-cell" title="${ratioTitle}">${ratioText}</td>
                 <td class="align-right num-cell">${formatNumber(trdeAmtMillion)}</td><td class="align-right num-cell">${formatMarketCap(stock.mkt_cap)}</td>
             </tr>
         `;

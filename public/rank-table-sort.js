@@ -10,7 +10,7 @@
     function cellValue(row, index) {
         const cell = row.cells[index], text = (cell?.dataset.sortValue ?? cell?.textContent ?? '').trim();
         if (!text || text === '-' || text === '—') return null;
-        const compact = text.replace(/[\s,%원개]/g, '');
+        const compact = text.replace(/[\s,%원개배]/g, '');
         return /^[-+]?\d+(\.\d+)?$/.test(compact) ? Number(compact) : text;
     }
     // 정렬 저장(2026-12-22): 표마다 {key(머리글 글자), direction}을 서버(/api/table-sort)에 저장하고 화면을 열 때 불러온다.
