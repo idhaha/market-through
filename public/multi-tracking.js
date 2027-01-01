@@ -1011,10 +1011,9 @@
         const chart = overview?.chart, input = $('chartDate');
         if (!chart || !input) return;
         chartRev = chart.rev; input.value = chart.date || ''; input.max = overview.today;
-        const button = $('chartDateBtn'); // 그림 옆에 고른 날짜를 붙인다(고르지 않았으면 그림만)
-        button.replaceChildren('📅', ...(chart.date ? [element('span', 'on', chart.date.slice(5).replace('-', '/'))] : []));
-        button.title = chart.date ? chart.date + '의 전고 돌파 종목을 보는 중입니다. 눌러서 다른 날짜를 고릅니다.' : '날짜를 골라 그날의 전고 돌파 종목을 봅니다(전고 돌파 표와 같은 날짜)';
-        $('chartDateReset').hidden = !chart.date;
+        const button = $('chartDateBtn'); // 날짜를 골랐으면 그림 대신 날짜만 작게 보인다(2027-01-01, 전고 돌파 표와 같게)
+        button.replaceChildren(chart.date ? element('span', 'on', chart.date.slice(5).replace('-', '/')) : '📅');
+        button.title = chart.date ? chart.date + '의 전고 돌파 종목을 보는 중입니다. 눌러서 다른 날짜를 고르고, 달력의 오늘을 누르면 오늘로 돌아갑니다.' : '날짜를 골라 그날의 전고 돌파 종목을 봅니다(전고 돌파 표와 같은 날짜)';
         $('chartSource').textContent = (chart.date ? (chart.source === 'snapshot' ? '· 그날 저장된 표' : chart.amount ? '· 그날 분 기록으로 다시 계산한 표(체결강도 · 프로그램 없음)' : '· 저장된 일봉으로 다시 계산한 표(체결강도 · 프로그램 없음)') : '') + (chart.amount ? (chart.date ? ' ' : '') + '· 거래대금 돌파 ' + chart.candle + '분봉' : '');
         // 분봉 크기(2026-12-29): 전고 돌파 표의 분봉 목록과 같은 값(서버가 설정 파일에 저장). 다른 쪽에서 바꾸면 여기서도 바뀐다.
         const select = $('candle');
@@ -1026,8 +1025,7 @@
     }
     if (CHART) {
         $('chartDate').addEventListener('change', () => void setChartDate($('chartDate').value));
-        $('chartDateBtn').addEventListener('click', () => { try { $('chartDate').showPicker(); } catch { $('chartDate').focus(); } });
-        $('chartDateReset').addEventListener('click', () => void setChartDate(''));
+        $('chartDateBtn').addEventListener('click', () => { $('chartDate').max = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); try { /* 위: 켜 둔 채 날이 바뀌어도 달력의 '오늘'이 눌리게 */ $('chartDate').showPicker(); } catch { $('chartDate').focus(); } });
         $('addPin').removeAttribute('list'); // 기본 자동완성 목록은 쓰지 않는다
         // 수급 "종목 추가"와 같은 자동완성(stock-suggest.js): 한글 조합 중인 글자는 검색어에서 빼고, ↑ ↓ 로 골라 Enter · 클릭으로 넣는다. 고르지 않고 Enter면 친 코드 · 이름으로 넣는다.
         // 칸을 벗어나기만 해서는 넣지 않는다(예전에는 change로 넣었다).

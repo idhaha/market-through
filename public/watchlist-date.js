@@ -7,17 +7,19 @@
 (() => {
     'use strict';
     const $ = id => document.getElementById(id);
-    const calendar = $('watchlistCalendarBtn'), input = $('watchlistDate'), reset = $('watchlistDateReset'), chart = $('watchlistMultiChart');
+    const calendar = $('watchlistCalendarBtn'), input = $('watchlistDate'), chart = $('watchlistMultiChart');
     if (!calendar || !input) return;
     const candleSelect = $('watchlistCandle'), amountBox = $('watchlistAmountBreak');
     let date = '', rev = null, candle = '3';
     const CANDLES = ['1', '2', '3', '5', '10'];
     const applyCandle = value => { if (CANDLES.includes(String(value))) { candle = String(value); if (candleSelect) candleSelect.value = candle; } };
     const label = () => {
-        calendar.textContent = date ? '📅 ' + date.slice(5).replace('-', '/') : '📅';
+        calendar.textContent = date ? date.slice(5).replace('-', '/') : '📅';
         calendar.setAttribute('aria-label', '달력');
-        calendar.title = date ? `${date}의 전고 돌파 표를 보는 중입니다. 눌러서 다른 날짜를 고릅니다.` : '날짜를 골라 그날의 전고 돌파 표를 봅니다.';
-        input.value = date; reset.hidden = !date;
+        calendar.title = date ? `${date}의 전고 돌파 표를 보는 중입니다. 눌러서 다른 날짜를 고르고, 달력의 오늘을 누르면 오늘 표로 돌아갑니다.` : '날짜를 골라 그날의 전고 돌파 표를 봅니다.';
+        // 고른 날짜를 글자로 보일 때는 아이콘만 있을 때보다 작게 쓴다(2027-01-01, 머리줄 배치)
+        calendar.style.fontSize = date ? '12px' : '17px';
+        input.value = date;
         calendar.classList.toggle('active', !!date);
     };
     async function call(method, body) {
@@ -54,8 +56,9 @@
             if (!candleOnly && (dateChanged || candleChanged || Array.isArray(hidden))) refresh();
         } catch { /* 다음 주기에 다시 */ }
     }
-    input.max = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
-    calendar.addEventListener('click', () => { try { input.showPicker(); } catch { input.focus(); } });
+    const limit = () => { input.max = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); }; // 달력의 '오늘'이 날이 바뀐 뒤에도 눌리게 열 때마다 다시 잡는다
+    limit();
+    calendar.addEventListener('click', () => { limit(); try { input.showPicker(); } catch { input.focus(); } });
     input.addEventListener('change', () => void choose(input.value));
     candleSelect?.addEventListener('change', async () => {
         const next = candleSelect.value, before = candle;
@@ -64,7 +67,7 @@
         catch (error) { applyCandle(before); window.alert?.(error.message); return; }
         if (amountBox?.checked) refresh();
     });
-    reset.addEventListener('click', () => void choose(''));
+
     window.WatchlistDate = { get: () => date, candle: () => candle, mark: result => {
         const status = $('watchlistScreenStatus');
         if (!status || !date || !result) return;

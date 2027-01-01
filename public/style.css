@@ -3462,6 +3462,15 @@ body.col-resizing { cursor:col-resize; user-select:none; }
 #watchlistRankPanel #watchlistCandle { width: 4.3rem; }
 #watchlistRankPanel #watchlistHighDays { width: 4.9rem; }
 #watchlistRankPanel #watchlistGroupSelect { width: 6.5rem; max-width: 6.5rem; padding-left: 0.4rem; padding-right: 0.2rem; text-overflow: ellipsis; }
+/* 날짜를 고르고 숨김 단추가 있어도 머리줄이 한 줄에 들어가게(2027-01-01): 제목 · 멀티 차트가 접히거나 안내 단추가 밀려나지 않는 크기 */
+#watchlistRankPanel .panel-header h2 { white-space: nowrap; font-size: 15px; }
+#tab_rank .grid-container > #watchlistRankPanel .panel-header .panel-controls { gap: 3px; }
+#watchlistRankPanel .panel-header label { font-size: 11px !important; gap: 2px !important; }
+#watchlistRankPanel .panel-header .interval-select { font-size: 12px; }
+#watchlistRankPanel #watchlistMultiChart, #watchlistRankPanel #watchlistRestoreHidden { white-space: nowrap; padding-left: 0.3rem; padding-right: 0.3rem; }
+#watchlistRankPanel .panel-header #watchlistCandle { width: 3.5rem; padding-left: 0.3rem; padding-right: 0.1rem; }
+#watchlistRankPanel .panel-header #watchlistHighDays { width: 3.8rem; padding-left: 0.3rem; padding-right: 0.1rem; }
+#watchlistRankPanel .panel-header #watchlistGroupSelect { width: 4rem; max-width: 4rem; padding-left: 0.3rem; padding-right: 0.1rem; }
 #watchlistBody .watchlist-rank-cell { cursor: pointer; }
 /* 오늘 잡혔다가 지금은 조건에서 빠진 종목(2026-12-30): 표 맨 아래에 흐리게 남긴다 */
 #watchlistBody tr.watchlist-dropped > td:not(.theme-cell) { opacity: .5; }

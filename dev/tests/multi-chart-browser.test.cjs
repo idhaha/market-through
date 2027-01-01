@@ -222,11 +222,19 @@ const tracking = createMultiTracking({
         await page.waitForFunction(() => /2026-12-07/.test(document.getElementById('main').dataset.state));
         assert.deepEqual(calls.at(-1), ['date', '2026-12-07']);
         assert.deepEqual((await tileCodes()).sort(), ['100005', '100006'], '그날 표의 종목(직접 넣은 100006은 한 번만)');
-        assert.equal(await page.isVisible('#chartDateReset'), true);
+        assert.equal(await page.$('#chartDateReset'), null, '바깥 오늘 버튼은 없다');
+        await page.waitForFunction(() => document.getElementById('chartDateBtn').textContent === '12/07');
         // 5. 표 쪽에서 날짜를 바꾸면(서버 상태 변경) 3초 안에 따라온다
         breakout.setDate('');
         await page.waitForFunction(() => document.getElementById('chartDate').value === '' && document.querySelectorAll('.tile').length >= 3, null, { timeout: 8000 });
-        assert.equal(await page.isVisible('#chartDateReset'), false);
+        await page.waitForFunction(() => document.getElementById('chartDateBtn').textContent === '📅');
+        // 달력의 '오늘'(오늘 날짜를 고름): 그 날짜를 서버에 보낸다(서버는 오늘을 '날짜 없음'으로 바꾼다)
+        const todayValue = await page.getAttribute('#chartDate', 'max');
+        await page.fill('#chartDate', todayValue);
+        await page.waitForTimeout(500);
+        assert.deepEqual(calls.at(-1), ['date', todayValue]);
+        breakout.setDate('');
+        await page.waitForFunction(() => document.getElementById('chartDateBtn').textContent === '📅', null, { timeout: 8000 });
         // 5-2. 감지 지점(2026-12-29): 표가 잡은 분(10:00, 3분봉)에 주황 세로 점선이 그려지고, 잡지 않은 종목에는 없다
         const orange = code => page.evaluate(code => {
             const canvas = document.querySelector(`.tile[data-code="${code}"] canvas`), data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data, xs = new Set();

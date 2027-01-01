@@ -20,7 +20,7 @@ test('달력 선택 → PUT + 표 다시 읽기, 서버 쪽 변경 → 날짜 ·
             }
             if (url.pathname === '/api/multi-tracking/window') { opened.push('window'); return route.fulfill({ contentType: 'application/json', body: '{"token":"' + 'a'.repeat(64) + '"}' }); }
             if (url.pathname === '/api/multi-tracking/window-status') return route.fulfill({ contentType: 'application/json', body: '{"connected":true}' });
-            route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<body><span id="watchlistScreenStatus"></span><button id="watchlistCalendarBtn">📅</button><input type="date" id="watchlistDate"><button id="watchlistDateReset" hidden>오늘</button><button id="watchlistMultiChart">멀티 차트</button><span id="watchlistChartStatus"></span></body>' });
+            route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<body><span id="watchlistScreenStatus"></span><button id="watchlistCalendarBtn">📅</button><input type="date" id="watchlistDate"><button id="watchlistMultiChart">멀티 차트</button><span id="watchlistChartStatus"></span></body>' });
         });
         await page.goto('http://wl.test/');
         await page.evaluate(() => {
@@ -39,16 +39,18 @@ test('달력 선택 → PUT + 표 다시 읽기, 서버 쪽 변경 → 날짜 ·
         assert.deepEqual(puts.at(-1), { date: '2026-12-21' });
         assert.equal(await page.evaluate(() => window.__loads), 1, '표를 다시 읽는다');
         assert.equal(await page.evaluate(() => window.WatchlistDate.get()), '2026-12-21');
-        assert.equal(await page.isVisible('#watchlistDateReset'), true);
+        assert.equal(await page.$eval('#watchlistCalendarBtn', el => el.style.fontSize), '12px', '고른 날짜는 작게');
         // 멀티 차트 쪽에서 날짜 · 숨김이 바뀐 경우
         view = { ...view, date: '2026-12-18', rev: view.rev + 1, custom: { hidden: ['000001'], order: [] } };
         await page.waitForFunction(() => window.WatchlistDate.get() === '2026-12-18', null, { timeout: 8000 });
         assert.deepEqual(await page.evaluate(() => window.hiddenApplied.at(-1)), ['000001'], '멀티 차트에서 숨긴 종목이 표에도 적용된다');
         assert.equal(await page.evaluate(() => window.__loads), 2);
-        // 오늘로
-        await page.click('#watchlistDateReset');
+        // 오늘로: 바깥 버튼 없이 달력의 '오늘'(오늘 날짜를 고름)로 돌아간다
+        assert.equal(await page.$('#watchlistDateReset'), null);
+        await page.fill('#watchlistDate', new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10));
         await page.waitForFunction(() => window.WatchlistDate.get() === '' && document.getElementById('watchlistCalendarBtn').textContent === '📅');
         assert.deepEqual(puts.at(-1), { date: '' });
+        assert.equal(await page.$eval('#watchlistCalendarBtn', el => el.style.fontSize), '17px');
         // 멀티 차트 열기: 여는 토큰 요청을 보낸다(앱 실행은 marketthrough:// 이동)
         await page.evaluate(() => { window.__nav = []; });
         await page.click('#watchlistMultiChart');
@@ -71,7 +73,7 @@ test('분봉 목록(2026-12-29): 서버 값을 따라오고, 바꾸면 PUT하며
                 if (request.method() === 'PUT') { const body = JSON.parse(request.postData()); puts.push(body); if (body.candle && body.candle !== view.candle) view = { ...view, candle: body.candle, rev: view.rev + 1 }; }
                 return route.fulfill({ contentType: 'application/json', body: JSON.stringify(view) });
             }
-            route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<body><span id="watchlistScreenStatus"></span><button id="watchlistCalendarBtn">📅</button><input type="date" id="watchlistDate"><button id="watchlistDateReset" hidden>오늘</button>'
+            route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<body><span id="watchlistScreenStatus"></span><button id="watchlistCalendarBtn">📅</button><input type="date" id="watchlistDate">'
                 + '<select id="watchlistCandle"><option value="1">1분</option><option value="2">2분</option><option value="3" selected>3분</option><option value="5">5분</option><option value="10">10분</option></select>'
                 + '<input type="checkbox" id="watchlistAmountBreak"></body>' });
         });
