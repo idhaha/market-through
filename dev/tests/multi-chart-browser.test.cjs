@@ -265,7 +265,7 @@ const tracking = createMultiTracking({
         assert.equal(await page.locator('.tile.dropped').count(), 1, '빠진 종목 한 곳만 흐리다');
         assert.ok(+await page.$eval('.tile[data-code="100003"]', el => getComputedStyle(el).opacity) < 0.7, '흐리게');
         assert.equal(await page.$eval('.tile[data-code="100001"] .th', el => el.title), '시험종목1 (100001)', '머리줄에 종목명 설명');
-        assert.equal(await page.$eval('.tile[data-code="100001"] .price', el => el.closest('.th').title.includes('시험종목1')), true);
+        assert.equal(await page.$eval('.tile[data-code="100001"] .name', el => el.closest('.th').title.includes('시험종목1')), true);
         state.dropped.delete('100003'); state.rev++;
         await page.waitForFunction(() => !document.querySelector('.tile.dropped'), null, { timeout: 8000 });
         table[''].pop(); state.rev++; await page.waitForFunction(() => !document.querySelector('.tile[data-code="100007"]'), null, { timeout: 8000 });

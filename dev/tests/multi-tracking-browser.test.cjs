@@ -402,7 +402,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         clock.t = at('2026-12-08T14:31:20');
         const before = dataCalls().length;
         await page.evaluate(() => window.refreshNativeMultiTrackingCredentials('x')); // 이미 연결된 창은 잘못된 새 토큰에도 계속 쓴다
-        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .price').textContent === '61,234');
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .info').textContent === '현재가 61,234');
         assert.equal(await page.isVisible('#message'), false);
         assert.ok(dataCalls().length > before);
 
@@ -413,7 +413,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await page.waitForFunction(() => document.querySelectorAll('.tile .no').length === 5);
         await page.waitForTimeout(800);
         await page.click('[data-tab="reg"]');
-        await page.waitForFunction(() => document.querySelector('.tile[data-code="100002"] .price')?.textContent === '62,345', null, { timeout: 5000 });
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100002"] .info')?.textContent === '현재가 62,345', null, { timeout: 5000 });
 
         // 테마 선택으로 이동 · 새 테마
         await page.selectOption('.tile[data-code="100002"] select', '조선');
@@ -562,7 +562,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         fs.appendFileSync(path.join(root, 'kiwoom-strength-live', '2026-12-08', '100001_AL.jsonl'), JSON.stringify(['p', '20261208195900', 99, 63456, 9]) + '\n');
         clock.t = at('2026-12-08T21:00:00');
         await hide(false);
-        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .price').textContent === '63,456', null, { timeout: 5000 });
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .info').textContent === '현재가 63,456', null, { timeout: 5000 });
 
         // ---- 장 마감 뒤: 자동 갱신 멈춤 표시
         clock.t = at('2026-12-08T21:00:00');
@@ -574,14 +574,14 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         clock.t = at('2026-12-09T07:30:00');
         await reloadAll();
         await page.waitForFunction(() => /직전 장 2026-12-08/.test(document.getElementById('main').dataset.state));
-        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .price')?.textContent === '63,456', null, { timeout: 5000 });
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .info')?.textContent === '현재가 63,456', null, { timeout: 5000 });
         await page.waitForTimeout(500);
         painted = await paintOf('100001');
         assert.ok(painted.priceLine > 50 && painted.strengthRed + painted.strengthBlue > 40, '직전 장 그림 ' + JSON.stringify(painted));
         // 지난날을 선으로 읽은 뒤 캔들이 저장되면, 창을 다시 볼 때 새로고침 없이 캔들로 바뀐다
         minuteStore.save('100001_AL', '20261208', [{ cntr_tm: '20261208100000', open_pric: '64000', cur_prc: '65000', high_pric: '65100', low_pric: '63900', trde_qty: '1' }], null);
         await hide(false);
-        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .price')?.textContent === '65,000', null, { timeout: 5000 });
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .info')?.textContent === '현재가 65,000', null, { timeout: 5000 });
         // 장 시작 전의 체결강도 범위는 직전 장의 마지막 값으로 고른다
         await page.selectOption('#strong', 'ge100');
         const before0900 = stocks.map(s => s.code).filter(code => strength.stored(code, '2026-12-08').at(-1)?.value >= 100).sort();
@@ -601,8 +601,8 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         clock.t = at('2026-12-09T08:01:10');
         await hide(false);
         await page.waitForFunction(() => /당일 2026-12-09/.test(document.getElementById('main').dataset.state), null, { timeout: 5000 });
-        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .price')?.textContent === '64,567', null, { timeout: 5000 });
-        assert.equal(await page.locator('.tile[data-code="100002"] .price').textContent(), '—', '장이 시작하면 오늘 자료만');
+        await page.waitForFunction(() => document.querySelector('.tile[data-code="100001"] .info')?.textContent === '현재가 64,567', null, { timeout: 5000 });
+        assert.equal(await page.locator('.tile[data-code="100002"] .info').textContent(), '저장 자료 없음', '장이 시작하면 오늘 자료만');
         fs.rmSync(path.join(root, 'kiwoom-strength-live', '2026-12-09'), { recursive: true });
         clock.t = at('2026-12-08T21:00:00');
         await reloadAll();

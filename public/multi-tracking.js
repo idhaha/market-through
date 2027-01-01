@@ -705,7 +705,7 @@
     }
     function makeTile(stock) {
         const el = element('div', 'tile'), head = element('div', 'th'), info = element('div', 'info'), plot = element('div', 'plot');
-        const canvas = element('canvas'), cross = element('div', 'cross'), selection = element('div', 'selection'), price = element('span', 'price');
+        const canvas = element('canvas'), cross = element('div', 'cross'), selection = element('div', 'selection');
         el.dataset.code = stock.code;
         if (CHART && stock.dropped) { el.classList.add('dropped'); el.dataset.dropped = '1'; } // 오늘 잡혔다가 지금은 전고 돌파 조건에서 빠진 종목(2026-12-30): 표와 같이 흐리게
         head.title = (stock.name || stock.code) + ' (' + stock.code + ')' + (CHART && stock.dropped ? ' · 오늘 잡혔다가 지금은 조건에서 빠짐' : ''); // 머리줄 어디에 올려도 종목명이 뜨게(2026-12-30). 버튼 · 선택 상자는 제 설명이 우선한다
@@ -719,7 +719,7 @@
         else head.append(Object.assign(element('span', 'no', stock.no), { title: '순번' }));
         if (stock.market === 'K' || stock.market === 'Q') head.append(Object.assign(element('span', 'mk ' + stock.market.toLowerCase(), stock.market), { title: stock.market === 'K' ? '코스피' : '코스닥' }));
         const nameEl = element('span', 'name', stock.name || stock.code); nameEl.title = head.title; // 카드 폭이 좁아 이름이 잘리면 마우스를 올려 전체를 본다(2026-12-28 사용자 요청)
-        head.append(nameEl, price);
+        head.append(nameEl); // 현재가는 종목명 옆이 아니라 아래 한 줄 정보(info)에 둔다(2026-12-30): 옆에 두면 카드 폭이 좁을 때 종목명이 잘렸다
         if (CHART) {
             head.append(themeSelect(stock, theme => void setChartTheme(stock.code, theme))); // 멀티 트래킹 카드와 같은 테마 선택(표 · 순위 · 수급 창이 쓰는 종목 테마를 바꾼다)
             if (stock.manual) head.append(Object.assign(element('span', 'keep', '직접'), { title: '직접 넣은 종목' }));
@@ -745,7 +745,7 @@
         paintPin(); head.append(pin); // 머리줄 맨 오른쪽(좁은 칸에서 줄이 넘어가면 둘째 줄 오른쪽 끝)
         plot.append(canvas, selection, cross);
         el.append(head, info, plot);
-        const tile = { code: stock.code, stock, el, canvas, cross, selection, info, price, idle: '', drawn: false, visible: false };
+        const tile = { code: stock.code, stock, el, canvas, cross, selection, info, idle: '', drawn: false, visible: false };
         const fraction = event => { const box = plot.getBoundingClientRect(); return Math.max(0, Math.min(.99999, (event.clientX - box.left) / (box.width - AXIS))); };
         plot.addEventListener('pointermove', event => {
             hover = { f: fraction(event) }; showHover();
@@ -1082,7 +1082,7 @@
         if (rebuild) { structureKey = key; build(stocks); }
         else if (resized) layout();
         for (const tile of tiles.values()) {
-            tile.idle = idleText(tile.stock); tile.price.textContent = lastPrice(tile.code);
+            tile.idle = idleText(tile.stock) || '현재가 ' + lastPrice(tile.code);
             tile.drawn = false;
             if (tile.visible) draw(tile);
             if (!hover) tile.info.textContent = tile.idle;
