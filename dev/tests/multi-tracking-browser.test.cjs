@@ -307,7 +307,7 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         const guideView = await page.evaluate(() => { const d = document.getElementById('multiTrackingGuide'); return { open: d.open, titles: [...d.querySelectorAll('.data-collection-category > h3')].map(h => h.textContent), text: d.textContent }; });
         assert.equal(guideView.open, true, 'i를 누르면 안내가 열린다');
         assert.deepEqual(guideView.titles, ['받는 자료', '화면 보는 법', '추세 필터와 점의 규칙', '알려진 한계 (2026-12-13)']);
-        ['ka10095', 'H0UNPGM0', 'kiwoom-strength-live', 'kis-supply', '"과거" 체크', 'y번째 봉'].forEach(word => assert.ok(guideView.text.includes(word), '안내에 ' + word));
+        ['ka10095', 'H0UNPGM0', 'kiwoom-strength-live', 'kis-supply', '달력 · 더 불러오기', 'y번째 봉'].forEach(word => assert.ok(guideView.text.includes(word), '안내에 ' + word));
         assert.equal(await page.locator('#multiTrackingGuide .mt-guide-close').count(), 2, '닫기가 맨 위와 맨 아래에 있다');
         assert.equal(await page.locator('#multiTrackingGuide > :last-child .mt-guide-close').count(), 1, '마지막 요소가 닫기 단추');
         await page.locator('#multiTrackingGuide .mt-guide-close').last().click(); // 맨 아래 닫기로 닫는다
@@ -991,14 +991,42 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         await evening.p.click('#png');
         assert.match(await evening.p.locator('#toast').textContent(), /창\(앱\)에서 됩니다/);
         await evening.p.selectOption('#trend', 'up'); await evening.p.waitForTimeout(300);
-        // '과거' 체크(2026-12-12): 켜면 불러온 날 중 하루라도 조건을 만족한 시점이 있던 종목도 보이고(지금 보이는 종목은 그대로 포함), 끄면 원래대로
+        // 과거 날짜(2027-01-02, '과거' 체크를 없앰): 오늘(직전 장) 하루만 볼 때는 마지막 값으로, 달력 · 더 불러오기로 과거 날을 볼 때는 그날 한 번이라도 조건을 만족한 종목만 보이고 그 시점에 점이 찍힌다
         const tileCodes = () => evening.p.evaluate(() => [...document.querySelectorAll('.tile')].map(tile => tile.dataset.code).sort());
         await evening.p.selectOption('#trend', 'up'); await evening.p.waitForTimeout(400);
         const strict = await tileCodes();
-        await evening.p.check('#anyDay'); await evening.p.waitForTimeout(700);
-        const anyDay = await tileCodes();
-        assert.ok(strict.every(code => anyDay.includes(code)) && anyDay.length >= strict.length, '과거 포함은 지금 보이는 종목을 모두 포함한다: ' + strict + ' / ' + anyDay);
-        await evening.p.uncheck('#anyDay'); await evening.p.waitForTimeout(700);
+        assert.equal(await evening.p.locator('#anyDay').count(), 0, '과거 체크는 없다');
+        assert.equal(await evening.p.isVisible('#dayBtn'), true, '달력 버튼이 보인다');
+        assert.equal(await evening.p.evaluate(() => document.querySelector('#today').classList.contains('on')), true, '처음에는 당일');
+        const dotsByTile = () => evening.p.evaluate(async () => {
+            const seen = new Map(), arc = CanvasRenderingContext2D.prototype.arc;
+            CanvasRenderingContext2D.prototype.arc = function (...args) { if (args[2] === 3) { const code = this.canvas.closest('.tile')?.dataset.code; seen.set(code, (seen.get(code) || 0) + 1); } return arc.apply(this, args); };
+            document.querySelector('#unit').dispatchEvent(new Event('change'));
+            await new Promise(done => setTimeout(done, 300));
+            CanvasRenderingContext2D.prototype.arc = arc; return Object.fromEntries(seen);
+        });
+        await evening.p.fill('#dayPick', '2026-12-05'); await evening.p.waitForTimeout(400); // 저장된 자료가 없는 날(일요일)은 바꾸지 않는다
+        assert.match(await evening.p.locator('#toast').textContent(), /저장된 자료가 없는 날/);
+        assert.match(await evening.p.getAttribute('#main', 'data-state'), /당일 2026-12-08/);
+        assert.deepEqual(await tileCodes(), strict, '없는 날을 골라도 목록이 그대로');
+        await evening.p.fill('#dayPick', '2026-12-07');
+        await evening.p.waitForFunction(() => /과거 2026-12-07/.test(document.getElementById('main').dataset.state));
+        await evening.p.waitForTimeout(700);
+        assert.equal(await evening.p.evaluate(() => document.querySelector('#today').classList.contains('on')), false, '과거 날짜를 보면 당일이 꺼진다');
+        assert.match(await evening.p.textContent('#dayBtn'), /12\/07/, '고른 날이 그림 아래에 보인다');
+        const pastCodes = await tileCodes(), pastDots = await dotsByTile();
+        assert.ok(pastCodes.length > 0, '고른 날 조건을 만족한 종목이 보인다: ' + pastCodes);
+        assert.ok(Object.keys(pastDots).length > 0 && Object.keys(pastDots).every(code => pastCodes.includes(code) && pastDots[code] > 0), '그려진 종목마다 그날 조건을 만족한 시점에 점이 찍힌다: ' + JSON.stringify(pastDots));
+        assert.ok(pastCodes.some(code => !strict.includes(code)), '오늘 마지막 값으로는 빠지는 종목도 그날 한 번 만족했으면 보인다: 오늘 ' + strict.length + '개 / 그날 ' + pastCodes.length + '개');
+        await evening.p.click('#more');
+        await evening.p.waitForFunction(() => /2026-12-04 ~ 2026-12-07/.test(document.getElementById('main').dataset.state));
+        await evening.p.waitForTimeout(700);
+        assert.ok((await tileCodes()).length >= pastCodes.length, '더 불러오면 불러온 날 중 한 번이라도 만족한 종목이 보인다(줄지 않는다)');
+        await evening.p.click('#today');
+        await evening.p.waitForFunction(() => /당일 2026-12-08/.test(document.getElementById('main').dataset.state));
+        await evening.p.waitForTimeout(700);
+        assert.deepEqual(await tileCodes(), strict, '당일로 돌아오면 마지막 값으로 거른 종목만');
+        assert.equal(await evening.p.evaluate(() => document.querySelector('#dayBtn .on')?.textContent || ''), '', '당일이면 날짜 표시가 없다');
         // 매일 저장 스크립트(2026-12-22): 추세를 켜 둔 화면도 저장 때는 '전체'로 그려 모든 종목이 나오고, 사용자의 서버 설정(추세)은 바뀌지 않는다
         {
             const posts = []; const onRequest = request => { if (request.method() === 'POST' && request.url().includes('/api/multi-tracking/settings')) posts.push(request.postData()); };
@@ -1019,7 +1047,6 @@ tracking.setRank('views', [{ stk_cd: '100001', stk_nm: '시험종목1' }, { stk_
         }
         assert.deepEqual(await tileCodes(), strict, '끄면 원래대로');
         await evening.p.selectOption('#trend', 'all'); await evening.p.waitForTimeout(300);
-        assert.equal(await evening.p.isDisabled('#anyDay'), true, '추세를 끄면 과거 체크도 쓰지 않는다');
         await evening.p.selectOption('#trend', 'up'); await evening.p.waitForTimeout(300);
         const countDots = () => evening.p.evaluate(async () => {
             const seen = new Set(), arc = CanvasRenderingContext2D.prototype.arc;

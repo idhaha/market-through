@@ -223,7 +223,7 @@ const tracking = createMultiTracking({
         assert.deepEqual(calls.at(-1), ['date', '2026-12-07']);
         assert.deepEqual((await tileCodes()).sort(), ['100005', '100006'], '그날 표의 종목(직접 넣은 100006은 한 번만)');
         assert.equal(await page.$('#chartDateReset'), null, '바깥 오늘 버튼은 없다');
-        await page.waitForFunction(() => document.getElementById('chartDateBtn').textContent === '12/07');
+        await page.waitForFunction(() => document.getElementById('chartDateBtn').textContent === '📅12/07');
         // 5. 표 쪽에서 날짜를 바꾸면(서버 상태 변경) 3초 안에 따라온다
         breakout.setDate('');
         await page.waitForFunction(() => document.getElementById('chartDate').value === '' && document.querySelectorAll('.tile').length >= 3, null, { timeout: 8000 });

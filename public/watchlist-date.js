@@ -14,11 +14,12 @@
     const CANDLES = ['1', '2', '3', '5', '10'];
     const applyCandle = value => { if (CANDLES.includes(String(value))) { candle = String(value); if (candleSelect) candleSelect.value = candle; } };
     const label = () => {
-        calendar.textContent = date ? date.slice(5).replace('-', '/') : '📅';
+        // 날짜를 골라도 그림은 남기고 그 아래에 날짜를 작게 붙인다. 날짜는 자리를 차지하지 않아 그림 위치가 그대로다(2027-01-02, 날짜만 보이면 달력이 없어진 것처럼 보였다). 멀티 차트의 달력과 같다.
+        if (date) { const day = document.createElement('span'); day.textContent = date.slice(5).replace('-', '/'); day.style.cssText = 'position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:10px;line-height:1;font-weight:600;color:#1d4ed8;white-space:nowrap'; calendar.replaceChildren('📅', day); }
+        else calendar.textContent = '📅';
+        calendar.style.position = 'relative';
         calendar.setAttribute('aria-label', '달력');
         calendar.title = date ? `${date}의 전고 돌파 표를 보는 중입니다. 눌러서 다른 날짜를 고르고, 달력의 오늘을 누르면 오늘 표로 돌아갑니다.` : '날짜를 골라 그날의 전고 돌파 표를 봅니다.';
-        // 고른 날짜를 글자로 보일 때는 아이콘만 있을 때보다 작게 쓴다(2027-01-01, 머리줄 배치)
-        calendar.style.fontSize = date ? '12px' : '17px';
         input.value = date;
         calendar.classList.toggle('active', !!date);
     };
@@ -42,7 +43,7 @@
         if (document.hidden) return;
         try {
             const view = await call('GET');
-            if (rev === null) { rev = view.rev; applyCandle(view.candle); if (view.date !== date) { date = view.date; label(); } return; }
+            if (rev === null) { rev = view.rev; applyCandle(view.candle); if (view.date !== date) { date = view.date; label(); refresh(); } return; } // 화면을 열 때 이미 과거 날짜면 표도 그 날짜로 다시 읽는다
             if (view.rev === rev) return;
             rev = view.rev;
             const candleChanged = !!view.candle && view.candle !== candle;

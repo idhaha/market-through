@@ -39,7 +39,7 @@ test('달력 선택 → PUT + 표 다시 읽기, 서버 쪽 변경 → 날짜 ·
         assert.deepEqual(puts.at(-1), { date: '2026-12-21' });
         assert.equal(await page.evaluate(() => window.__loads), 1, '표를 다시 읽는다');
         assert.equal(await page.evaluate(() => window.WatchlistDate.get()), '2026-12-21');
-        assert.equal(await page.$eval('#watchlistCalendarBtn', el => el.style.fontSize), '12px', '고른 날짜는 작게');
+        assert.deepEqual(await page.$eval('#watchlistCalendarBtn', el => [el.textContent, el.querySelector('span').style.fontSize]), ['📅12/21', '10px'], '그림은 남고 날짜는 작게');
         // 멀티 차트 쪽에서 날짜 · 숨김이 바뀐 경우
         view = { ...view, date: '2026-12-18', rev: view.rev + 1, custom: { hidden: ['000001'], order: [] } };
         await page.waitForFunction(() => window.WatchlistDate.get() === '2026-12-18', null, { timeout: 8000 });
@@ -50,7 +50,7 @@ test('달력 선택 → PUT + 표 다시 읽기, 서버 쪽 변경 → 날짜 ·
         await page.fill('#watchlistDate', new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10));
         await page.waitForFunction(() => window.WatchlistDate.get() === '' && document.getElementById('watchlistCalendarBtn').textContent === '📅');
         assert.deepEqual(puts.at(-1), { date: '' });
-        assert.equal(await page.$eval('#watchlistCalendarBtn', el => el.style.fontSize), '17px');
+        assert.equal(await page.$('#watchlistCalendarBtn span'), null);
         // 멀티 차트 열기: 여는 토큰 요청을 보낸다(앱 실행은 marketthrough:// 이동)
         await page.evaluate(() => { window.__nav = []; });
         await page.click('#watchlistMultiChart');

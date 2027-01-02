@@ -40,7 +40,7 @@
     const timeOf = (day, minute) => Date.parse(day + 'T' + hhmm(minute) + ':00+09:00');
 
     // ---- 설정 기억(2026-12-09): 서버의 설정 파일에 저장해 어느 PC에서 열어도 같다. 이 PC의 localStorage는 서버를 읽기 전의 임시값이다.
-    const PREFS = ['candle', 'tab', 'rankview', 'cols', 'height', 'range', 'strong', 'trend', 'method', 'mas', 'map', 'gap', 'angles', 'anglep', 'rates', 'ratep', 'step', 'bars', 'hits', 'unit', 'pins', 'anyday', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
+    const PREFS = ['candle', 'tab', 'rankview', 'cols', 'height', 'range', 'strong', 'trend', 'method', 'mas', 'map', 'gap', 'angles', 'anglep', 'rates', 'ratep', 'step', 'bars', 'hits', 'unit', 'pins', 'topmost', 'theme-colors'], PREF = 'multi-tracking-';
     let unsent = null;
     // 핀(2026-12-09): 핀을 누른 종목은 체결강도 범위 · 추세 필터에 걸려도 늘 보인다. 찾기는 핀 종목에도 적용한다. 코드를 쉼표로 이어 저장한다.
     let pins = new Set();
@@ -662,8 +662,9 @@
         hitCache.set(part, { key: cacheKey, value });
         return value;
     }
-    // '과거' 체크(2026-12-12): 불러온 날들 중 하루라도 두 선이 같은 시각에 함께 조건을 만족한 시점이 있던 종목도 보인다(분석용). 끄면 가장 최근 날의 마지막 값 기준(장중에는 지금 만족하는 종목만).
-    const trendMatch = code => $('anyDay').checked && $('trend').value !== 'all' ? days.some(day => { const hit = trendHits(code, true, day); return !!hit && hit.both; }) : !!trendHits(code);
+    // 과거 날짜(2027-01-02, '과거' 체크를 없앰): 오늘(직전 장) 하루만 볼 때는 마지막 값이 조건을 만족한 종목만(장중에는 지금 만족하는 종목만), 달력이나 더 불러오기로 과거 날을 보면 그날들 중 하루라도 두 선이 같은 시각에 함께 조건을 만족한 시점이 있던 종목만 보인다. 점은 어느 쪽이든 조건을 만족한 시점마다 찍힌다.
+    const sessionOnly = () => days.length === 1 && days[0] === overview?.sessionDay;
+    const trendMatch = code => $('trend').value !== 'all' && !sessionOnly() ? days.some(day => { const hit = trendHits(code, true, day); return !!hit && hit.both; }) : !!trendHits(code);
     // 추세 필터를 켜면 체결강도 범위는 전체로 잠그고, 끄면 고른 범위로 돌려 놓는다(고른 값은 strongChoice에 남는다).
     let strongChoice = '';
     // 횟수는 봉 수를 넘을 수 없다: 봉 수보다 큰 횟수 선택지는 막고, 이미 골라 둔 값이 넘으면 봉 수로 낮춘다
@@ -674,7 +675,7 @@
     }
     function syncTrend() {
         const mode = $('trend').value, on = mode !== 'all';
-        for (const id of ['anyDay', 'method', 'maS', 'maP', 'gap', 'angleS', 'angleP', 'rateS', 'rateP', 'step', 'bars', 'hits']) $(id).disabled = !on;
+        for (const id of ['method', 'maS', 'maP', 'gap', 'angleS', 'angleP', 'rateS', 'rateP', 'step', 'bars', 'hits']) $(id).disabled = !on;
         // 방식에 맞는 조건만 보인다. 동반 하락의 B는 '−각도 이하', C는 '−% 이하'.
         const method = $('method').value, down = mode === 'down';
         document.querySelector('.trend .ma').hidden = method !== 'A';
@@ -1011,8 +1012,8 @@
         const chart = overview?.chart, input = $('chartDate');
         if (!chart || !input) return;
         chartRev = chart.rev; input.value = chart.date || ''; input.max = overview.today;
-        const button = $('chartDateBtn'); // 날짜를 골랐으면 그림 대신 날짜만 작게 보인다(2027-01-01, 전고 돌파 표와 같게)
-        button.replaceChildren(chart.date ? element('span', 'on', chart.date.slice(5).replace('-', '/')) : '📅');
+        const button = $('chartDateBtn'); // 날짜를 골라도 그림은 남기고 아래에 날짜를 작게 붙인다(2027-01-02, 전고 돌파 표와 같게)
+        button.replaceChildren('📅', ...(chart.date ? [element('span', 'on', chart.date.slice(5).replace('-', '/'))] : []));
         button.title = chart.date ? chart.date + '의 전고 돌파 종목을 보는 중입니다. 눌러서 다른 날짜를 고르고, 달력의 오늘을 누르면 오늘로 돌아갑니다.' : '날짜를 골라 그날의 전고 돌파 종목을 봅니다(전고 돌파 표와 같은 날짜)';
         $('chartSource').textContent = (chart.date ? (chart.source === 'snapshot' ? '· 그날 저장된 표' : chart.amount ? '· 그날 분 기록으로 다시 계산한 표(체결강도 · 프로그램 없음)' : '· 저장된 일봉으로 다시 계산한 표(체결강도 · 프로그램 없음)') : '') + (chart.amount ? (chart.date ? ' ' : '') + '· 거래대금 돌파 ' + chart.candle + '분봉' : '');
         // 분봉 크기(2026-12-29): 전고 돌파 표의 분봉 목록과 같은 값(서버가 설정 파일에 저장). 다른 쪽에서 바꾸면 여기서도 바뀐다.
@@ -1089,14 +1090,19 @@
         $('rankView').hidden = tab !== 'rank';
         $('hint').textContent = CHART ? '' : tab !== 'reg' ? '· 순번: 그 목록의 순위(왼쪽에서 오른쪽, 위에서 아래)'
             : filtering() ? '· 찾거나 거르는 중에는 이동할 수 없습니다' : '· ⠿를 끌어 순서 · 테마 이동';
-        $('today').classList.toggle('on', days.length === 1);
+        $('today').classList.toggle('on', sessionOnly());
+        if (!CHART) { // 달력(2027-01-02): 고른 날만 그림 아래에 작게 보인다. 날짜는 서버에 저장하지 않는다(창을 열면 오늘)
+            const picked = days.length === 1 && !sessionOnly() ? days[0] : '';
+            $('dayBtn').replaceChildren('📅', ...(picked ? [element('span', 'on', picked.slice(5).replace('-', '/'))] : []));
+            $('dayPick').value = picked; $('dayPick').max = overview.today; $('dayPick').min = overview.dates[0] || '';
+        }
         $('more').disabled = !overview.dates.some(day => day < days[0]);
         markState();
     }
     // 보고 있는 구간 · 확대 · 자동 갱신 상태는 화면에 적지 않고(2026-12-09 요청) #main의 data-state에만 둔다
     function markState() {
         if (!overview) return;
-        const range = days.length === 1 ? (days[0] === overview.today ? '당일 ' : '직전 장 ') + days[0] : days[0] + ' ~ ' + days.at(-1);
+        const range = days.length === 1 ? (days[0] === overview.today ? '당일 ' : days[0] === overview.sessionDay ? '직전 장 ' : '과거 ') + days[0] : days[0] + ' ~ ' + days.at(-1);
         const label = u => { const { i, m } = pointAt(u); return (days.length > 1 ? days[i].slice(5) + ' ' : '') + hhmm(m); };
         main.dataset.state = range + (zoom ? ' · 확대 ' + label(zoom[0]) + '~' + label(zoom[1]) : '') + (overview.live ? ' · 갱신 중' : ' · 갱신 멈춤');
     }
@@ -1109,6 +1115,15 @@
         $('filter').value = ''; hover = null; scrollTo(0, 0); paint(); void reload('view');
     }));
     $('today').addEventListener('click', () => { if (!overview) return; days = [overview.sessionDay]; zoom = null; paint(); void reload('view'); });
+    if (!CHART) {
+        $('dayBtn').addEventListener('click', () => { try { $('dayPick').showPicker(); } catch { $('dayPick').focus(); } });
+        $('dayPick').addEventListener('change', () => {
+            const day = $('dayPick').value;
+            if (!overview || !day) return;
+            if (day !== overview.sessionDay && !overview.dates.includes(day)) { toast(day + ' 은 저장된 자료가 없는 날입니다'); paint(); return; }
+            days = [day]; zoom = null; hover = null; scrollTo(0, 0); paint(); void reload('view');
+        });
+    }
     $('more').addEventListener('click', () => {
         const older = overview?.dates.filter(day => day < days[0]).at(-1);
         if (!older) return;
@@ -1128,7 +1143,6 @@
     $('strong').addEventListener('change', () => { strongChoice = $('strong').value; remember('strong', strongChoice); hover = null; scrollTo(0, 0); paint(); });
     $('trend').addEventListener('change', () => { remember('trend', $('trend').value); syncTrend(); hover = null; scrollTo(0, 0); paint(); });
     for (const id of ['method', 'maS', 'maP', 'gap', 'angleS', 'angleP', 'rateS', 'rateP', 'step', 'bars', 'hits']) $(id).addEventListener('change', () => { if (id === 'bars') limitHits(); remember(id.toLowerCase(), $(id).value); if (id === 'bars') remember('hits', $('hits').value); if (id === 'method') syncTrend(); hover = null; paint(); });
-    $('anyDay').addEventListener('change', () => { remember('anyday', String($('anyDay').checked)); hover = null; scrollTo(0, 0); paint(); });
     const markView = () => document.querySelectorAll('[data-view]').forEach(button => button.classList.toggle('on', button.dataset.view === rankView));
     document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
         rankView = button.dataset.view; remember('rankview', rankView);
@@ -1172,7 +1186,6 @@
             $(id).value = [...$(id).options].some(option => option.value === saved(key)) ? saved(key) : fallback;
         }
         if (CHART) $('candle').value = ['1', '2', '3', '5', '10'].includes(saved('candle')) ? saved('candle') : '3';
-        $('anyDay').checked = saved('anyday') === 'true';
         strongChoice = $('strong').value; loadPins(saved('pins')); limitHits(); syncTrend();
         applyHeight(); fitCols();
         topmost.checked = saved('topmost') === 'true'; sendTopmost();

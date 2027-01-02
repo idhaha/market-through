@@ -109,9 +109,12 @@ body:not([data-mode="chart"]) #addPinMenu{left:auto;right:0}
 .chartdate { display: inline-flex; align-items: center; gap: 4px; }
 .chartdate { position: relative; }
 /* 달력(2026-12-28): 그림 자체가 버튼이다(테두리 · 배경 없음). 날짜 입력칸은 달력 창을 이 그림 아래에 띄우는 용도라 보이지 않게 둔다 */
-.chartdate #chartDateBtn { border: 0; background: none; padding: 0 2px; font: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
-.chartdate #chartDateBtn .on { margin-left: 3px; font-size: 12px; font-weight: 600; color: #1d4ed8; }
+.chartdate #chartDateBtn, .chartdate #dayBtn { border: 0; background: none; padding: 0 2px; font: inherit; font-size: 17px; line-height: 1; cursor: pointer; position: relative; }
+.chartdate #chartDateBtn .on, .chartdate #dayBtn .on { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); font-size: 10px; line-height: 1; font-weight: 600; color: #1d4ed8; white-space: nowrap; }
 .chartdate input[type=date] { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+/* 날짜가 그림 아래에 붙을 자리(첫 줄은 가로 스크롤 때문에 넘치는 부분이 잘린다). 날짜가 없어도 같은 높이라 그림이 움직이지 않는다 */
+header .row:first-child { padding-bottom: 10px; }
+body[data-mode="chart"] header .row.ctl { margin-top: 0; }
 .chartdate .note { font-size: 11px; color: #64748b; }
 .th .hide { margin-left: auto; padding: 0 6px; font-size: 11px; line-height: 18px; border: 1px solid #cbd5e1; border-radius: 4px; background: transparent; color: #64748b; cursor: pointer; }
 .th .hide:hover { color: #dc2626; border-color: #dc2626; }
